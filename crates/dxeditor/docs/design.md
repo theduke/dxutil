@@ -108,6 +108,45 @@ placeholders. Roots already in place are left untouched so focused inputs and
 open dialogs survive attribute saves. Removed island state has a 250 ms grace
 period for moves/undo. Islands isolate their input from the outer editor.
 
+Built-in and application islands are declared the same way: a `ComponentSpec` with
+an `IslandSpec`. An application adds its own kind with
+`EditorCatalog::register_block` and registers a renderer for it in
+`IslandRegistry`:
+
+```rust
+let spec = ComponentSpec::island(
+    "chart",
+    "Chart",
+    IslandSpec::default().identity(IslandIdentity::Owned("series/*/uid".into())),
+)
+.attribute("series", AttributeSpec::required(AttributeType::Array))
+.insert(BlockInsert::new("bar", entry).attributes(attrs));
+let mut catalog = EditorCatalog::block_document();
+catalog.register_block(spec)?;
+```
+
+- Attributes are validated on load and on every change; undeclared ones are refused.
+- `identities` name by exact path what a copy must not share with its original.
+  Only UUIDs at these paths are replaced. Strings elsewhere in the same island
+  that equal one of them follow, as references. An attribute merely named `id`,
+  such as a query parameter, is never touched. `IslandIdentity::Block` is for a
+  repetition of the block's own identity and `IslandIdentity::Nodes` for embedded
+  component nodes. Nodes of standard documents may have names that are no UUIDs;
+  a copy gets new ones, without a search for references.
+- `ComponentSpec::inserts` are slash menu entries with initial attributes, so one
+  kind can offer several. Kinds that take children can also start with some. An
+  entry that would insert an invalid block is refused when it is registered.
+  Icons are built-in names or `path:` followed by SVG path data.
+- `ClipboardPolicy::TextOnly` copies an island as text. Otherwise editors whose
+  catalogs admit the same documents exchange it unchanged; labels and insert
+  entries may differ. `plain_text` is what other applications get.
+- `EditorCatalog::update_block` adjusts a built-in kind: the insert entries of any
+  block, and everything about an island. The content of `unsupported` is opaque to
+  a block document, so an application that keeps identities there declares them.
+- `identity::rekey`, `clipboard::encode_internal_clipboard` and the like know the
+  built-in kinds only. Their counterparts `rekey_in`, `encode_slice` and so on
+  take the catalog.
+
 Clipboard copy writes the validated internal envelope, HTML and plain text. File
 clipboard data creates upload placeholders and host requests. Textual paste
 prefers validated internal data, then safe parsed HTML and TSV/Markdown/plain text.

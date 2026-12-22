@@ -1097,15 +1097,7 @@ fn duplicate(e: &mut EditorEngine) -> Vec<EngineOutput> {
             continue;
         };
         let mut node = e.block(uid).unwrap().clone();
-        fn fresh(n: &mut ComponentNode) {
-            if n.id.is_some() {
-                n.id = Some(crate::NodeId::new(crate::engine::identity::new_uid()));
-            }
-            for c in &mut n.content {
-                fresh(c);
-            }
-        }
-        fresh(&mut node);
+        crate::engine::identity::rekey_in(&mut node, &e.schema().catalog);
         ops.push(Op::InsertBlocks {
             parent,
             index: index + 1,
@@ -1345,7 +1337,7 @@ fn edit_selected(e: &mut EditorEngine) -> Vec<EngineOutput> {
             EditorSelection::caret(InlineContainerRef::Caption(uid), text::len(&node.content)),
         );
     }
-    if crate::engine::identity::is_island_kind(&node.kind.0) {
+    if e.schema().is_island(&node.kind.0) {
         vec![EngineOutput::Focus {
             target: FocusTarget::Island(uid),
         }]

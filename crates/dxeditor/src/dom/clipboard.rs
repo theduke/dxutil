@@ -154,12 +154,20 @@ fn copy(host: &Host, data: &DataTransfer) -> bool {
     let Some(slice) = slice(host) else {
         return false;
     };
-    let fingerprint = host.borrow().engine.borrow().schema().fingerprint.clone();
-    let Ok(envelope) = clipboard::encode_internal_clipboard(&slice, &fingerprint) else {
-        return false;
+    let (envelope, external) = {
+        let host = host.borrow();
+        let engine = host.engine.borrow();
+        let schema = engine.schema();
+        let Ok(envelope) = clipboard::encode_slice(&slice, schema) else {
+            return false;
+        };
+        (
+            envelope,
+            clipboard::external_blocks(&slice, &schema.catalog),
+        )
     };
-    let html = html::blocks_to_html_with_slice(&slice.content, &envelope);
-    let plain = clipboard::blocks_to_plain_text(&slice.content);
+    let html = html::blocks_to_html_with_slice(&external, &envelope);
+    let plain = clipboard::blocks_to_plain_text(&external);
     let success = data
         .set_data(clipboard::INTERNAL_CLIPBOARD_MIME, &envelope)
         .is_ok()
@@ -360,15 +368,15 @@ fn paste(host: &Host, data: &DataTransfer) {
         );
         return;
     }
-    let fingerprint = host.borrow().engine.borrow().schema().fingerprint.clone();
+    let schema = host.borrow().engine.borrow().schema().clone();
     let internal = if plain_mode {
         None
     } else {
-        clipboard::decode_internal_clipboard(
+        clipboard::decode_slice(
             &data
                 .get_data(clipboard::INTERNAL_CLIPBOARD_MIME)
                 .unwrap_or_default(),
-            &fingerprint,
+            &schema,
         )
     };
     let html_raw = if plain_mode {
@@ -398,7 +406,7 @@ fn paste(host: &Host, data: &DataTransfer) {
         parsed
             .as_ref()
             .and_then(carrier)
-            .and_then(|raw| clipboard::decode_internal_clipboard(raw, &fingerprint))
+            .and_then(|raw| clipboard::decode_slice(raw, &schema))
     });
     DomHost::dispatch(
         host,

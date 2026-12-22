@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { open, editor, caret, state, selectText, blocks } from './helpers.js';
+import { open, editor, caret, state, selectText, blocks, paste } from './helpers.js';
 
 test('entity suggestions accept an application candidate and preview/open it', async ({page}) => {
   await open(page); await caret(page); await page.keyboard.type('@Ad');
@@ -79,4 +79,36 @@ test('slash page creation preserves the empty block identity',async ({page})=>{
   await page.getByRole('button',{name:'Complete entity creation',exact:true}).click();
   await expect.poll(async ()=>blocks((await state(page)).document)[0].content[0].kind).toBe('entity_embed');
   expect(blocks((await state(page)).document)[0].id).toBe(uid);
+});
+
+test('application block kinds insert, duplicate, copy and undo with their own identities', async ({page,context}) => {
+  await open(page); await caret(page); await page.keyboard.type('/gauge');
+  await expect(page.getByRole('option',{name:/^Gauge/})).toBeVisible(); await page.keyboard.press('Enter');
+  const islands=editor(page).getByTestId('island'); await expect(islands).toHaveCount(1);
+  await expect(islands.first()).toContainText('Gauge');
+  const widgets=async()=>blocks((await state(page)).document).map((block:any)=>block.content[0]).filter((node:any)=>node.kind==='widget');
+  const independent=(all:any[])=>{
+    expect(new Set(all.flatMap(node=>node.attrs.parts.map((part:any)=>part.uid))).size).toBe(all.length*2);
+    for(const {attrs:{parts}} of all){expect(parts[0].next).toBe(parts[1].uid);expect(parts[1].params.id).toBe('019a5555-5555-7555-8555-0000000000ee');}
+  };
+  await islands.first().hover(); await page.getByRole('button',{name:'Block actions',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Duplicate',exact:true}).click();
+  await expect.poll(async()=>(await widgets()).length).toBe(2); independent(await widgets());
+  await page.getByRole('button',{name:'Undo',exact:true}).click();
+  await expect.poll(async()=>(await widgets()).length).toBe(1);
+  await caret(page,editor(page).locator('[data-content-kind=paragraph]').last());
+  await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('ControlOrMeta+a');
+  const copied=await editor(page).evaluate(element=>{
+    const data=new DataTransfer(); const event=new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data});
+    Object.defineProperty(event,'clipboardData',{value:data}); element.dispatchEvent(event);
+    return Object.fromEntries([...data.types].map(type=>[type,data.getData(type)]));
+  });
+  expect(copied['text/plain']).toContain('Gauge');
+  await caret(page,editor(page).locator('[data-content-kind=paragraph]').last()); await paste(page,copied);
+  await expect.poll(async()=>(await widgets()).length).toBe(2); independent(await widgets());
+  expect((await state(page)).events.some((event:any)=>event.invalid)).toBe(false);
+  // Every harness page offers the block with other initial attributes. Copies still pass between them.
+  const other=await context.newPage(); await open(other); await caret(other); await paste(other,copied);
+  await expect(editor(other).getByTestId('island')).toHaveCount(1);
+  expect((await state(other)).events.some((event:any)=>event.invalid)).toBe(false);
 });

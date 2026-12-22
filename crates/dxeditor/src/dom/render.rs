@@ -304,7 +304,7 @@ impl Renderer {
             }
         }
         // Island roots are Dioxus-owned; changing attrs must never detach their dialogs/inputs.
-        if crate::engine::identity::is_island_kind(&content.kind.0)
+        if e.schema().is_island(&content.kind.0)
             && old.is_some_and(|n| n.kind == content.kind)
             && existing.is_some()
         {
@@ -537,7 +537,7 @@ impl Renderer {
                 ));
                 el
             }
-            kind if crate::engine::identity::is_island_kind(kind) => {
+            kind if e.schema().is_island(kind) => {
                 let el = element(doc, "div", "dxeditor-island")?;
                 el.set_attribute("contenteditable", "false")?;
                 el.set_attribute("data-island-uid", uid)?;

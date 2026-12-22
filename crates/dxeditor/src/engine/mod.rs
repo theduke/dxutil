@@ -221,7 +221,7 @@ impl EditorEngine {
                 doc.schema = crate::profiles::block_document::BLOCK_DOCUMENT_SCHEMA.into();
             }
         }
-        for op in identity::repairs(&doc, &BTreeMap::new()) {
+        for op in identity::repairs_in(&doc, &BTreeMap::new(), catalog.component_specs()) {
             op.apply(&mut doc)?;
         }
         normalize_initial(&mut doc)?;
@@ -825,26 +825,29 @@ impl EditorEngine {
         if self.options.read_only || tx.ops.is_empty() {
             return Ok(Vec::new());
         }
-        let inserted_ids = identity::prepare_insertions(&self.doc, &mut tx.ops);
+        let inserted_ids =
+            identity::prepare_insertions_in(&self.doc, &mut tx.ops, &self.schema.catalog);
         if tx.selection_after != tx.selection_before {
             tx.selection_after.remap_ids(&inserted_ids);
         }
         // Ordinary typing changes only one inline container. Avoid scanning the
         // entire document for identities or rebuilding paths in that hot path.
         let repair_tree = tx.ops.iter().any(|op| match op {
-            Op::SetContent { before, after, .. } => !same_identities(before, after),
+            Op::SetContent { before, after, .. } => {
+                !same_identities(before, after, &self.schema.catalog)
+            }
             Op::SetBlockAttrs { .. } | Op::SetMetadata { .. } => false,
             _ => true,
         });
         let existing = if repair_tree {
-            existing_islands(&self.doc)
+            existing_islands(&self.doc, &self.schema.catalog)
         } else {
             BTreeMap::new()
         };
         let mut plan = tx.apply_indexed(&mut self.doc, &self.index)?;
         self.map_pending(&tx);
         let mut additions = if repair_tree {
-            identity::repairs(&self.doc, &existing)
+            identity::repairs_in(&self.doc, &existing, &self.schema.catalog)
         } else {
             Vec::new()
         };
@@ -940,7 +943,7 @@ impl EditorEngine {
         mut doc: ComponentDocumentV2,
         policy: HistoryPolicy,
     ) -> Vec<EngineOutput> {
-        for op in identity::repairs(&doc, &BTreeMap::new()) {
+        for op in identity::repairs_in(&doc, &BTreeMap::new(), &self.schema.catalog) {
             if let Err(error) = op.apply(&mut doc) {
                 return vec![error_output(error)];
             }
@@ -1054,21 +1057,28 @@ impl EditorEngine {
         }
     }
 }
-fn existing_islands(doc: &ComponentDocumentV2) -> BTreeMap<String, AttributeMap> {
-    fn visit(node: &crate::ComponentNode, result: &mut BTreeMap<String, AttributeMap>) {
+fn existing_islands(
+    doc: &ComponentDocumentV2,
+    catalog: &crate::ComponentCatalog,
+) -> BTreeMap<String, AttributeMap> {
+    fn visit(
+        node: &crate::ComponentNode,
+        catalog: &crate::ComponentCatalog,
+        result: &mut BTreeMap<String, AttributeMap>,
+    ) {
         if node.kind.0 == "block"
             && let Some(uid) = &node.id
             && let Some(content) = node.content.first()
-            && identity::is_island_kind(&content.kind.0)
+            && catalog.island(&content.kind.0).is_some()
         {
             result.insert(uid.0.clone(), content.attrs.clone());
         }
         for child in &node.content {
-            visit(child, result);
+            visit(child, catalog, result);
         }
     }
     let mut result = BTreeMap::new();
-    visit(&doc.root, &mut result);
+    visit(&doc.root, catalog, &mut result);
     result
 }
 fn normalize_initial(doc: &mut ComponentDocumentV2) -> Result<(), EngineError> {
@@ -1117,6 +1127,30 @@ fn error_output(error: EngineError) -> EngineOutput {
         code: "editor_engine".into(),
         message: error.to_string(),
         recoverable: true,
+    })
+}
+
+/// The slash menu item of an insert entry, if it matches the query.
+fn insert_item(
+    spec: &crate::ComponentSpec,
+    insert: &crate::BlockInsert,
+    query: &str,
+) -> Option<crate::SuggestionItem> {
+    let entry = &insert.entry;
+    let terms = format!("{} {}", entry.label, entry.keywords.join(" "));
+    let score = suggestion::fuzzy_score(query, &terms)?;
+    Some(crate::SuggestionItem {
+        id: format!("{}:{}", spec.id.0, insert.id),
+        label: entry.label.clone(),
+        description: Some(entry.description.clone()),
+        icon: Some(entry.icon.clone()),
+        data: serde_json::json!({
+            "kind": spec.id.0,
+            "insert": insert.id,
+            "group": format!("{:?}", entry.group).to_lowercase(),
+            "shortcut": entry.shortcut,
+        }),
+        priority: -(score as i32),
     })
 }
 
@@ -1225,7 +1259,10 @@ impl EditorEngine {
                     .schema
                     .kinds
                     .values()
-                    .filter_map(|s| s.insert.as_ref())
+                    .flat_map(|s| {
+                        let more = s.inserts.iter().map(|insert| &insert.entry);
+                        s.insert.iter().chain(more)
+                    })
                     .flat_map(|s| std::iter::once(s.label.clone()).chain(s.keywords.clone()))
                     // Headings are offered per level ("/heading 2").
                     .chain((1..=3).map(|level| format!("Heading {level}")))
@@ -1289,12 +1326,17 @@ impl EditorEngine {
     pub fn slash_items(&self, query: &str) -> Vec<crate::SuggestionItem> {
         let mut items = Vec::new();
         for spec in self.schema.kinds.values() {
+            if self.profile == Profile::Composer {
+                break;
+            }
+            items.extend(
+                spec.inserts
+                    .iter()
+                    .filter_map(|insert| insert_item(spec, insert, query)),
+            );
             let Some(insert) = &spec.insert else {
                 continue;
             };
-            if self.profile == Profile::Composer || !self.schema.has_kind(&spec.id.0) {
-                continue;
-            }
             // Details markers only divide a graph node's content.
             if spec.id.0 == "details_break" && self.profile != Profile::GraphNode {
                 continue;
@@ -1322,7 +1364,7 @@ impl EditorEngine {
                     "todo" => serde_json::json!({"checked":false}),
                     "callout" => serde_json::json!({"icon":"💡"}),
                     "code_block" => serde_json::json!({"wrap":false}),
-                    _ => serde_json::json!({}),
+                    _ => spec.default_attributes().into(),
                 };
                 let mut terms = format!("{} {}", label, insert.keywords.join(" "));
                 if level > 0 {
@@ -1383,6 +1425,7 @@ impl EditorEngine {
         items.retain(|item| {
             item.data.get("kind").and_then(serde_json::Value::as_str) != Some("entity_embed")
                 || item.data.get("mode").is_some()
+                || item.data.get("insert").is_some()
         });
         items.sort_by_key(|i| {
             (
@@ -1543,7 +1586,9 @@ impl EditorEngine {
                 .and_then(serde_json::Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            if let Some(mode) = item.data.get("mode").and_then(serde_json::Value::as_str) {
+            if let Some(insert) = item.data.get("insert").and_then(serde_json::Value::as_str) {
+                outputs.extend(self.insert_entry(kind, insert));
+            } else if let Some(mode) = item.data.get("mode").and_then(serde_json::Value::as_str) {
                 if mode == "page" {
                     outputs.extend(self.request_entity_create("page".into(), String::new()));
                 } else {
@@ -1573,7 +1618,8 @@ impl EditorEngine {
             } else {
                 let mut content = crate::ComponentNode::new(kind);
                 content.attrs = attrs;
-                let block = model::block_node(content);
+                let mut block = model::block_node(content);
+                identity::rekey_in(&mut block, &self.schema.catalog);
                 let uid = block.id.as_ref().unwrap().0.clone();
                 outputs.extend(commands::run(
                     self,
@@ -1917,21 +1963,43 @@ impl EditorEngine {
         match self.selection.clone() {
             EditorSelection::Node(uid)
                 if self.content(&uid).is_some_and(|content| {
-                    matches!(
-                        content.kind.0.as_str(),
-                        "entity_embed"
-                            | "image"
-                            | "file"
-                            | "bookmark"
-                            | "divider"
-                            | "details_break"
-                    )
+                    match self.schema.catalog.island(&content.kind.0) {
+                        Some(island) => !island.select_on_insert,
+                        None => matches!(content.kind.0.as_str(), "image" | "divider"),
+                    }
                 }) =>
             {
                 commands::blocks::focus_after(self, uid, true)
             }
             _ => Vec::new(),
         }
+    }
+    /// Inserts the block of a [`crate::BlockInsert`]. Writing continues in its
+    /// text or that of its first child, else as after any inserted block.
+    fn insert_entry(&mut self, kind: &str, insert: &str) -> Vec<EngineOutput> {
+        let Some(block) = self.schema.kinds.get(kind).and_then(|spec| {
+            let insert = spec.inserts.iter().find(|entry| entry.id == insert)?;
+            Some(identity::inserted_block(spec, insert, &self.schema.catalog))
+        }) else {
+            return Vec::new();
+        };
+        let caret = if self.schema.is_island(kind) || kind == "image" {
+            None
+        } else {
+            model::first_caret_in(&block)
+        };
+        let mut outputs = commands::run(
+            self,
+            Command::InsertBlocks {
+                at: crate::InsertAt::Selection,
+                nodes: vec![block],
+            },
+        );
+        outputs.extend(match caret {
+            Some(caret) => commands::run(self, Command::SetSelection(caret)),
+            None => self.continue_after_block(),
+        });
+        outputs
     }
     fn insert_entity(
         &mut self,
@@ -2174,7 +2242,7 @@ impl EditorEngine {
         keep_block_selection: bool,
     ) -> Vec<EngineOutput> {
         for block in &mut blocks {
-            identity::rekey(block);
+            identity::rekey_in(block, &self.schema.catalog);
         }
         let mut commands = Vec::new();
         if matches!(&self.selection,EditorSelection::Text(range) if !range.is_collapsed()) {
@@ -2216,7 +2284,7 @@ impl EditorEngine {
             return Vec::new();
         }
         for block in &mut blocks {
-            identity::rekey(block);
+            identity::rekey_in(block, &self.schema.catalog);
         }
         // Plain/HTML paragraph slices merge at the caret. Whole internal blocks retain boundaries.
         if let Some(range) = self
@@ -2347,24 +2415,30 @@ fn map_point(point: &mut TextPoint, ops: &[Op], after_affinity: bool) {
         }
     }
 }
-fn same_identities(a: &crate::ComponentNode, b: &crate::ComponentNode) -> bool {
-    fn collect(node: &crate::ComponentNode, ids: &mut Vec<String>) {
+fn same_identities(
+    a: &crate::ComponentNode,
+    b: &crate::ComponentNode,
+    catalog: &crate::ComponentCatalog,
+) -> bool {
+    fn collect(
+        node: &crate::ComponentNode,
+        catalog: &crate::ComponentCatalog,
+        ids: &mut Vec<String>,
+    ) {
         if let Some(id) = &node.id {
             ids.push(id.0.clone());
         }
-        if identity::is_island_kind(&node.kind.0) {
-            ids.extend(identity::owned_uids(&serde_json::Value::Object(
-                node.attrs.clone(),
-            )));
+        if let Some(island) = catalog.island(&node.kind.0) {
+            ids.extend(identity::island_identities(&node.attrs, island, catalog));
         }
         for child in &node.content {
-            collect(child, ids);
+            collect(child, catalog, ids);
         }
     }
     let mut before = Vec::new();
     let mut after = Vec::new();
-    collect(a, &mut before);
-    collect(b, &mut after);
+    collect(a, catalog, &mut before);
+    collect(b, catalog, &mut after);
     before == after
 }
 fn trailing_paragraph_ops(doc: &ComponentDocumentV2) -> Vec<Op> {

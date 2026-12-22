@@ -1,9 +1,11 @@
+pub use block_spec::{AttributePath, BlockInsert, IslandIdentity, IslandSpec, PathStep};
 pub use component_editor::{
     ComponentChange, ComponentEditor, ComponentEditorEvent, ComponentEditorHandle,
 };
 pub use islands::{IslandContext, IslandRegistry, IslandRenderer, IslandState};
 pub use protocol::InsertAt;
 pub use protocol::PastedFile;
+mod block_spec;
 pub mod catalog;
 pub mod codec;
 pub mod component;
@@ -16,6 +18,7 @@ pub mod entity_link;
 #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
 mod fallback;
 pub mod format;
+mod image_links;
 pub mod islands;
 #[cfg(feature = "markdown")]
 pub mod markdown;
@@ -35,8 +38,9 @@ pub use component_spec::{
     AttributeSpec, AttributeType, ClipboardPolicy, ComponentBehavior, ComponentCatalog,
     ComponentCatalogError, ComponentKind, ComponentSpec, ContentRule, DomDescriptor,
     FORMAT_MARKDOWN, FORMAT_PLAIN_TEXT, FORMAT_TYPED_DOCUMENT, FormatCapability, IdentityPolicy,
-    PlainTextFallback, UrlRole, is_safe_media_url, is_safe_url, is_safe_url_for_role,
-    normalize_link_url, register_standard_component_specs, validate_component_document,
+    InsertGroup, InsertSpec, PlainTextFallback, UrlRole, is_safe_media_url, is_safe_url,
+    is_safe_url_for_role, normalize_link_url, register_standard_component_specs,
+    validate_component_document,
 };
 pub use document::{
     BlockNode, EditorDocument, InlineNode, Mark, NodeContent, NodeId, TableCell, TableNode,

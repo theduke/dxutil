@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::block_spec::{BlockInsert, IslandIdentity, IslandSpec};
+
 use crate::document_v2::{
     COMPONENT_BLOCKQUOTE, COMPONENT_BULLET_LIST, COMPONENT_CODE_BLOCK, COMPONENT_DOCUMENT,
     COMPONENT_DOCUMENT_SCHEMA, COMPONENT_DOCUMENT_VERSION, COMPONENT_HARD_BREAK,
@@ -232,6 +234,13 @@ pub struct ComponentSpec {
     pub semantic_class: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insert: Option<InsertSpec>,
+    /// Slash menu entries that insert this kind with given attributes and
+    /// children, in addition to `insert`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<BlockInsert>,
+    /// Set for blocks that the application draws and the editor treats as atoms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub island: Option<IslandSpec>,
     pub id: ComponentId,
     pub component_version: u32,
     pub label: String,
@@ -261,6 +270,8 @@ impl ComponentSpec {
         Self {
             semantic_class: None,
             insert: None,
+            inserts: Vec::new(),
+            island: None,
             id: id.into(),
             component_version: 1,
             label: label.into(),
@@ -281,9 +292,63 @@ impl ComponentSpec {
         }
     }
 
+    /// An atomic block drawn by the application. Give it attributes and insert
+    /// entries, then pass it to [`crate::EditorCatalog::register_block`].
+    /// Other applications see its label unless `plain_text` says otherwise.
+    pub fn island(
+        id: impl Into<ComponentId>,
+        label: impl Into<String>,
+        island: IslandSpec,
+    ) -> Self {
+        let label = label.into();
+        let mut spec = Self::new(
+            id,
+            label.clone(),
+            ComponentKind::Block,
+            Some("block_content"),
+            ContentRule::Empty,
+            "div",
+        );
+        spec.identity = IdentityPolicy::None;
+        spec.plain_text = PlainTextFallback::Fixed(label);
+        spec.island = Some(island);
+        spec
+    }
+
     pub fn attribute(mut self, name: impl Into<String>, spec: AttributeSpec) -> Self {
         self.attributes.insert(name.into(), spec);
         self
+    }
+
+    pub fn insert(mut self, insert: BlockInsert) -> Self {
+        self.inserts.push(insert);
+        self
+    }
+
+    /// The specification without what is only offered or displayed, which has
+    /// no influence on the documents it admits.
+    fn content_model(&self) -> Self {
+        let mut spec = self.clone();
+        spec.label.clear();
+        spec.insert = None;
+        spec.inserts.clear();
+        spec.plain_text = PlainTextFallback::None;
+        if let Some(island) = &mut spec.island {
+            island.select_on_insert = false;
+        }
+        // Applications may register the same kinds in any order.
+        if let ContentRule::Kinds { kinds, .. } = &mut spec.content {
+            kinds.sort();
+        }
+        spec
+    }
+
+    /// The attributes a new node starts with.
+    pub(crate) fn default_attributes(&self) -> Map<String, Value> {
+        self.attributes
+            .iter()
+            .filter_map(|(name, spec)| Some((name.clone(), spec.default.clone()?)))
+            .collect()
     }
 
     pub fn markdown_capability(mut self, capability: FormatCapability) -> Self {
@@ -338,6 +403,15 @@ impl ComponentCatalog {
         self.specs.get(&ComponentId::from(id))
     }
 
+    /// The island description of a kind, if the kind is an island.
+    pub fn island(&self, kind: &str) -> Option<&IslandSpec> {
+        self.spec_by_id(kind)?.island.as_ref()
+    }
+
+    pub(crate) fn spec_mut(&mut self, id: &str) -> Option<&mut ComponentSpec> {
+        self.specs.get_mut(&ComponentId::from(id))
+    }
+
     pub fn specs(&self) -> impl Iterator<Item = &ComponentSpec> {
         self.specs.values()
     }
@@ -375,8 +449,16 @@ impl ComponentCatalog {
         Ok(())
     }
 
+    /// Identifies the documents this catalog admits. Catalogs that only label
+    /// or offer their blocks differently have the same fingerprint, so editors
+    /// using them can exchange copied blocks.
     pub fn schema_fingerprint(&self) -> String {
-        let canonical = serde_json::to_vec(&self.specs)
+        let specs = self
+            .specs
+            .values()
+            .map(ComponentSpec::content_model)
+            .collect::<Vec<_>>();
+        let canonical = serde_json::to_vec(&specs)
             .expect("component specifications are always JSON serializable");
         let digest = Sha256::digest(canonical);
         let mut fingerprint = String::with_capacity(digest.len() * 2);
@@ -388,7 +470,7 @@ impl ComponentCatalog {
     }
 }
 
-fn validate_spec(spec: &ComponentSpec) -> Result<(), ComponentCatalogError> {
+pub(crate) fn validate_spec(spec: &ComponentSpec) -> Result<(), ComponentCatalogError> {
     if spec.id.0.trim().is_empty() {
         return Err(invalid_spec(spec, "component ID must not be empty"));
     }
@@ -412,10 +494,27 @@ fn validate_spec(spec: &ComponentSpec) -> Result<(), ComponentCatalogError> {
     if spec.kind == ComponentKind::Mark && !matches!(spec.content, ContentRule::Empty) {
         return Err(invalid_spec(spec, "marks cannot contain child nodes"));
     }
+    if let Some(island) = &spec.island {
+        if spec.kind != ComponentKind::Block || !matches!(spec.content, ContentRule::Empty) {
+            return Err(invalid_spec(spec, "islands must be blocks without content"));
+        }
+        if island.identities.iter().any(|identity| {
+            let (IslandIdentity::Owned(path)
+            | IslandIdentity::Block(path)
+            | IslandIdentity::Nodes(path)) = identity;
+            path.is_empty()
+        }) {
+            return Err(invalid_spec(spec, "identity paths must not be empty"));
+        }
+    }
+    let mut entries = BTreeSet::new();
+    if !spec.inserts.iter().all(|insert| entries.insert(&insert.id)) {
+        return Err(invalid_spec(spec, "insert entries need distinct IDs"));
+    }
     Ok(())
 }
 
-fn invalid_spec(spec: &ComponentSpec, message: &str) -> ComponentCatalogError {
+pub(crate) fn invalid_spec(spec: &ComponentSpec, message: &str) -> ComponentCatalogError {
     ComponentCatalogError::InvalidSpec {
         component: spec.id.0.clone(),
         message: message.to_string(),

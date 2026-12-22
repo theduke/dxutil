@@ -36,6 +36,9 @@ impl EditingSchema {
     pub fn has_kind(&self, kind: &str) -> bool {
         self.kinds.contains_key(kind)
     }
+    pub fn is_island(&self, kind: &str) -> bool {
+        self.catalog.island(kind).is_some()
+    }
     pub fn is_atom(&self, kind: &str) -> bool {
         self.kinds
             .get(kind)

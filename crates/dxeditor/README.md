@@ -42,9 +42,12 @@ Editor components include their styles.
 
 `ComponentEditor` defaults to `EditorCatalog::block_document()`. Use
 `EditorCatalog::graph_node()` for rich node content without nested graphs, or
-extend a catalog with your own component specifications. `IslandRegistry` mounts
-your Dioxus components inside blocks. `EntityLinkExtension` supplies entity search,
+add block kinds of your own with `EditorCatalog::register_block`. `IslandRegistry`
+mounts your Dioxus components inside blocks. `EntityLinkExtension` supplies entity search,
 preview, and open callbacks; entity links use `semantic:entity:<id>` URLs.
+
+Read-only `MarkdownEditor`, `Editor` and `DocumentView` take `images_as_links` for
+text from authors who must not make the reader's browser load an address.
 
 `on_ready` provides a `ComponentEditorHandle` for commands, undo/redo, insertion,
 snapshots, and document replacement. `on_change` emits a validated

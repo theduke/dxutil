@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    ComponentNode,
+    ClipboardPolicy, ComponentCatalog, ComponentNode, ComponentSpec, PlainTextFallback,
     component_spec::{is_safe_media_url, is_safe_url},
     profiles::composer::ComposerValue,
 };
 
-use super::html::HtmlNode;
+use super::{html::HtmlNode, identity::BUILT_IN, schema::EditingSchema};
 
 pub const INTERNAL_CLIPBOARD_MIME: &str = "application/x-semantic-dxeditor+json";
 pub const COMPOSER_CLIPBOARD_MIME: &str = "application/x-semantic-composer+json";
@@ -58,23 +58,29 @@ pub enum ClipboardError {
     Serialization(#[from] serde_json::Error),
 }
 
-/// Remove structural identities, keeping entity references and island-owned
-/// identities intact. The transaction identity repair pass rekeys copied islands
-/// consistently with all their references if the original is still present.
+/// Remove structural identities, keeping entity references and the attributes of
+/// islands intact. Pasting rekeys islands consistently with all their references.
 pub fn strip_copied_identities(node: &mut ComponentNode) {
+    strip_identities(node, &BUILT_IN);
+}
+
+fn strip_identities(node: &mut ComponentNode, catalog: &ComponentCatalog) {
     node.id = None;
+    if catalog.island(&node.kind.0).is_some() {
+        return;
+    }
     for name in ["id", "uid", "semanticId"] {
         node.attrs.remove(name);
     }
     // Embedded opaque CDV2 nodes need new identities too. They do not participate
     // in the live block index, so strip their ids rather than leaking duplicates.
-    for name in ["originalNode", "original_node", "raw"] {
+    for name in ["originalNode", "original_node"] {
         if let Some(value) = node.attrs.get_mut(name) {
             strip_embedded_identities(value);
         }
     }
     for child in &mut node.content {
-        strip_copied_identities(child);
+        strip_identities(child, catalog);
     }
 }
 
@@ -93,15 +99,103 @@ fn strip_embedded_identities(value: &mut Value) {
     }
 }
 
+/// What other applications see of an island, if its specification says so.
+fn island_text(node: &ComponentNode, spec: &ComponentSpec) -> Option<String> {
+    match &spec.plain_text {
+        PlainTextFallback::TextContent => None,
+        PlainTextFallback::Attribute(name) => Some(
+            node.attrs
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or(&spec.label)
+                .into(),
+        ),
+        PlainTextFallback::Fixed(text) => Some(text.clone()),
+        PlainTextFallback::None => Some(String::new()),
+    }
+}
+
+/// The text of an island that must not be copied as such, even if its
+/// specification names none.
+fn text_only(node: &ComponentNode, spec: &ComponentSpec) -> Option<String> {
+    if spec.clipboard != ClipboardPolicy::TextOnly {
+        return None;
+    }
+    island_text(node, spec).or_else(|| {
+        ["title", "url"]
+            .iter()
+            .filter_map(|name| node.attrs.get(*name).and_then(Value::as_str))
+            .find(|text| !text.is_empty())
+            .or(Some(&spec.label))
+            .map(str::to_string)
+    })
+}
+
+/// Replaces islands for which `text` returns something by paragraphs with it.
+fn islands_to_text(
+    nodes: &mut [ComponentNode],
+    catalog: &ComponentCatalog,
+    text: fn(&ComponentNode, &ComponentSpec) -> Option<String>,
+) {
+    for node in nodes {
+        if let Some(text) = catalog
+            .spec(&node.kind)
+            .filter(|spec| spec.island.is_some())
+            .and_then(|spec| text(node, spec))
+        {
+            let content = if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![ComponentNode::text(text)]
+            };
+            *node = ComponentNode::container("paragraph", None, content);
+        } else {
+            islands_to_text(&mut node.content, catalog, text);
+        }
+    }
+}
+
+/// The copied blocks as other applications get them, for the HTML and plain
+/// text formats.
+pub fn external_blocks(slice: &ClipboardSlice, catalog: &ComponentCatalog) -> Vec<ComponentNode> {
+    let mut blocks = slice.content.clone();
+    islands_to_text(&mut blocks, catalog, |node, spec| {
+        island_text(node, spec).or_else(|| text_only(node, spec))
+    });
+    blocks
+}
+
+/// [`encode_slice`] for documents with built-in kinds only.
 pub fn encode_internal_clipboard(
     slice: &ClipboardSlice,
     schema_fingerprint: &str,
 ) -> Result<String, ClipboardError> {
-    if !valid_slice(slice) {
+    encode(slice, &BUILT_IN, schema_fingerprint)
+}
+
+/// The internal clipboard format of a slice, for editors whose catalog admits
+/// the same documents.
+pub fn encode_slice(
+    slice: &ClipboardSlice,
+    schema: &EditingSchema,
+) -> Result<String, ClipboardError> {
+    encode(slice, &schema.catalog, &schema.fingerprint)
+}
+
+fn encode(
+    slice: &ClipboardSlice,
+    catalog: &ComponentCatalog,
+    schema_fingerprint: &str,
+) -> Result<String, ClipboardError> {
+    if !valid_slice(slice, catalog) {
         return Err(ClipboardError::InvalidContent);
     }
     let mut slice = slice.clone();
-    slice.content.iter_mut().for_each(strip_copied_identities);
+    islands_to_text(&mut slice.content, catalog, text_only);
+    for node in &mut slice.content {
+        strip_identities(node, catalog);
+    }
     let encoded = serde_json::to_string(&ClipboardEnvelope {
         version: INTERNAL_CLIPBOARD_VERSION,
         schema: INTERNAL_CLIPBOARD_SCHEMA.into(),
@@ -114,7 +208,22 @@ pub fn encode_internal_clipboard(
     Ok(encoded)
 }
 
+/// [`decode_slice`] for documents with built-in kinds only.
 pub fn decode_internal_clipboard(raw: &str, schema_fingerprint: &str) -> Option<ClipboardSlice> {
+    decode(raw, &BUILT_IN, schema_fingerprint)
+}
+
+/// Reads the internal clipboard format, if it comes from an editor whose
+/// catalog admits the same documents.
+pub fn decode_slice(raw: &str, schema: &EditingSchema) -> Option<ClipboardSlice> {
+    decode(raw, &schema.catalog, &schema.fingerprint)
+}
+
+fn decode(
+    raw: &str,
+    catalog: &ComponentCatalog,
+    schema_fingerprint: &str,
+) -> Option<ClipboardSlice> {
     if raw.is_empty() || raw.len() > MAX_CLIPBOARD_BYTES {
         return None;
     }
@@ -122,14 +231,14 @@ pub fn decode_internal_clipboard(raw: &str, schema_fingerprint: &str) -> Option<
     if envelope.version != INTERNAL_CLIPBOARD_VERSION
         || envelope.schema != INTERNAL_CLIPBOARD_SCHEMA
         || envelope.schema_fingerprint != schema_fingerprint
-        || !valid_slice(&envelope.slice)
+        || !valid_slice(&envelope.slice, catalog)
     {
         return None;
     }
     Some(envelope.slice)
 }
 
-fn valid_slice(slice: &ClipboardSlice) -> bool {
+fn valid_slice(slice: &ClipboardSlice, catalog: &ComponentCatalog) -> bool {
     // The openness cannot exceed the depth of a legal tree.
     if slice.open_start > MAX_CLIPBOARD_DEPTH || slice.open_end > MAX_CLIPBOARD_DEPTH {
         return false;
@@ -138,15 +247,20 @@ fn valid_slice(slice: &ClipboardSlice) -> bool {
     slice
         .content
         .iter()
-        .all(|node| valid_node(node, 0, &mut remaining))
+        .all(|node| valid_node(node, catalog, 0, &mut remaining))
 }
 
-fn valid_node(node: &ComponentNode, depth: usize, remaining: &mut usize) -> bool {
+fn valid_node(
+    node: &ComponentNode,
+    catalog: &ComponentCatalog,
+    depth: usize,
+    remaining: &mut usize,
+) -> bool {
     if depth > MAX_CLIPBOARD_DEPTH || *remaining == 0 {
         return false;
     }
     *remaining -= 1;
-    if !matches!(
+    let known = matches!(
         node.kind.0.as_str(),
         "document"
             | "block_children"
@@ -166,12 +280,6 @@ fn valid_node(node: &ComponentNode, depth: usize, remaining: &mut usize) -> bool
             | "table_cell"
             | "table_header_cell"
             | "image"
-            | "file"
-            | "bookmark"
-            | "entity_embed"
-            | "unsupported"
-            | "graph"
-            | "details_break"
             | "text"
             | "hard_break"
             | "mention"
@@ -188,10 +296,12 @@ fn valid_node(node: &ComponentNode, depth: usize, remaining: &mut usize) -> bool
             | "task_item"
             | "thematic_break"
             | "table_header"
-    ) || node
-        .text
-        .as_ref()
-        .is_some_and(|text| text.len() > MAX_CLIPBOARD_TEXT)
+    ) || catalog.island(&node.kind.0).is_some();
+    if !known
+        || node
+            .text
+            .as_ref()
+            .is_some_and(|text| text.len() > MAX_CLIPBOARD_TEXT)
         || (node.kind.0 == "text" && (node.text.is_none() || !node.content.is_empty()))
         || (node.kind.0 != "text" && node.text.is_some())
     {
@@ -251,7 +361,7 @@ fn valid_node(node: &ComponentNode, depth: usize, remaining: &mut usize) -> bool
     }
     node.content
         .iter()
-        .all(|child| valid_node(child, depth + 1, remaining))
+        .all(|child| valid_node(child, catalog, depth + 1, remaining))
 }
 
 /// RFC-4180 style tab-separated fields with strict editor table limits. A tab is

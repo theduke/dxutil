@@ -1,7 +1,9 @@
 use dioxus::prelude::*;
 #[component]
 pub(super) fn Icon(name: String) -> Element {
+    // Applications bring icons for their own blocks as `path:` and SVG path data.
     let path = match name.as_str() {
+        custom if custom.starts_with("path:") => &custom["path:".len()..],
         "plus" => "M12 4v16M4 12h16",
         "paragraph" => "M14 20V4H9a5 5 0 0 0 0 10h2M11 4v16M18 4v16",
         "heading" => "M5 4v16M19 4v16M5 12h14",

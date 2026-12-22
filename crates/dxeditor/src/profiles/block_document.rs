@@ -3,7 +3,8 @@ use serde_json::json;
 
 use crate::{
     AttributeSpec, AttributeType, ComponentCatalog, ComponentCatalogError, ComponentKind,
-    ComponentNode, ComponentSpec, ContentRule, IdentityPolicy, ValidationIssue,
+    ComponentNode, ComponentSpec, ContentRule, IdentityPolicy, IslandIdentity, IslandSpec,
+    ValidationIssue,
     component_spec::{InsertGroup, InsertSpec},
 };
 
@@ -43,6 +44,10 @@ pub fn register_block_document_specs(
         "graph",
         "details_break",
     ];
+    let island = |identities: &[IslandIdentity]| IslandSpec {
+        identities: identities.to_vec(),
+        ..IslandSpec::default()
+    };
     let mut root = ComponentSpec::new(
         "document",
         "Document",
@@ -182,6 +187,20 @@ pub fn register_block_document_specs(
                 spec = spec.attribute(name, AttributeSpec::optional(AttributeType::String));
             }
         }
+        spec.island = match *kind {
+            "graph" => Some(
+                island(&[
+                    IslandIdentity::Owned("nodes/*/uid".into()),
+                    IslandIdentity::Nodes("nodes/*/content".into()),
+                    IslandIdentity::Owned("edges/*/uid".into()),
+                ])
+                .select_on_insert(),
+            ),
+            "file" | "bookmark" | "entity_embed" | "unsupported" | "details_break" => {
+                Some(island(&[]))
+            }
+            _ => None,
+        };
         match *kind {
             "graph" => {
                 spec = spec
@@ -406,6 +425,10 @@ pub fn register_markdown_notes_specs(
         if spec.id.0 == "table" {
             spec.attributes.remove("header_column");
             spec.attributes.remove("column_widths");
+        }
+        if spec.id.0 == "unsupported" {
+            // Here `raw` is the standard node that Markdown could not decode.
+            spec.island = Some(IslandSpec::default().identity(IslandIdentity::Nodes("raw".into())));
         }
         if spec.id.0 == "code_block" {
             spec = spec.attribute("info", AttributeSpec::optional(AttributeType::String));

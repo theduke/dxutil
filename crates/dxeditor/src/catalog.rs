@@ -1,5 +1,9 @@
 use crate::{
-    component_spec::{ComponentCatalog, ComponentCatalogError, register_standard_component_specs},
+    BlockInsert, UnknownComponentPolicy, ValidationLimits,
+    component_spec::{
+        ComponentCatalog, ComponentCatalogError, ComponentSpec, ContentRule, invalid_spec,
+        register_standard_component_specs, validate_component_document, validate_spec,
+    },
     format::{DocumentFormatRegistry, register_standard_document_formats},
     suggestion::SuggestionRegistry,
 };
@@ -15,6 +19,49 @@ impl Default for EditorCatalogConfig {
             register_defaults: true,
         }
     }
+}
+
+/// Names the engine or its document formats interpret, which some catalogs lack.
+const RESERVED_KINDS: [&str; 14] = [
+    "page",
+    "chip",
+    "graph",
+    "opaque_markdown",
+    "opaque_markdown_block",
+    "opaque_markdown_inline",
+    "unknown_component",
+    "blockquote",
+    "bullet_list",
+    "ordered_list",
+    "task_list",
+    "list_item",
+    "task_item",
+    "thematic_break",
+];
+
+/// An entry must insert a valid block. Otherwise choosing it would leave a
+/// document that cannot be saved.
+fn validate_insert(
+    specs: &ComponentCatalog,
+    spec: &ComponentSpec,
+    insert: &BlockInsert,
+) -> Result<(), ComponentCatalogError> {
+    let block = crate::engine::identity::inserted_block(spec, insert, specs);
+    validate_component_document(
+        &crate::engine::model::document(vec![block]),
+        specs,
+        &ValidationLimits::default(),
+        UnknownComponentPolicy::Reject,
+    )
+    .map_err(|error| {
+        invalid_spec(
+            spec,
+            &format!(
+                "insert entry '{}' makes an invalid block: {error}",
+                insert.entry.label
+            ),
+        )
+    })
 }
 
 #[derive(Clone)]
@@ -81,6 +128,90 @@ impl EditorCatalog {
         crate::profiles::block_document::register_composer_specs(&mut catalog.component_specs)
             .expect("composer specifications must be valid");
         catalog
+    }
+
+    /// Adds a block kind of the application to a block document or graph node
+    /// catalog. For now it must be an island, made with [`ComponentSpec::island`];
+    /// the renderer registered under the same kind in [`crate::IslandRegistry`]
+    /// draws it. Documents containing a kind need a catalog that knows it.
+    pub fn register_block(&mut self, spec: ComponentSpec) -> Result<(), ComponentCatalogError> {
+        if spec.island.is_none() || spec.group.as_deref() != Some("block_content") {
+            return Err(invalid_spec(
+                &spec,
+                "not created with ComponentSpec::island",
+            ));
+        }
+        if RESERVED_KINDS.contains(&spec.id.0.as_str()) {
+            return Err(invalid_spec(&spec, "the kind has a meaning in the editor"));
+        }
+        if self.component_specs.island("entity_embed").is_none() {
+            return Err(invalid_spec(&spec, "this catalog has no islands"));
+        }
+        let mut specs = self.component_specs.clone();
+        specs.register(spec.clone())?;
+        if let Some(block) = specs.spec_mut("block")
+            && let ContentRule::Kinds { kinds, .. } = &mut block.content
+        {
+            kinds.push(spec.id.clone());
+        }
+        if let Some(entry) = &spec.insert {
+            validate_insert(&specs, &spec, &BlockInsert::new("", entry.clone()))?;
+        }
+        for insert in &spec.inserts {
+            validate_insert(&specs, &spec, insert)?;
+        }
+        self.component_specs = specs;
+        Ok(())
+    }
+
+    /// Adjusts a registered block kind: any part of an island, for example to
+    /// declare what the application keeps in the attributes of `unsupported`,
+    /// and the insert entries of other blocks.
+    pub fn update_block(
+        &mut self,
+        kind: &str,
+        update: impl FnOnce(&mut ComponentSpec),
+    ) -> Result<(), ComponentCatalogError> {
+        let Some(current) = self
+            .component_specs
+            .spec_by_id(kind)
+            .filter(|spec| spec.group.as_deref() == Some("block_content"))
+        else {
+            return Err(ComponentCatalogError::InvalidSpec {
+                component: kind.into(),
+                message: "not a registered block".into(),
+            });
+        };
+        let mut spec = current.clone();
+        update(&mut spec);
+        if spec.id != current.id || spec.group != current.group {
+            return Err(invalid_spec(&spec, "a block keeps its kind and role"));
+        }
+        if current.island.is_some() {
+            if spec.island.is_none() {
+                return Err(invalid_spec(&spec, "an island stays an island"));
+            }
+        } else {
+            let mut offered = current.clone();
+            offered.insert = spec.insert.clone();
+            offered.inserts = spec.inserts.clone();
+            if offered != spec {
+                return Err(invalid_spec(
+                    &spec,
+                    "only the insert entries of this block can change",
+                ));
+            }
+        }
+        validate_spec(&spec)?;
+        let mut specs = self.component_specs.clone();
+        if let Some(slot) = specs.spec_mut(kind) {
+            *slot = spec.clone();
+        }
+        for insert in &spec.inserts {
+            validate_insert(&specs, &spec, insert)?;
+        }
+        self.component_specs = specs;
+        Ok(())
     }
 
     pub fn builder() -> EditorCatalogBuilder {

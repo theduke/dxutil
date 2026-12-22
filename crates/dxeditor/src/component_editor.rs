@@ -696,7 +696,7 @@ pub fn ComponentEditor(
                     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
                     let _ = (&event, &mount_handle, &ready_once);
                 },
-                {native_document(&document, entity_links.clone(), read_only)}
+                {native_document(&document, &catalog, entity_links.clone(), read_only)}
             }
             div { class: "dxeditor__overlays", "data-dxeditor-overlays": "",
                 {editor_surfaces(ui_state, handle.clone(), catalog.clone())}
@@ -709,14 +709,15 @@ pub fn ComponentEditor(
 
 fn native_document(
     document: &ComponentDocumentV2,
+    catalog: &EditorCatalog,
     entity_links: Option<crate::EntityLinkExtension>,
     read_only: bool,
 ) -> Element {
     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
-    return rsx! { crate::fallback::BlockDocumentFallback {document: document.clone(), entity_links, read_only} };
+    return rsx! { crate::fallback::BlockDocumentFallback {document: document.clone(), catalog: catalog.clone(), entity_links, read_only} };
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
     {
-        let _ = (document, entity_links, read_only);
+        let _ = (document, catalog, entity_links, read_only);
         rsx! {}
     }
 }

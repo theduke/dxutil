@@ -81,16 +81,20 @@ pub(crate) fn sync_engine_changes(
     mut states: Signal<BTreeMap<String, IslandState>>,
     dirty: Option<&[String]>,
 ) {
-    use crate::engine::EditorSelection;
-    fn collect<'a>(node: &'a ComponentNode, islands: &mut Vec<(&'a str, &'a ComponentNode)>) {
+    use crate::engine::{EditorSelection, schema::EditingSchema};
+    fn collect<'a>(
+        node: &'a ComponentNode,
+        schema: &EditingSchema,
+        islands: &mut Vec<(&'a str, &'a ComponentNode)>,
+    ) {
         if node.kind.0 == "block"
             && let (Some(uid), Some(content)) = (node.id.as_ref(), node.content.first())
-            && crate::engine::identity::is_island_kind(&content.kind.0)
+            && schema.is_island(&content.kind.0)
         {
             islands.push((&uid.0, content));
         }
         for child in &node.content {
-            collect(child, islands);
+            collect(child, schema, islands);
         }
     }
     let mut islands = Vec::new();
@@ -98,13 +102,13 @@ pub(crate) fn sync_engine_changes(
         for uid in dirty {
             if let Some(content) = engine
                 .content(uid)
-                .filter(|content| crate::engine::identity::is_island_kind(&content.kind.0))
+                .filter(|content| engine.schema().is_island(&content.kind.0))
             {
                 islands.push((uid.as_str(), content));
             }
         }
     } else {
-        collect(&engine.document().root, &mut islands);
+        collect(&engine.document().root, engine.schema(), &mut islands);
     }
     if islands.is_empty() && states.peek().is_empty() {
         return;

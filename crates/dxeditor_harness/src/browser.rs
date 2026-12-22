@@ -1,8 +1,9 @@
 use dioxus::prelude::*;
 use dxeditor::{
-    ComponentDocumentV2, ComponentNode, EditorCatalog, EntityLinkCandidate, EntityLinkExtension,
-    EntityLinkPreview, EntityLinkProvider, IslandRegistry, SuggestionItem, SuggestionProvider,
-    SuggestionQueryContext, SuggestionRegistry,
+    AttributeSpec, AttributeType, BlockInsert, ComponentDocumentV2, ComponentNode, ComponentSpec,
+    EditorCatalog, EntityLinkCandidate, EntityLinkExtension, EntityLinkPreview, EntityLinkProvider,
+    InsertGroup, InsertSpec, IslandIdentity, IslandRegistry, IslandSpec, PlainTextFallback,
+    SuggestionItem, SuggestionProvider, SuggestionQueryContext, SuggestionRegistry,
     engine::{identity::new_uid, model},
     profiles::composer::*,
 };
@@ -28,6 +29,49 @@ fn content(kind: &str, text: &str) -> ComponentNode {
         _ => {}
     }
     model::block_node(node)
+}
+/// A block kind of the application: parts with identities, one of which refers
+/// to the other, and a parameter named `id` that the block does not own.
+fn harness_catalog() -> EditorCatalog {
+    let part = |label: &str| {
+        let parts = [new_uid(), new_uid()];
+        BlockInsert::new(
+            label.to_lowercase(),
+            InsertSpec {
+                label: label.into(),
+                description: "A block registered by the harness.".into(),
+                icon: "path:M4 20V10M10 20V4M16 20v-8M22 20H2".into(),
+                keywords: vec!["widget".into()],
+                group: InsertGroup::Advanced,
+                shortcut: None,
+            },
+        )
+        .attributes(
+            serde_json::from_value(json!({
+                "title": label,
+                "parts": [
+                    {"uid": parts[0], "next": parts[1]},
+                    {"uid": parts[1], "params": {"id": "019a5555-5555-7555-8555-0000000000ee"}},
+                ],
+            }))
+            .unwrap(),
+        )
+    };
+    let mut spec = ComponentSpec::island(
+        "widget",
+        "Widget",
+        IslandSpec::default().identity(IslandIdentity::Owned("parts/*/uid".into())),
+    )
+    .insert(part("Counter"))
+    .insert(part("Gauge"))
+    .attribute("title", AttributeSpec::optional(AttributeType::String))
+    .attribute("parts", AttributeSpec::optional(AttributeType::Array));
+    spec.plain_text = PlainTextFallback::Attribute("title".into());
+    let mut catalog = EditorCatalog::block_document();
+    catalog
+        .register_block(spec)
+        .expect("the harness kind is valid");
+    catalog
 }
 fn table() -> ComponentNode {
     let mut node = ComponentNode::new("table");
@@ -234,10 +278,11 @@ pub fn App() -> Element {
     let mut islands = IslandRegistry::default();
     islands.register("entity_embed", Rc::new(|context| rsx! { Island {context} }));
     islands.register("graph", Rc::new(|context| rsx! { Island {context} }));
+    islands.register("widget", Rc::new(|context| rsx! { Island {context} }));
     let catalog = if route == "/graph-node" {
         EditorCatalog::graph_node()
     } else {
-        EditorCatalog::block_document()
+        harness_catalog()
     };
     let entity_links = if fixture == "no-provider" {
         None

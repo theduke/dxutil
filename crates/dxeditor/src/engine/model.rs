@@ -262,25 +262,26 @@ pub fn is_text_kind(kind: &str) -> bool {
     )
 }
 pub fn first_caret(doc: &ComponentDocumentV2) -> Option<super::selection::EditorSelection> {
-    fn visit(node: &ComponentNode) -> Option<super::selection::EditorSelection> {
-        if node.kind.0 == "block"
-            && let Some(uid) = &node.id
-            && let Some(content) = node.content.first()
-        {
-            if is_text_kind(&content.kind.0) {
-                return Some(super::selection::EditorSelection::caret(
-                    InlineContainerRef::Block(uid.0.clone()),
-                    0,
-                ));
-            }
-            if content.kind.0 == "image" {
-                return Some(super::selection::EditorSelection::caret(
-                    InlineContainerRef::Caption(uid.0.clone()),
-                    0,
-                ));
-            }
+    first_caret_in(&doc.root)
+}
+/// The first place to write within a block or document root.
+pub fn first_caret_in(node: &ComponentNode) -> Option<super::selection::EditorSelection> {
+    if node.kind.0 == "block"
+        && let Some(uid) = &node.id
+        && let Some(content) = node.content.first()
+    {
+        if is_text_kind(&content.kind.0) {
+            return Some(super::selection::EditorSelection::caret(
+                InlineContainerRef::Block(uid.0.clone()),
+                0,
+            ));
         }
-        node.content.iter().find_map(visit)
+        if content.kind.0 == "image" {
+            return Some(super::selection::EditorSelection::caret(
+                InlineContainerRef::Caption(uid.0.clone()),
+                0,
+            ));
+        }
     }
-    visit(&doc.root)
+    node.content.iter().find_map(first_caret_in)
 }

@@ -654,6 +654,9 @@ pub fn Editor(
     #[props(default)] external_revision: Option<u64>,
     #[props(default = "Document editor".to_string())] aria_label: String,
     #[props(default)] entity_links: Option<crate::EntityLinkExtension>,
+    /// Shows images as links instead of loading them. Applies when `readonly`.
+    #[props(default)]
+    images_as_links: bool,
 ) -> Element {
     let input_catalog = catalog.clone();
     let decoded = use_memo(use_reactive((&value,), move |(value,)| {
@@ -675,9 +678,13 @@ pub fn Editor(
         return rsx! { div { role: "alert", class: "dxeditor__error", "{message}" } };
     };
     if readonly {
+        let mut document = standard.clone();
+        if images_as_links {
+            crate::image_links::link_component_images(&mut document);
+        }
         return rsx! {
             style { {DXEDITOR_STYLE} }
-            div { class: "dxeditor", crate::render_v2::ReadOnlyDocumentV2 { document: standard.clone(), entity_links } }
+            div { class: "dxeditor", crate::render_v2::ReadOnlyDocumentV2 { document, entity_links } }
         };
     }
     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
@@ -802,11 +809,14 @@ pub fn MarkdownEditor(
     #[props(default)] readonly: bool,
     #[props(default)] external_revision: Option<u64>,
     #[props(default)] entity_links: Option<crate::EntityLinkExtension>,
+    /// Shows images as links instead of loading them. Applies when `readonly`.
+    #[props(default)]
+    images_as_links: bool,
 ) -> Element {
     rsx! { Editor {
         value: EditorPayload::new("markdown", Value::String(value)),
         output_format: "markdown".to_string(), catalog, readonly, external_revision,
-        entity_links, onfocus, onblur,
+        entity_links, images_as_links, onfocus, onblur,
         on_change: move |payload: EditorPayload| {
             if let Some(value) = payload.value.as_str() { on_change.call(value.to_string()); }
         },
@@ -814,8 +824,18 @@ pub fn MarkdownEditor(
 }
 
 #[component]
-pub fn DocumentView(document: EditorDocument, #[props(default)] catalog: EditorCatalog) -> Element {
+pub fn DocumentView(
+    document: EditorDocument,
+    #[props(default)] catalog: EditorCatalog,
+    /// Shows images as links. Otherwise only their description is shown.
+    #[props(default)]
+    images_as_links: bool,
+) -> Element {
     let _ = catalog;
+    let mut document = document;
+    if images_as_links {
+        crate::image_links::link_images(&mut document);
+    }
     rsx! { ReadOnlyDocument { document } }
 }
 
