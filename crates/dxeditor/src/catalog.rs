@@ -1,5 +1,7 @@
+use std::collections::BTreeSet;
+
 use crate::{
-    BlockInsert, UnknownComponentPolicy, ValidationLimits,
+    BlockInsert, ComponentId, UnknownComponentPolicy, ValidationLimits,
     component_spec::{
         ComponentCatalog, ComponentCatalogError, ComponentSpec, ContentRule, invalid_spec,
         register_standard_component_specs, validate_component_document, validate_spec,
@@ -69,6 +71,8 @@ pub struct EditorCatalog {
     document_formats: DocumentFormatRegistry,
     component_specs: ComponentCatalog,
     suggestions: SuggestionRegistry,
+    /// Kinds added with [`Self::register_block`].
+    registered: BTreeSet<ComponentId>,
 }
 
 impl EditorCatalog {
@@ -161,6 +165,7 @@ impl EditorCatalog {
             validate_insert(&specs, &spec, insert)?;
         }
         self.component_specs = specs;
+        self.registered.insert(spec.id);
         Ok(())
     }
 
@@ -206,6 +211,12 @@ impl EditorCatalog {
         let mut specs = self.component_specs.clone();
         if let Some(slot) = specs.spec_mut(kind) {
             *slot = spec.clone();
+        }
+        // The plain entries of some built-in blocks first ask for what they need.
+        if self.registered.contains(&spec.id)
+            && let Some(entry) = &spec.insert
+        {
+            validate_insert(&specs, &spec, &BlockInsert::new("", entry.clone()))?;
         }
         for insert in &spec.inserts {
             validate_insert(&specs, &spec, insert)?;
@@ -271,6 +282,7 @@ impl EditorCatalogBuilder {
                 document_formats: DocumentFormatRegistry::default(),
                 component_specs: ComponentCatalog::default(),
                 suggestions: SuggestionRegistry::default(),
+                registered: BTreeSet::new(),
             },
             config: EditorCatalogConfig::default(),
         }

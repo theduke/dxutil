@@ -1140,7 +1140,8 @@ fn insert_item(
     let terms = format!("{} {}", entry.label, entry.keywords.join(" "));
     let score = suggestion::fuzzy_score(query, &terms)?;
     Some(crate::SuggestionItem {
-        id: format!("{}:{}", spec.id.0, insert.id),
+        // Built-in items use a colon, as in `heading:1`.
+        id: format!("{}/{}", spec.id.0, insert.id),
         label: entry.label.clone(),
         description: Some(entry.description.clone()),
         icon: Some(entry.icon.clone()),

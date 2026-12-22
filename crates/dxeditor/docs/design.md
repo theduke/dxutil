@@ -143,6 +143,11 @@ catalog.register_block(spec)?;
 - `EditorCatalog::update_block` adjusts a built-in kind: the insert entries of any
   block, and everything about an island. The content of `unsupported` is opaque to
   a block document, so an application that keeps identities there declares them.
+- `component_version` keeps incompatible versions of a kind apart in the clipboard:
+  editors with different versions exchange HTML or text instead. Raise it when
+  the shape *inside* an object or array attribute changes incompatibly, which the
+  attribute declarations cannot show. Nodes do not record it, so it does not
+  protect stored documents.
 - `identity::rekey`, `clipboard::encode_internal_clipboard` and the like know the
   built-in kinds only. Their counterparts `rekey_in`, `encode_slice` and so on
   take the catalog.

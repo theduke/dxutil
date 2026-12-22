@@ -428,7 +428,12 @@ pub fn register_markdown_notes_specs(
         }
         if spec.id.0 == "unsupported" {
             // Here `raw` is the standard node that Markdown could not decode.
-            spec.island = Some(IslandSpec::default().identity(IslandIdentity::Nodes("raw".into())));
+            // An unknown one keeps the original node in its payload.
+            spec.island = Some(
+                IslandSpec::default()
+                    .identity(IslandIdentity::Nodes("raw".into()))
+                    .identity(IslandIdentity::Nodes("raw/attrs/payload".into())),
+            );
         }
         if spec.id.0 == "code_block" {
             spec = spec.attribute("info", AttributeSpec::optional(AttributeType::String));

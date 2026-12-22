@@ -310,7 +310,11 @@ fn copies_of_unsupported_markdown_nodes_get_names_of_their_own() {
         "unsupported",
         json!({"raw": {
             "kind": "unknown_component", "id": "widget-1",
-            "attrs": {"fallback": "widget-1", "originalKind": "widget"},
+            "attrs": {
+                "fallback": "widget-1",
+                "original_kind": "widget",
+                "payload": {"kind": "widget", "id": "widget-1", "content": [{"kind": "part", "id": SECOND}]},
+            },
             "content": [{"kind": "text", "id": FIRST, "text": "part"}],
         }}),
     );
@@ -334,7 +338,12 @@ fn copies_of_unsupported_markdown_nodes_get_names_of_their_own() {
     }));
     let all = islands(&e, "unsupported");
     assert_eq!(all.len(), 3);
-    for path in ["/raw/id", "/raw/content/0/id"] {
+    for path in [
+        "/raw/id",
+        "/raw/content/0/id",
+        "/raw/attrs/payload/id",
+        "/raw/attrs/payload/content/0/id",
+    ] {
         let names = all
             .iter()
             .map(|block| {
@@ -489,7 +498,7 @@ fn an_inserted_island_with_its_own_surface_stays_selected() {
     let mut spec = widget();
     spec.island = spec.island.map(IslandSpec::select_on_insert);
     catalog.register_block(spec).unwrap();
-    let e = insert(&catalog, "picture", "widget:gallery");
+    let e = insert(&catalog, "picture", "widget/gallery");
     let block = uid(islands(&e, "widget")[0]);
     assert_eq!(e.selection(), &EditorSelection::Node(block));
 }
@@ -521,7 +530,7 @@ fn entries_of_built_in_blocks_bring_attributes_and_children() {
             .update_block(kind, |spec| spec.inserts.push(insert))
             .unwrap();
     }
-    let e = insert(&catalog, "zquestion", "toggle:faq");
+    let e = insert(&catalog, "zquestion", "toggle/faq");
     let toggle = islands(&e, "toggle")[0];
     let texts = toggle.content[1]
         .content
@@ -533,12 +542,12 @@ fn entries_of_built_in_blocks_bring_attributes_and_children() {
         e.selection(),
         &EditorSelection::caret(dxeditor::engine::InlineContainerRef::Block(uid(toggle)), 0)
     );
-    let e = insert(&catalog, "zhomepage", "bookmark:home");
+    let e = insert(&catalog, "zhomepage", "bookmark/home");
     assert_eq!(
         islands(&e, "bookmark")[0].content[0].attrs["url"],
         json!("https://example.com/")
     );
-    let e = insert(&catalog, "zprofile", "entity_embed:me");
+    let e = insert(&catalog, "zprofile", "entity_embed/me");
     assert_eq!(
         islands(&e, "entity_embed")[0].content[0].attrs["entity"],
         json!(ENTITY)
@@ -558,7 +567,7 @@ fn insert_entries_create_islands_with_their_attributes() {
         e.handle(EngineInput::InsertText {
             text: "/picture".into(),
         });
-        assert_eq!(e.suggestion().items[0].id, "widget:gallery");
+        assert_eq!(e.suggestion().items[0].id, "widget/gallery");
         e.run(Command::AcceptSuggestion);
         assert!(
             matches!(e.selection(), EditorSelection::Text(_)),
@@ -574,7 +583,7 @@ fn insert_entries_create_islands_with_their_attributes() {
     assert!(
         e.slash_items("chart")
             .iter()
-            .any(|item| item.id == "widget:chart")
+            .any(|item| item.id == "widget/chart")
     );
 }
 
@@ -664,4 +673,20 @@ fn entries_that_would_insert_an_invalid_block_are_refused() {
         "the editor relies on its own blocks"
     );
     catalog.update_block("paragraph", add(plain)).unwrap();
+
+    // The plain entry of a kind of the application has to stay usable as well.
+    catalog.register_block(widget()).unwrap();
+    let with_entry = |required: bool| {
+        move |spec: &mut ComponentSpec| {
+            spec.insert = Some(entry("", "Widget", json!({})).entry);
+            if required {
+                spec.attributes.insert(
+                    "source".into(),
+                    AttributeSpec::required(AttributeType::String),
+                );
+            }
+        }
+    };
+    assert!(catalog.update_block("widget", with_entry(true)).is_err());
+    catalog.update_block("widget", with_entry(false)).unwrap();
 }
