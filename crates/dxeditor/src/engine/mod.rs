@@ -788,7 +788,7 @@ impl EditorEngine {
                 self.publish_ui(outputs)
             }
             EngineInput::CompositionEnd {
-                container,
+                mut container,
                 dom_text,
                 dom_caret,
             } => {
@@ -801,7 +801,23 @@ impl EditorEngine {
                 // What others changed meanwhile comes first. It doesn't know
                 // of this text, which would be lost if it came second.
                 let continues = std::mem::take(&mut self.composition_continues);
+                let table = match (&container, &self.queued_replace) {
+                    (InlineContainerRef::Cell { row, .. }, Some(_)) => {
+                        model::table_of(self.document(), row).cloned()
+                    }
+                    _ => None,
+                };
                 let mut outputs = self.apply_queued_replacement();
+                if let (InlineContainerRef::Cell { row, col }, Some(before)) =
+                    (&mut container, table)
+                    && let Some(now) = model::table_of(self.document(), row)
+                {
+                    match commands::tables::column_after(&before, now, *col) {
+                        Some(column) => *col = column,
+                        // Its column is gone, and the text with it.
+                        None => return outputs,
+                    }
+                }
                 let now = self.inline(&container).map(|nodes| text::plain(nodes));
                 if let (Some((mut change, before)), Some(now)) = (written, now)
                     && !self.options.read_only

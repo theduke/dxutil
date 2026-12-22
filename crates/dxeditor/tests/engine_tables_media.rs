@@ -1,13 +1,13 @@
 use dxeditor::engine::{
-    Command, EditorEngine, EditorSelection, EngineOptions, EngineOutput, InlineContainerRef,
-    Profile,
+    Command, EditorEngine, EditorSelection, EngineInput, EngineOptions, EngineOutput,
+    InlineContainerRef, Profile,
     commands::{
         Axis, TableCommand,
         media::{FileMetadata, MAX_PASTED_FILE_BYTES, file_placeholders},
     },
     model,
 };
-use dxeditor::{AttributeMap, ComponentNode, EditorCatalog, NodeId};
+use dxeditor::{AttributeMap, ComponentNode, EditorCatalog, HistoryPolicy, NodeId};
 use serde_json::{Value, json};
 
 fn table_engine(rows: usize, columns: usize) -> (EditorEngine, String) {
@@ -409,4 +409,56 @@ fn host_attr_updates_fold_and_collapse_stays_out_of_history() {
     let output = engine.run(Command::ToggleCollapsed(uid.clone()));
     assert!(!engine.is_collapsed(&uid));
     assert!(output.iter().any(|output| matches!(output, EngineOutput::Request(dxeditor::EngineEvent::ToggleCollapsed { uid: target, collapsed: false, .. }) if target == &uid)));
+}
+
+#[test]
+fn composed_text_stays_in_its_column_when_others_change_the_table() {
+    let empty = ComponentNode::new("table_cell");
+    // Applied to the cells of every row. The text is composed in the second.
+    type Edit = fn(&mut Vec<ComponentNode>, ComponentNode);
+    let edits: [(&str, Edit, Option<usize>); 6] = [
+        ("nothing", |_, _| {}, Some(1)),
+        ("added before", |row, new| row.insert(0, new), Some(2)),
+        ("added behind", |row, new| row.push(new), Some(1)),
+        (
+            "removed before",
+            |row, _| {
+                row.remove(0);
+            },
+            Some(0),
+        ),
+        ("moved to the front", |row, _| row.swap(0, 1), Some(0)),
+        (
+            "removed itself",
+            |row, _| {
+                row.remove(1);
+            },
+            None,
+        ),
+    ];
+    for (name, edit, expected) in edits {
+        let (mut engine, uid) = table_engine(2, 3);
+        let row = table(&engine, &uid).content[1].id.clone().unwrap().0;
+        let mut changed = engine.document().clone();
+        let rows = &mut model::content_mut(&mut changed, &uid).unwrap().content;
+        for row in rows.iter_mut() {
+            edit(&mut row.content, empty.clone());
+        }
+        engine.handle(EngineInput::CompositionStart);
+        engine.replace_document(changed, HistoryPolicy::Preserve);
+        engine.handle(EngineInput::CompositionEnd {
+            container: InlineContainerRef::Cell { row, col: 1 },
+            dom_text: "1:1日本".into(),
+            dom_caret: Some(5),
+        });
+        let found = table(&engine, &uid).content[1]
+            .content
+            .iter()
+            .position(|cell| {
+                cell.content.first().and_then(|text| text.text.as_deref()) == Some("1:1日本")
+            });
+        assert_eq!(found, expected, "{name}");
+        let written = serde_json::to_string(engine.document()).unwrap();
+        assert_eq!(written.contains('日'), expected.is_some(), "{name}");
+    }
 }

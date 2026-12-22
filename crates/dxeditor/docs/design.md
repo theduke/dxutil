@@ -196,6 +196,9 @@ catalog.register_block(
 - A document that arrives while someone composes waits for the end. It is applied
   before the composed text, which then goes to its place in the new one. Where
   both changed the same words, both stay. If the block is gone, so is the text.
+  A table column has no identity and is found by what its cells hold
+  (`tables::column_after`). A line of the composer keeps its identity as long as
+  the lines before or behind it stay.
 - Which tab is open is view state in the engine, not content. Whatever puts the
   caret in a hidden tab, undo or a link for example, opens it (`reveal`).
   Changes from the host do not; they would take a reader away from the text.

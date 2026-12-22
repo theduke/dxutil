@@ -110,6 +110,17 @@ pub fn find_mut<'a>(node: &'a mut ComponentNode, uid: &str) -> Option<&'a mut Co
     }
     node.content.iter_mut().find_map(|n| find_mut(n, uid))
 }
+/// The table that holds the row `uid`.
+pub fn table_of<'a>(doc: &'a ComponentDocumentV2, uid: &str) -> Option<&'a ComponentNode> {
+    fn search<'a>(node: &'a ComponentNode, uid: &str) -> Option<&'a ComponentNode> {
+        let is_row = |row: &ComponentNode| row.id.as_ref().is_some_and(|id| id.0 == uid);
+        if node.kind.0 == "table" {
+            return Some(node).filter(|table| table.content.iter().any(is_row));
+        }
+        node.content.iter().find_map(|child| search(child, uid))
+    }
+    search(&doc.root, uid)
+}
 pub fn block<'a>(doc: &'a ComponentDocumentV2, uid: &str) -> Option<&'a ComponentNode> {
     find(&doc.root, uid).filter(|n| n.kind.0 == "block")
 }

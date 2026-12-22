@@ -98,6 +98,16 @@ impl Change {
     }
 }
 
+/// How many entries two lists share at the start, and behind those at the end.
+pub(crate) fn common_ends<T: PartialEq>(before: &[T], after: &[T]) -> (usize, usize) {
+    let start = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let rest = before[start..]
+        .iter()
+        .rev()
+        .zip(after[start..].iter().rev());
+    (start, rest.take_while(|(a, b)| a == b).count())
+}
+
 pub fn len(nodes: &[ComponentNode]) -> usize {
     nodes.iter().map(node_len).sum()
 }

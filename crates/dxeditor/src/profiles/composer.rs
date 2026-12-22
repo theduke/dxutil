@@ -2,6 +2,7 @@
 //! suggestion actions belong to the host application.
 use crate::engine::{
     EditorEngine, EditorSelection, InlineContainerRef, TextPoint, TextRange, model,
+    text::common_ends,
 };
 use crate::{ComponentDocumentV2, ComponentNode, PastedFile, SuggestionItem, SuggestionRegistry};
 use dioxus::prelude::*;
@@ -235,6 +236,10 @@ fn point_at(document: &ComponentDocumentV2, mut offset: usize) -> Option<TextPoi
     None
 }
 
+fn contents(blocks: &[ComponentNode]) -> Vec<&Vec<ComponentNode>> {
+    blocks.iter().map(|block| &block.content).collect()
+}
+
 /// Controlled updates keep block identities and map both caret endpoints through
 /// the smallest changed interval. Equal values do no work and emit no echo.
 pub fn apply_composer_value(
@@ -275,8 +280,19 @@ pub fn apply_composer_value(
         model::children(engine.document(), None),
         model::children_mut(&mut document, None),
     ) {
-        for (old, new) in old.iter().zip(new) {
-            new.id = old.id.clone();
+        // Lines that stay keep their identity, wherever others are put. The
+        // ones in between go by their position.
+        let (before, now) = (contents(old), contents(new));
+        let (_, kept) = common_ends(&before, &now);
+        let (old_end, new_end) = (old.len() - kept, new.len() - kept);
+        for (index, block) in new.iter_mut().enumerate() {
+            let from = match index.checked_sub(new_end) {
+                Some(behind) => old.get(old_end + behind),
+                None => old[..old_end].get(index),
+            };
+            if let Some(from) = from {
+                block.id = from.id.clone();
+            }
         }
     }
     let selection = points.and_then(|(anchor, head)| {

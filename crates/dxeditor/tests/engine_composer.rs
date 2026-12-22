@@ -1,6 +1,6 @@
 use dxeditor::engine::{
-    Command, EditorEngine, EditorSelection, EngineOptions, EngineOutput, InlineContainerRef,
-    Profile, TextPoint, TextRange, model,
+    Command, EditorEngine, EditorSelection, EngineInput, EngineOptions, EngineOutput,
+    InlineContainerRef, Profile, TextPoint, TextRange, model,
 };
 use dxeditor::{EditorCatalog, profiles::composer::*};
 use serde_json::json;
@@ -142,4 +142,35 @@ fn select_all_includes_every_paragraph_and_chips_on_every_press() {
         composer_plain_text(&blocks_to_composer(e.document())),
         "replacement"
     );
+}
+
+fn lines(text: &str) -> ComposerValue {
+    ComposerValue {
+        segments: vec![ComposerSegment::Text(text.into())],
+    }
+}
+#[test]
+fn composed_text_stays_in_its_line_when_the_host_adds_others() {
+    for (name, next, expected) in [
+        ("above", "zero\none\ntwo", "zero\none日本\ntwo"),
+        ("below", "one\ntwo\nthree", "one日本\ntwo\nthree"),
+        ("in place of the next", "one\n2", "one日本\n2"),
+    ] {
+        let mut engine = engine(&lines("one\ntwo"));
+        let line = model::children(engine.document(), None).unwrap()[0]
+            .id
+            .as_ref()
+            .unwrap()
+            .0
+            .clone();
+        engine.handle(EngineInput::CompositionStart);
+        apply_composer_value(&mut engine, &lines(next));
+        engine.handle(EngineInput::CompositionEnd {
+            container: InlineContainerRef::Block(line),
+            dom_text: "one日本".into(),
+            dom_caret: Some(5),
+        });
+        let value = blocks_to_composer(engine.document());
+        assert_eq!(composer_plain_text(&value), expected, "{name}");
+    }
 }

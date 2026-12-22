@@ -4,6 +4,7 @@ use super::{Axis, Command, TableCommand, blocks};
 use crate::engine::{
     EditorEngine, EngineOutput, Profile, identity, model,
     selection::{EditorSelection, InlineContainerRef, Uid},
+    text::{self, common_ends},
     transaction::TxKind,
 };
 use crate::{ComponentNode, InsertAt, NodeId};
@@ -55,6 +56,49 @@ pub fn context(engine: &EditorEngine) -> Option<TableContext> {
         column,
         rect,
     })
+}
+
+/// Where a column of `before` stands in `now`. Rows have an identity, columns
+/// are known by what they hold. None if the column is gone.
+pub(crate) fn column_after(
+    before: &ComponentNode,
+    now: &ComponentNode,
+    column: usize,
+) -> Option<usize> {
+    let rows: Vec<_> = before
+        .content
+        .iter()
+        .filter_map(|old| {
+            let new = now.content.iter().find(|new| new.id == old.id)?;
+            Some((old, new))
+        })
+        .collect();
+    let texts = |row: &ComponentNode| -> Vec<String> {
+        let cells = row.content.iter();
+        cells.map(|cell| text::plain(&cell.content)).collect()
+    };
+    let columns = |rows: Vec<Vec<String>>| -> Vec<Vec<String>> {
+        let width = rows.iter().map(Vec::len).min().unwrap_or(0);
+        let column = |index: usize| rows.iter().map(|row| row[index].clone()).collect();
+        (0..width).map(column).collect()
+    };
+    let old = columns(rows.iter().map(|(old, _)| texts(old)).collect());
+    let new = columns(rows.iter().map(|(_, new)| texts(new)).collect());
+    let (start, kept) = common_ends(&old, &new);
+    if column < start {
+        return Some(column);
+    }
+    if column >= old.len() - kept {
+        return Some(column + new.len() - old.len());
+    }
+    let changed = start..new.len() - kept;
+    // The one it has most cells in common with, else the one in its place.
+    let alike = |index: &usize| {
+        let cells = old[column].iter().zip(&new[*index]);
+        let same = cells.filter(|(old, new)| old == new && !old.is_empty());
+        (same.count(), std::cmp::Reverse(index.abs_diff(column)))
+    };
+    changed.max_by_key(alike)
 }
 
 fn header(table: &ComponentNode, row: usize, column: usize) -> bool {
