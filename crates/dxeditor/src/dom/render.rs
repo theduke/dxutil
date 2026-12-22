@@ -747,13 +747,13 @@ fn tab_list(doc: &Document, block: &Element, e: &EditorEngine, uid: &str) -> Res
     let header = match block.query_selector(":scope > [data-tabs]")? {
         Some(header) => header,
         None => {
-            let header = element(doc, "div", "dx-tabs")?;
+            let header = element(doc, "div", "dx-tab-bar")?;
             header.set_attribute("data-tabs", uid)?;
             header.set_attribute("contenteditable", "false")?;
-            let list = element(doc, "div", "dx-tabs__list")?;
+            let list = element(doc, "div", "dx-tab-bar__list")?;
             list.set_attribute("role", "tablist")?;
             append(&header, &list)?;
-            let add = element(doc, "button", "dx-tabs__add")?;
+            let add = element(doc, "button", "dx-tab-bar__add")?;
             add.set_attribute("type", "button")?;
             add.set_attribute("data-tab-add", uid)?;
             add.set_attribute("aria-label", "Add tab")?;
@@ -782,7 +782,7 @@ fn tab_list(doc: &Document, block: &Element, e: &EditorEngine, uid: &str) -> Res
         let button = match list.children().item(index as u32) {
             Some(button) => button,
             None => {
-                let button = element(doc, "button", "dx-tabs__tab")?;
+                let button = element(doc, "button", "dx-tab-bar__tab")?;
                 button.set_attribute("type", "button")?;
                 button.set_attribute("role", "tab")?;
                 append(&list, &button)?;
