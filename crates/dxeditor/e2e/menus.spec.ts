@@ -74,7 +74,7 @@ test('block menu groups fly out beside it, and expand in place when the menu mus
   await page.keyboard.press('Home'); await page.keyboard.press('ArrowRight');
   const first=menu.getByRole('menuitemradio',{name:'Text'}); await expect(first).toBeFocused();
   expect(await first.evaluate(e=>getComputedStyle(e.closest('.dxeditor-menu__submenu')!).position)).toBe('static');
-  await page.keyboard.press('End'); await expect(menu.getByRole('menuitemradio',{name:'Code block'})).toBeInViewport();
+  await page.keyboard.press('End'); await expect(menu.getByRole('menuitem',{name:'Tabs',exact:true})).toBeInViewport();
   await menu.getByRole('menuitemradio',{name:'Heading 2'}).click();
   await expect(editor(page).getByRole('heading',{level:2})).toHaveText('flyout');
 });

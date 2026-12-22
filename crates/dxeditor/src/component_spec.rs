@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::block_spec::{BlockInsert, IslandIdentity, IslandSpec};
+use crate::block_spec::{
+    BlockInsert, ContainerLayout, ContainerRole, ContainerSpec, IslandIdentity, IslandSpec,
+};
 
 use crate::document_v2::{
     COMPONENT_BLOCKQUOTE, COMPONENT_BULLET_LIST, COMPONENT_CODE_BLOCK, COMPONENT_DOCUMENT,
@@ -241,6 +243,9 @@ pub struct ComponentSpec {
     /// Set for blocks that the application draws and the editor treats as atoms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub island: Option<IslandSpec>,
+    /// Set for blocks that arrange other blocks and for the parts they consist of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<ContainerRole>,
     pub id: ComponentId,
     pub component_version: u32,
     pub label: String,
@@ -272,6 +277,7 @@ impl ComponentSpec {
             insert: None,
             inserts: Vec::new(),
             island: None,
+            container: None,
             id: id.into(),
             component_version: 1,
             label: label.into(),
@@ -312,6 +318,38 @@ impl ComponentSpec {
         spec.identity = IdentityPolicy::None;
         spec.plain_text = PlainTextFallback::Fixed(label);
         spec.island = Some(island);
+        spec
+    }
+
+    /// A block that arranges parts, for example in columns. Register the kind
+    /// of its parts first.
+    pub fn container(
+        id: impl Into<ComponentId>,
+        label: impl Into<String>,
+        container: ContainerSpec,
+    ) -> Self {
+        Self::structural(id.into(), label.into(), ContainerRole::Container(container))
+    }
+
+    /// One part of a [`Self::container`].
+    pub fn part(id: impl Into<ComponentId>, label: impl Into<String>) -> Self {
+        Self::structural(id.into(), label.into(), ContainerRole::Part)
+    }
+
+    fn structural(id: ComponentId, label: String, role: ContainerRole) -> Self {
+        let mut spec = Self::new(
+            id,
+            label,
+            ComponentKind::Block,
+            Some("block_content"),
+            ContentRule::Empty,
+            "div",
+        );
+        spec.identity = IdentityPolicy::None;
+        spec.plain_text = PlainTextFallback::None;
+        spec.behavior.allows_children = true;
+        spec.behavior.isolating = true;
+        spec.container = Some(role);
         spec
     }
 
@@ -406,6 +444,24 @@ impl ComponentCatalog {
     /// The island description of a kind, if the kind is an island.
     pub fn island(&self, kind: &str) -> Option<&IslandSpec> {
         self.spec_by_id(kind)?.island.as_ref()
+    }
+
+    /// The arrangement of a kind, if the kind arranges other blocks.
+    pub fn container(&self, kind: &str) -> Option<&ContainerSpec> {
+        match self.spec_by_id(kind)?.container.as_ref()? {
+            ContainerRole::Container(container) => Some(container),
+            ContainerRole::Part => None,
+        }
+    }
+
+    /// Whether a kind is a part of a container.
+    pub fn is_part(&self, kind: &str) -> bool {
+        self.spec_by_id(kind)
+            .is_some_and(|spec| spec.container == Some(ContainerRole::Part))
+    }
+
+    pub(crate) fn has_containers(&self) -> bool {
+        self.specs.values().any(|spec| spec.container.is_some())
     }
 
     pub(crate) fn spec_mut(&mut self, id: &str) -> Option<&mut ComponentSpec> {
@@ -507,11 +563,58 @@ pub(crate) fn validate_spec(spec: &ComponentSpec) -> Result<(), ComponentCatalog
             return Err(invalid_spec(spec, "identity paths must not be empty"));
         }
     }
+    if let Some(role) = &spec.container {
+        if spec.kind != ComponentKind::Block
+            || !matches!(spec.content, ContentRule::Empty)
+            || spec.island.is_some()
+            || !spec.behavior.allows_children
+        {
+            return Err(invalid_spec(
+                spec,
+                "containers and their parts must be blocks that hold only other blocks",
+            ));
+        }
+        if let ContainerRole::Container(container) = role
+            && (container.min == 0 || container.min > container.max || container.part == spec.id)
+        {
+            return Err(invalid_spec(spec, "a container needs at least one part"));
+        }
+    }
     let mut entries = BTreeSet::new();
     if !spec.inserts.iter().all(|insert| entries.insert(&insert.id)) {
         return Err(invalid_spec(spec, "insert entries need distinct IDs"));
     }
     Ok(())
+}
+
+/// A container must know the kind of its parts and the attribute its layout reads.
+pub(crate) fn validate_container(
+    catalog: &ComponentCatalog,
+    spec: &ComponentSpec,
+) -> Result<(), ComponentCatalogError> {
+    let Some(ContainerRole::Container(container)) = &spec.container else {
+        return Ok(());
+    };
+    let attribute = container.layout.part_attribute();
+    let expected = match container.layout {
+        ContainerLayout::Columns => AttributeType::Number,
+        ContainerLayout::Tabs => AttributeType::String,
+    };
+    if catalog.is_part(&container.part.0)
+        && catalog
+            .spec(&container.part)
+            .and_then(|part| part.attributes.get(attribute))
+            .is_some_and(|attribute| attribute.value_type == expected)
+    {
+        return Ok(());
+    }
+    Err(invalid_spec(
+        spec,
+        &format!(
+            "its parts '{}' must be registered before it, with the attribute '{attribute}'",
+            container.part.0
+        ),
+    ))
 }
 
 pub(crate) fn invalid_spec(spec: &ComponentSpec, message: &str) -> ComponentCatalogError {
@@ -599,6 +702,9 @@ pub fn validate_component_document(
             "$.root",
             &mut validator.issues,
         );
+        validator
+            .issues
+            .extend(crate::engine::containers::issues(&document.root, catalog));
     }
 
     if validator.issues.is_empty() {

@@ -1,7 +1,8 @@
 use super::{
-    EditorEngine, EditorSelection, InlineContainerRef, Uid, suggestion::TriggerMatch, text,
+    EditorEngine, EditorSelection, InlineContainerRef, Uid, containers, suggestion::TriggerMatch,
+    text,
 };
-use crate::{AttributeMap, ComponentMark, SuggestionItem};
+use crate::{AttributeMap, ComponentMark, ContainerLayout, SuggestionItem};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub x: f64,
@@ -24,10 +25,39 @@ pub struct Geometry {
     pub table_columns: Vec<Rect>,
     pub hovered_cell: Option<(usize, usize)>,
     pub cell: Option<Rect>,
+    pub column_borders: Vec<ColumnBorder>,
+    /// The tab the caret is in, while its menu is open.
+    pub tab: Option<Rect>,
     pub viewport: Rect,
     pub scale_x: f64,
     pub scale_y: f64,
 }
+/// The border between two columns that stand side by side.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColumnBorder {
+    pub container: Uid,
+    /// The column before the border.
+    pub index: usize,
+    pub rect: Rect,
+    /// The widths of all columns of the container, in percent.
+    pub shares: Vec<f64>,
+}
+/// The narrowest a column gets when it is resized, in percent of all columns.
+pub const MIN_SHARE: f64 = 10.;
+
+/// The widths after moving the border behind column `index` by `delta` percent.
+pub fn moved_border(shares: &[f64], index: usize, delta: f64) -> Vec<f64> {
+    let mut shares = shares.to_vec();
+    if let Some([left, right]) = shares.get_mut(index..index + 2) {
+        let delta = delta
+            .max((MIN_SHARE - *left).min(0.))
+            .min((*right - MIN_SHARE).max(0.));
+        *left += delta;
+        *right -= delta;
+    }
+    shares
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectionSummary {
     pub selection: EditorSelection,
@@ -59,6 +89,38 @@ pub struct TableUi {
     pub header_row: bool,
     pub header_column: bool,
 }
+/// A container around the current block, or the current block itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContainerUi {
+    pub uid: Uid,
+    pub layout: ContainerLayout,
+    pub parts: Vec<PartUi>,
+    /// The part the current block is in. None if the container itself is selected.
+    pub current: Option<usize>,
+    /// Whether it has as many parts as it may have.
+    pub full: bool,
+    /// The widths of columns in percent.
+    pub shares: Vec<f64>,
+}
+impl ContainerUi {
+    pub fn current_part(&self) -> Option<&PartUi> {
+        self.parts.get(self.current?)
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartUi {
+    pub uid: Uid,
+    pub label: String,
+    /// Whether removing it loses nothing.
+    pub blank: bool,
+}
+/// A kind of container the selected blocks can be put into.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrapUi {
+    pub kind: String,
+    pub label: String,
+    pub layout: ContainerLayout,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageUi {
     pub uid: Uid,
@@ -82,11 +144,69 @@ pub struct EditorUiState {
     pub suggestion: Option<SuggestionUi>,
     pub table: Option<TableUi>,
     pub image: Option<ImageUi>,
+    /// The containers around the current block, innermost first.
+    pub containers: Vec<ContainerUi>,
+    /// Filled while the block menu is open.
+    pub wraps: Vec<WrapUi>,
     pub hover_block: Option<Uid>,
     pub can_undo: bool,
     pub can_redo: bool,
     pub geometry: Geometry,
     pub open_menu: Option<String>,
+}
+fn containers_around(engine: &EditorEngine, uid: &str) -> Vec<ContainerUi> {
+    if !engine.schema().catalog.has_containers() {
+        return Vec::new();
+    }
+    let around = std::iter::once(uid.to_owned())
+        .chain(engine.ancestors(uid))
+        .collect::<Vec<_>>();
+    around
+        .iter()
+        .enumerate()
+        .filter_map(|(depth, uid)| {
+            let spec = engine.container(uid)?;
+            let parts = containers::child_blocks(engine.block(uid)?)
+                .iter()
+                .filter_map(|part| {
+                    let uid = part.id.as_ref()?.0.clone();
+                    Some(PartUi {
+                        label: containers::label(part).unwrap_or_default().to_owned(),
+                        blank: super::commands::containers::is_blank(engine, &uid),
+                        uid,
+                    })
+                })
+                .collect::<Vec<_>>();
+            Some(ContainerUi {
+                uid: uid.clone(),
+                layout: spec.layout,
+                current: depth
+                    .checked_sub(1)
+                    .and_then(|inner| parts.iter().position(|part| part.uid == around[inner])),
+                full: containers::is_full(engine, uid),
+                shares: if spec.layout == ContainerLayout::Columns {
+                    engine.column_shares(uid)
+                } else {
+                    Vec::new()
+                },
+                parts,
+            })
+        })
+        .collect()
+}
+fn wraps(engine: &EditorEngine) -> Vec<WrapUi> {
+    let catalog = &engine.schema().catalog;
+    catalog
+        .specs()
+        .filter_map(|spec| {
+            let container = catalog.container(&spec.id.0)?;
+            super::commands::containers::can_wrap(engine, &spec.id.0).then(|| WrapUi {
+                kind: spec.id.0.clone(),
+                label: spec.label.clone(),
+                layout: container.layout,
+            })
+        })
+        .collect()
 }
 impl EditorUiState {
     pub fn derive(engine: &EditorEngine) -> Self {
@@ -165,6 +285,10 @@ impl EditorUiState {
                     .unwrap_or_default(),
             })
         });
+        let around = uid
+            .as_ref()
+            .map(|uid| containers_around(engine, uid))
+            .unwrap_or_default();
         Self {
             profile: engine.profile,
             entity_preview: engine.entity_preview.clone(),
@@ -196,11 +320,36 @@ impl EditorUiState {
                 }),
             table,
             image,
+            containers: around,
+            wraps: if engine.open_menu.as_deref() == Some("block") {
+                wraps(engine)
+            } else {
+                Vec::new()
+            },
             hover_block: engine.hover_block.clone(),
             can_undo: engine.can_undo(),
             can_redo: engine.can_redo(),
             geometry: Geometry::default(),
             open_menu: engine.open_menu.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moved_border;
+
+    #[test]
+    fn a_border_moves_within_its_two_columns() {
+        for (shares, index, delta, expected) in [
+            (vec![50., 50.], 0, 10., vec![60., 40.]),
+            (vec![40., 30., 30.], 1, -5., vec![40., 25., 35.]),
+            (vec![50., 50.], 0, 90., vec![90., 10.]),
+            (vec![50., 50.], 0, -90., vec![10., 90.]),
+            // A column that is narrower already does not grow by itself.
+            (vec![5., 95.], 0, -3., vec![5., 95.]),
+        ] {
+            assert_eq!(moved_border(&shares, index, delta), expected);
         }
     }
 }

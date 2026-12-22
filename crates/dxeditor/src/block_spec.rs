@@ -5,7 +5,85 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{AttributeMap, ComponentNode, component_spec::InsertSpec};
+use crate::{AttributeMap, ComponentId, ComponentNode, component_spec::InsertSpec};
+
+/// What a block is to the arrangement of the blocks inside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ContainerRole {
+    /// Arranges its parts.
+    Container(ContainerSpec),
+    /// One part of a container, holding ordinary blocks.
+    Part,
+}
+
+/// A block without content of its own that arranges parts side by side or as
+/// tabs. The blocks in each part are edited in place. Their text never joins
+/// with text outside the part.
+///
+/// A container never sits inside another one of its kind, at any depth. The
+/// editor repairs documents that break this or the limits below, without
+/// dropping content.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ContainerSpec {
+    pub layout: ContainerLayout,
+    /// The kind of the parts, made with [`crate::ComponentSpec::part`].
+    pub part: ComponentId,
+    /// With fewer parts, the container dissolves into the blocks it holds.
+    pub min: usize,
+    pub max: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ContainerLayout {
+    /// Side by side. The number attribute `width` of a part is its share of
+    /// the width, relative to the others.
+    Columns,
+    /// One at a time. The string attribute `label` of a part names its tab.
+    Tabs,
+}
+
+impl ContainerLayout {
+    /// The attribute of a part this layout reads.
+    pub fn part_attribute(self) -> &'static str {
+        match self {
+            Self::Columns => "width",
+            Self::Tabs => "label",
+        }
+    }
+}
+
+impl ContainerSpec {
+    /// Two to four columns.
+    pub fn columns(part: impl Into<ComponentId>) -> Self {
+        Self {
+            layout: ContainerLayout::Columns,
+            part: part.into(),
+            min: 2,
+            max: 4,
+        }
+    }
+
+    /// One to twelve tabs.
+    pub fn tabs(part: impl Into<ComponentId>) -> Self {
+        Self {
+            layout: ContainerLayout::Tabs,
+            part: part.into(),
+            min: 1,
+            max: 12,
+        }
+    }
+
+    pub fn limits(mut self, min: usize, max: usize) -> Self {
+        self.min = min;
+        self.max = max;
+        self
+    }
+}
 
 /// Editing behavior of an island: an atomic block drawn by the application.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

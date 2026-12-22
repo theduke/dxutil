@@ -8,13 +8,24 @@ use crate::engine::{
 };
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, InputEvent, KeyboardEvent};
+/// Selected blocks and cells hide the native selection, which then no longer
+/// counts. While the pointer selects text and has crossed a border it does:
+/// the selection becomes text again when the pointer returns.
+fn follows_native_selection(host: &DomHost) -> bool {
+    !host
+        .root
+        .class_list()
+        .contains("dxeditor-engine--hide-selection")
+        || host.selecting
+            && matches!(
+                host.engine.borrow().selection(),
+                EditorSelection::Blocks { .. }
+            )
+}
 fn sync(host: &Host) {
     let selection = {
         let h = host.borrow();
-        if h.root
-            .class_list()
-            .contains("dxeditor-engine--hide-selection")
-        {
+        if !follows_native_selection(&h) {
             return;
         }
         selection_sync::read(&h.root)
@@ -24,6 +35,20 @@ fn sync(host: &Host) {
         h.engine
             .borrow_mut()
             .handle(EngineInput::SelectionChanged(selection));
+    }
+}
+fn adopt_native_selection(host: &Host) {
+    let selection = {
+        let h = host.borrow();
+        if h.composing.is_some() || !h.drag_uids.is_empty() || !follows_native_selection(&h) {
+            return;
+        }
+        selection_sync::read(&h.root)
+    };
+    if let Some(selection) = selection
+        && host.borrow().engine.borrow().selection() != &selection
+    {
+        DomHost::dispatch(host, EngineInput::SelectionChanged(selection));
     }
 }
 fn target_range(host: &Host, event: &InputEvent) -> Option<TextRange> {
@@ -214,6 +239,9 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
             return;
         };
+        if super::containers::tab_key(host, &event, key) {
+            return;
+        }
         // Form controls inside the content (a code block's language picker)
         // handle their own keys.
         if target_element(&event).as_ref().is_some_and(is_form_control)
@@ -307,23 +335,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
     })?;
     DomHost::listen(host, doc.as_ref(), "selectionchange", false, |host, _| {
-        let current = {
-            let h = host.borrow();
-            if h.composing.is_some()
-                || !h.drag_uids.is_empty()
-                || h.root
-                    .class_list()
-                    .contains("dxeditor-engine--hide-selection")
-            {
-                return;
-            }
-            selection_sync::read(&h.root)
-        };
-        if let Some(selection) = current {
-            if host.borrow().engine.borrow().selection() != &selection {
-                DomHost::dispatch(host, EngineInput::SelectionChanged(selection));
-            }
-        }
+        adopt_native_selection(host);
     })?;
     let focus_owner = root
         .closest(".dxeditor,.dx-composer-editor")?
@@ -584,8 +596,9 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                 .flatten()
                 .is_some()
             {
+                let mut host = host.borrow_mut();
+                host.selecting = true;
                 let _ = host
-                    .borrow()
                     .root
                     .class_list()
                     .remove_1("dxeditor-engine--hide-selection");
@@ -688,7 +701,8 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                     .unwrap_or(target)
             })
             .and_then(|e| e.closest(".dx-block[data-uid]").ok().flatten())
-            .and_then(|e| e.get_attribute("data-uid"));
+            .and_then(|e| e.get_attribute("data-uid"))
+            .and_then(|uid| hovered(host, uid, &event));
         let cell_changed = {
             let mut host = host.borrow_mut();
             let changed = host.hovered_cell != cell;
@@ -712,26 +726,34 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             let Some(mouse) = event.dyn_ref::<web_sys::MouseEvent>() else {
                 return;
             };
+            let target = target_element(&event);
+            // The space below the blocks of a column or tab.
+            let in_part = target.as_ref().is_some_and(|target| {
+                root.contains(Some(target)) && space_of_container(host, target)
+            });
             if mouse.button() != 0
                 || host.borrow().engine.borrow().read_only()
                 || host.borrow().engine.borrow().profile() != crate::engine::Profile::BlockDocument
-                || target_element(&event).is_some_and(|target| {
+                || !in_part && target.is_some_and(|target| {
                     target != root && root.contains(Some(&target)) || target.closest(".dxeditor__overlays,.dxeditor-engine__surface,.dxeditor-gutter,.dxeditor-table-edges").ok().flatten().is_some()
                 })
             {
                 return;
             }
-            let Some(last) = root
-                .query_selector(":scope > .dx-block-group > .dx-block:last-child")
-                .ok()
-                .flatten()
-            else {
+            let y = f64::from(mouse.client_y());
+            let x = f64::from(mouse.client_x());
+            let last = if in_part {
+                super::hit::nearest(&host.borrow(), x, y).map(|hit| hit.block)
+            } else {
+                root.query_selector(":scope > .dx-block-group > .dx-block:last-child")
+                    .ok()
+                    .flatten()
+            };
+            let Some(last) = last else {
                 return;
             };
             let bounds = last.get_bounding_client_rect();
-            let y = f64::from(mouse.client_y());
-            let x = f64::from(mouse.client_x());
-            if y <= bounds.bottom() || x < bounds.left() || x > bounds.right() {
+            if y <= bounds.bottom() || !in_part && (x < bounds.left() || x > bounds.right()) {
                 return;
             }
             let Some(uid) = last.get_attribute("data-uid") else {
@@ -801,7 +823,8 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                 .element_from_point((bounds.left() + bounds.width() / 2.) as f32, y as f32)
                 .filter(|element| root.contains(Some(element)))
                 .and_then(|element| element.closest(".dx-block[data-uid]").ok().flatten())
-                .and_then(|block| block.get_attribute("data-uid"));
+                .and_then(|block| block.get_attribute("data-uid"))
+                .and_then(|uid| hovered(host, uid, &event));
             if uid.is_some() {
                 let output = host.borrow().engine.borrow_mut().set_hover_block(uid);
                 DomHost::publish(host, output);
@@ -824,6 +847,17 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
     )?;
     DomHost::listen(host, doc.as_ref(), "pointerup", false, |host, _| {
         host.borrow_mut().cell_drag = None;
+        if !host.borrow().selecting {
+            return;
+        }
+        // The browser reports the last change of the selection only later.
+        adopt_native_selection(host);
+        host.borrow_mut().selecting = false;
+        let selection = host.borrow().engine.borrow().selection().clone();
+        // The native selection still spans the text the pointer went over.
+        if matches!(selection, EditorSelection::Blocks { .. }) {
+            DomHost::publish(host, vec![EngineOutput::ApplySelection(selection)]);
+        }
     })?;
     for name in ["mouseover", "focusin"] {
         DomHost::listen(host, root.as_ref(), name, false, |host, event| {
@@ -875,6 +909,43 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Whether an element is the empty space of a container or part, rather than a
+/// block in it or its tabs.
+fn space_of_container(host: &Host, element: &Element) -> bool {
+    let block = element.closest(".dx-block[data-uid]").ok().flatten();
+    (block.as_ref() == Some(element) || element.has_attribute("data-children"))
+        && block
+            .and_then(|block| block.get_attribute("data-uid"))
+            .is_some_and(|uid| host.borrow().engine.borrow().is_structural(&uid))
+}
+
+/// The block whose controls show for the pointer over block `uid`: beside
+/// columns and between their blocks, the nearest one in the same column. A
+/// selected container keeps its controls.
+fn hovered(host: &Host, uid: String, event: &web_sys::Event) -> Option<String> {
+    let current = host.borrow();
+    let engine = current.engine.borrow();
+    if !engine.is_structural(&uid) && engine.part_around(&uid).is_none() {
+        return Some(uid);
+    }
+    let selected = match engine.selection() {
+        EditorSelection::Text(_) | EditorSelection::Cells { .. } => None,
+        _ => crate::engine::commands::blocks::current_uid(&engine)
+            .filter(|selected| engine.container(selected).is_some()),
+    };
+    if let Some(selected) = selected {
+        if selected == uid || engine.ancestors(&uid).any(|around| around == selected) {
+            return Some(selected);
+        }
+    }
+    let mouse = event.dyn_ref::<web_sys::MouseEvent>()?;
+    let (x, y) = (f64::from(mouse.client_x()), f64::from(mouse.client_y()));
+    if !engine.is_structural(&uid) && super::hit::in_part(&current, &uid, x, y) {
+        return Some(uid);
+    }
+    Some(super::hit::nearest(&current, x, y).map_or(uid, |hit| hit.uid))
+}
+
 fn cell_at(event: &web_sys::Event) -> Option<(String, (usize, usize))> {
     let cell = target_element(event)?.closest("td,th").ok()??;
     let row = cell.parent_element()?;
@@ -891,15 +962,15 @@ fn cell_at(event: &web_sys::Event) -> Option<(String, (usize, usize))> {
     Some((uid, (r, c)))
 }
 
-/// A caret at the end of block `uid`'s text.
 /// Returns focus to the text after a click on a control inside it (a to-do's
 /// box, a toggle's arrow) without scrolling to the caret, which may lie
 /// outside the viewport.
-fn focus_in_place(host: &Host) {
+pub(super) fn focus_in_place(host: &Host) {
     DomHost::run(host, Command::Focus);
     host.borrow_mut().scroll_selection = false;
 }
 
+/// A caret at the end of block `uid`'s text.
 fn restore_caret_at_end(host: &Host, uid: String) -> EditorSelection {
     let container = crate::engine::InlineContainerRef::Block(uid);
     let length = host

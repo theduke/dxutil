@@ -1,7 +1,5 @@
 use super::mapping;
-use crate::engine::{
-    EditorEngine, EditorSelection, InlineContainerRef, TextPoint, TextRange, model,
-};
+use crate::engine::{EditorEngine, EditorSelection, InlineContainerRef, TextPoint, TextRange};
 use wasm_bindgen::JsCast;
 use web_sys::Element;
 pub fn read(root: &Element) -> Option<EditorSelection> {
@@ -36,11 +34,23 @@ fn previous_container_end(root: &Element, node: &web_sys::Node) -> Option<TextPo
         return None;
     }
     let block = element.closest(".dx-block[data-uid]").ok()??;
-    let previous = block.previous_element_sibling()?;
-    if !previous.matches(".dx-block[data-uid]").ok()? {
-        return None;
+    let mut previous = previous_block(&block)?;
+    // The text before a container is that of its last visible part.
+    while previous.has_attribute("data-container") || previous.has_attribute("data-part") {
+        previous = previous
+            .query_selector(
+                ":scope > [data-children] > .dx-block[data-uid]:not([hidden]):last-child",
+            )
+            .ok()
+            .flatten()
+            .or_else(|| {
+                previous
+                    .query_selector(":scope > [data-children] > [data-part]:not([hidden])")
+                    .ok()
+                    .flatten()
+            })?;
     }
-    let content = previous.first_element_child()?;
+    let content = super::render::content_element(&previous)?;
     let inline = if content.has_attribute("data-inline-container") {
         content
     } else {
@@ -52,6 +62,23 @@ fn previous_container_end(root: &Element, node: &web_sys::Node) -> Option<TextPo
         return None;
     }
     Some(TextPoint::new(container, mapping::length(inline.as_ref())))
+}
+/// The block before one, also across the border of a column or tab.
+fn previous_block(block: &Element) -> Option<Element> {
+    let mut at = block.clone();
+    loop {
+        let mut sibling = at.previous_element_sibling();
+        while let Some(previous) = sibling {
+            if previous.matches(".dx-block[data-uid]:not([hidden])").ok()? {
+                return Some(previous);
+            }
+            sibling = previous.previous_element_sibling();
+        }
+        at = at.parent_element()?.closest(".dx-block[data-uid]").ok()??;
+        if !at.has_attribute("data-part") && !at.has_attribute("data-container") {
+            return None;
+        }
+    }
 }
 pub fn write(root: &Element, engine: &EditorEngine) {
     write_with(root, engine, |point| mapping::to_dom(root, point));
@@ -122,14 +149,8 @@ pub fn decorate(root: &Element, engine: &EditorEngine) {
         EditorSelection::Text(_) => {}
         EditorSelection::Node(uid) => mark(root, uid),
         EditorSelection::Blocks { anchor, head } => {
-            let order = model::block_order(engine.document());
-            if let (Some(a), Some(b)) = (
-                order.iter().position(|x| x == anchor),
-                order.iter().position(|x| x == head),
-            ) {
-                for uid in &order[a.min(b)..=a.max(b)] {
-                    mark(root, uid);
-                }
+            for uid in engine.blocks_between(anchor, head) {
+                mark(root, &uid);
             }
         }
         EditorSelection::Cells {

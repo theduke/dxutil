@@ -12,6 +12,13 @@ pub(crate) fn BlockDocumentFallback(
     entity_links: Option<EntityLinkExtension>,
     read_only: bool,
 ) -> Element {
+    let mut document = document;
+    for group in &mut document.root.content {
+        group.content = crate::engine::containers::flatten(
+            std::mem::take(&mut group.content),
+            catalog.component_specs(),
+        );
+    }
     let mut standard = crate::engine::markdown_blocks::to_standard(&document);
     describe_islands(&mut standard.root, catalog.component_specs());
     rsx! {

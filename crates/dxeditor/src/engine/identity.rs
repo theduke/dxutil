@@ -262,7 +262,10 @@ pub(crate) fn inserted_block(
         ));
     }
     rekey_in(&mut block, catalog);
-    block
+    let mut doc = super::model::document(vec![block]);
+    // A container inserted with fewer parts than it needs gets empty ones.
+    super::containers::complete(&mut doc.root, catalog);
+    doc.root.content.remove(0).content.remove(0)
 }
 
 /// [`rekey_in`] for documents with built-in kinds only.

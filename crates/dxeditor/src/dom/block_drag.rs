@@ -1,9 +1,16 @@
 //! Block hit testing uses viewport geometry, including the document's gutter
 //! and gaps. The engine performs the move, preserving identities and history.
-use super::{Host, clipboard};
-use crate::engine::{commands::BlockPlacement, model};
+use super::{
+    Host, clipboard,
+    hit::{self, Hit},
+};
+use crate::engine::{
+    Uid,
+    commands::{BlockPlacement, blocks::can_move},
+    model,
+};
 use wasm_bindgen::JsCast;
-use web_sys::{DomRect, Element};
+use web_sys::DomRect;
 
 pub(super) fn clear_target(host: &Host) {
     let mut current = host.borrow_mut();
@@ -13,47 +20,87 @@ pub(super) fn clear_target(host: &Host) {
     }
 }
 
+/// How long blocks are held over a tab before it opens.
+const TAB_DELAY: f64 = 500.;
+
 pub(super) fn update_target(host: &Host, x: f64, y: f64) {
-    let target = target(host, x, y);
-    if let Some((uid, placement, rect)) = target {
-        let inside = placement == BlockPlacement::Inside;
-        let indent = if inside { 24.0 } else { 0.0 };
-        let line_y = if placement == BlockPlacement::Before {
-            rect.top()
-        } else {
-            rect.bottom()
-        };
-        clipboard::show_indicator(host, rect.x() + indent, line_y, rect.width() - indent);
-        host.borrow_mut().drop_target = Some((uid, placement));
+    if over_tab(host, x, y) {
+        return;
+    }
+    let Some(target) = target(host, x, y) else {
+        clear_target(host);
+        return;
+    };
+    let rect = &target.rect;
+    let indicator = match target.placement {
+        BlockPlacement::Before => (rect.x(), rect.top(), rect.width(), None),
+        BlockPlacement::After => (rect.x(), rect.bottom(), rect.width(), None),
+        BlockPlacement::Inside => (rect.x() + 24., rect.bottom(), rect.width() - 24., None),
+        BlockPlacement::Left => (rect.left() - 6., rect.top(), 3., Some(rect.height())),
+        BlockPlacement::Right => (rect.right() + 3., rect.top(), 3., Some(rect.height())),
+    };
+    clipboard::show_indicator(host, indicator.0, indicator.1, indicator.2, indicator.3);
+    host.borrow_mut().drop_target = Some((target.uid, target.placement));
+}
+
+/// Blocks dropped on a tab go into it; held over it, they open it.
+fn over_tab(host: &Host, x: f64, y: f64) -> bool {
+    let tab = {
+        let current = host.borrow();
+        current
+            .root
+            .owner_document()
+            .and_then(|document| document.element_from_point(x as f32, y as f32))
+            .and_then(|element| element.closest("[data-tab]").ok().flatten())
+            .filter(|tab| super::mapping::owns_node(&current.root, tab.as_ref()))
+    };
+    let Some((tab, part)) = tab.and_then(|tab| Some((tab.clone(), tab.get_attribute("data-tab")?)))
+    else {
+        host.borrow_mut().hovered_tab = None;
+        return false;
+    };
+    let now = dxutil::time::now_ms();
+    let due = {
+        let mut current = host.borrow_mut();
+        match &current.hovered_tab {
+            Some((hovered, since)) if *hovered == part => now - since > TAB_DELAY,
+            _ => {
+                current.hovered_tab = Some((part.clone(), now));
+                false
+            }
+        }
+    };
+    if due {
+        super::containers::show(host, part.clone());
+    }
+    let fits = {
+        let current = host.borrow();
+        let engine = current.engine.borrow();
+        can_move(&engine, &current.drag_uids, &part, BlockPlacement::Inside)
+    };
+    if fits {
+        let rect = tab.get_bounding_client_rect();
+        clipboard::show_indicator(host, rect.x(), rect.bottom(), rect.width(), None);
+        host.borrow_mut().drop_target = Some((part, BlockPlacement::Inside));
     } else {
         clear_target(host);
     }
+    true
 }
 
-fn target(host: &Host, x: f64, y: f64) -> Option<(String, BlockPlacement, DomRect)> {
+struct Target {
+    uid: Uid,
+    placement: BlockPlacement,
+    /// What the indicator is drawn along.
+    rect: DomRect,
+}
+
+fn target(host: &Host, x: f64, y: f64) -> Option<Target> {
     let current = host.borrow();
     let engine = current.engine.borrow();
-    let blocks = current
-        .root
-        .query_selector_all(".dx-block[data-uid]")
-        .ok()?;
-    // Measure each block's own content, rather than its entire subtree, so
-    // parents do not swallow the hit areas of their children.
-    let (block, uid, content_rect, _) = (0..blocks.length())
-        .filter_map(|index| {
-            let block = blocks.item(index)?.dyn_into::<Element>().ok()?;
-            let uid = block.get_attribute("data-uid")?;
-            if current.renderer.blocks.get(&uid) != Some(&block) {
-                return None; // A nested editor owns its own blocks.
-            }
-            let rect = block.first_element_child()?.get_bounding_client_rect();
-            if rect.height() <= 0.0 || rect.width() <= 0.0 {
-                return None; // Collapsed descendants are not drop targets.
-            }
-            let distance = (rect.top() - y).max(y - rect.bottom()).max(0.0);
-            Some((block, uid, rect, distance))
-        })
-        .min_by(|a, b| a.3.total_cmp(&b.3))?;
+    let Hit {
+        uid, block, rect, ..
+    } = hit::nearest(&current, x, y)?;
     // Reject the source and its descendants before drawing any promise of a
     // drop. The command also enforces this invariant independently.
     if current.drag_uids.iter().any(|source| {
@@ -63,15 +110,42 @@ fn target(host: &Host, x: f64, y: f64) -> Option<(String, BlockPlacement, DomRec
     }) {
         return None;
     }
-    let inside = x > content_rect.x() + content_rect.width() / 2.0
-        && y > content_rect.top() + content_rect.height() * 0.25
-        && y < content_rect.bottom() - content_rect.height() * 0.25
+    if engine.schema().catalog.has_containers() {
+        let edge = (rect.width() * 0.15).min(48.);
+        // The controls of a block are beside it, so on the left the edge
+        // begins behind them.
+        let side = if x > rect.right() - edge {
+            Some(BlockPlacement::Right)
+        } else if x < rect.left() - hit::GUTTER {
+            Some(BlockPlacement::Left)
+        } else {
+            None
+        };
+        if let Some(placement) =
+            side.filter(|side| can_move(&engine, &current.drag_uids, &uid, *side))
+        {
+            // A new column is as high as the columns it joins.
+            let column = engine
+                .part_around(&uid)
+                .and_then(|part| current.renderer.blocks.get(&part))
+                .filter(|part| part.get_attribute("data-part").as_deref() == Some("column"));
+            let rect = column.unwrap_or(&block).get_bounding_client_rect();
+            return Some(Target {
+                uid,
+                placement,
+                rect,
+            });
+        }
+    }
+    let inside = x > rect.x() + rect.width() / 2.0
+        && y > rect.top() + rect.height() * 0.25
+        && y < rect.bottom() - rect.height() * 0.25
         && !engine.is_collapsed(&uid)
         && model::content(engine.document(), &uid)
             .is_some_and(|node| engine.schema().allows_children(&node.kind.0));
     let placement = if inside {
         BlockPlacement::Inside
-    } else if y < content_rect.y() + content_rect.height() / 2.0 {
+    } else if y < rect.y() + rect.height() / 2.0 {
         BlockPlacement::Before
     } else {
         BlockPlacement::After
@@ -79,11 +153,15 @@ fn target(host: &Host, x: f64, y: f64) -> Option<(String, BlockPlacement, DomRec
     // After means after the whole subtree; Inside means below the parent's
     // own content, with an indented line above its first child.
     let rect = if inside {
-        content_rect
+        rect
     } else {
         block.get_bounding_client_rect()
     };
-    Some((uid, placement, rect))
+    can_move(&engine, &current.drag_uids, &uid, placement).then_some(Target {
+        uid,
+        placement,
+        rect,
+    })
 }
 
 /// Native dragover repeats while the pointer rests at an edge. Scroll the

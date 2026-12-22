@@ -1,4 +1,7 @@
-pub use block_spec::{AttributePath, BlockInsert, IslandIdentity, IslandSpec, PathStep};
+pub use block_spec::{
+    AttributePath, BlockInsert, ContainerLayout, ContainerRole, ContainerSpec, IslandIdentity,
+    IslandSpec, PathStep,
+};
 pub use component_editor::{
     ComponentChange, ComponentEditor, ComponentEditorEvent, ComponentEditorHandle,
 };

@@ -39,6 +39,7 @@ composer use textarea fallbacks. The engine itself compiles and tests natively.
 | `engine/transaction`, `history`, `identity` | Invertible block operations, bounded grouped history, UUIDv7 repair and copied-island identity rekeying |
 | `engine/text`, `commands` | Text, block, table, media and island commands |
 | `engine/keymap`, `input_types`, `input_rules`, `suggestion` | Shortcut precedence, beforeinput translation, Markdown rules, cancellable trigger state |
+| `engine/containers`, `commands/containers` | Columns and tabs: rules, repair, borders and commands |
 | `engine/clipboard`, `html`, `markdown_blocks` | Clipboard envelopes, safe HTML, TSV and persisted Markdown projection |
 | `engine/ui_state` | Platform-neutral contextual state |
 | `dom` | Keyed rendering, DOM/model mapping, selection, input/composition, clipboard/drop, geometry, media and island adoption |
@@ -151,6 +152,45 @@ catalog.register_block(spec)?;
 - `identity::rekey`, `clipboard::encode_internal_clipboard` and the like know the
   built-in kinds only. Their counterparts `rekey_in`, `encode_slice` and so on
   take the catalog.
+
+### Columns and tabs
+
+An application registers containers that arrange blocks, parts first:
+
+```rust
+catalog.register_block(
+    ComponentSpec::part("column", "Column")
+        .attribute("width", AttributeSpec::optional(AttributeType::Number)),
+)?;
+catalog.register_block(
+    ComponentSpec::container("columns", "Columns", ContainerSpec::columns("column"))
+        .insert(BlockInsert::new("two", entry)),
+)?;
+```
+
+- A container is a block whose children are only its parts; a part is a block with
+  ordinary blocks as children. Neither has text of its own. `width` is a column's
+  share relative to its siblings, `label` the name of a tab. The names of the
+  kinds are the application's; the built-in catalogs have none.
+- `validate_component_document` refuses what breaks the rules (`invalid_container`):
+  a wrong number of parts, a part elsewhere, a container inside one of its own
+  kind at any depth. The engine repairs a document it opens and after every
+  change, in the same undo step. Repair never drops a block; a container that
+  must go leaves its blocks, and the names of its tabs as headings.
+- The border of a part is a wall for editing. Backspace, Delete, Enter, Tab and
+  joins never act across it, and a text selection that crosses it becomes one of
+  blocks (`respect_borders`). What moves blocks on purpose crosses it: dragging,
+  moving up and down, the menus. Arrow keys follow reading order.
+- Which tab is open is view state in the engine, not content. Whatever puts the
+  caret in a hidden tab, undo or a link for example, opens it (`reveal`).
+  Changes from the host do not; they would take a reader away from the text.
+- `ContainerCommand` holds all commands. Blocks dropped at the side of a block
+  make columns (`BlockPlacement::Left`, `Right`); on the left that zone begins
+  beyond the block's own controls.
+- `dom/hit` finds the block at a point. Side by side, blocks share their height, so
+  it looks for the part first. A part gets half the gap to its neighbour.
+- Containers are copied whole within the editor. Other applications, and
+  places that render without the browser, get their blocks one after another.
 
 Clipboard copy writes the validated internal envelope, HTML and plain text. File
 clipboard data creates upload placeholders and host requests. Textual paste

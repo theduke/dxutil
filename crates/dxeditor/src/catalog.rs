@@ -4,7 +4,8 @@ use crate::{
     BlockInsert, ComponentId, UnknownComponentPolicy, ValidationLimits,
     component_spec::{
         ComponentCatalog, ComponentCatalogError, ComponentSpec, ContentRule, invalid_spec,
-        register_standard_component_specs, validate_component_document, validate_spec,
+        register_standard_component_specs, validate_component_document, validate_container,
+        validate_spec,
     },
     format::{DocumentFormatRegistry, register_standard_document_formats},
     suggestion::SuggestionRegistry,
@@ -135,14 +136,18 @@ impl EditorCatalog {
     }
 
     /// Adds a block kind of the application to a block document or graph node
-    /// catalog. For now it must be an island, made with [`ComponentSpec::island`];
-    /// the renderer registered under the same kind in [`crate::IslandRegistry`]
-    /// draws it. Documents containing a kind need a catalog that knows it.
+    /// catalog: an island, made with [`ComponentSpec::island`] and drawn by the
+    /// renderer registered under the same kind in [`crate::IslandRegistry`], or
+    /// a container of ordinary blocks, made with [`ComponentSpec::container`]
+    /// after the [`ComponentSpec::part`] it consists of. Documents containing a
+    /// kind need a catalog that knows it.
     pub fn register_block(&mut self, spec: ComponentSpec) -> Result<(), ComponentCatalogError> {
-        if spec.island.is_none() || spec.group.as_deref() != Some("block_content") {
+        if (spec.island.is_none() && spec.container.is_none())
+            || spec.group.as_deref() != Some("block_content")
+        {
             return Err(invalid_spec(
                 &spec,
-                "not created with ComponentSpec::island",
+                "not created with ComponentSpec::island, container or part",
             ));
         }
         if RESERVED_KINDS.contains(&spec.id.0.as_str()) {
@@ -153,6 +158,7 @@ impl EditorCatalog {
         }
         let mut specs = self.component_specs.clone();
         specs.register(spec.clone())?;
+        validate_container(&specs, &spec)?;
         if let Some(block) = specs.spec_mut("block")
             && let ContentRule::Kinds { kinds, .. } = &mut block.content
         {

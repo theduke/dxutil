@@ -15,6 +15,8 @@ use wasm_bindgen::JsCast;
 mod block_controls;
 #[path = "bubble.rs"]
 mod bubble;
+#[path = "container_menu.rs"]
+mod container_menu;
 #[path = "controls.rs"]
 mod controls;
 #[path = "entity_preview.rs"]
@@ -461,6 +463,7 @@ pub fn EditorSurfaces(
                     table_menu::TableEdges { ui: ui.clone(), handle: handle.clone() }
                     table_menu::TableMenu { ui: ui.clone(), handle: handle.clone() }
                 },
+                "tab" => rsx! { container_menu::TabMenu { ui: ui.clone(), handle: handle.clone() } },
                 "image" => rsx! { image_menu::ImageMenu { ui: ui.clone(), handle: handle.clone() } },
                 _ => rsx! {},
             }
@@ -482,6 +485,7 @@ pub fn EditorSurfaces(
         if ui.entity_preview.is_some() {
             entity_preview::EntityPreview { ui: ui.clone(), handle: handle.clone() }
         }
+        container_menu::ColumnBorders { borders: ui.geometry.column_borders.clone(), handle: handle.clone() }
         if block_controls {
             block_controls::BlockControls { ui, handle, catalog }
         }

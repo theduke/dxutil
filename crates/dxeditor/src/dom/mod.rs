@@ -2,7 +2,9 @@
 mod block_drag;
 mod clipboard;
 mod composer;
+mod containers;
 pub mod geometry;
+mod hit;
 mod input;
 pub mod islands;
 pub mod mapping;
@@ -57,6 +59,12 @@ pub struct DomHost {
     pub(crate) cell_drag: Option<(String, (usize, usize))>,
     pub(crate) hovered_cell: Option<(String, (usize, usize))>,
     pub(crate) table_drag: Option<(String, usize)>,
+    /// A column border being dragged.
+    resizing: Option<containers::Resize>,
+    /// The tab under dragged blocks and since when.
+    hovered_tab: Option<(String, f64)>,
+    /// The pointer went down in text, so the native selection follows it.
+    selecting: bool,
     frame: Option<i32>,
     scroll_selection: bool,
     last_geometry: crate::engine::ui_state::Geometry,
@@ -168,6 +176,9 @@ impl DomHost {
             cell_drag: None,
             hovered_cell: None,
             table_drag: None,
+            resizing: None,
+            hovered_tab: None,
+            selecting: false,
             frame: None,
             scroll_selection: false,
             last_geometry: crate::engine::ui_state::Geometry::default(),
@@ -188,6 +199,7 @@ impl DomHost {
         input::install(&result)?;
         clipboard::install(&result)?;
         media::install(&result)?;
+        containers::install(&result)?;
         Self::observe(&result)?;
         {
             let mut h = result.borrow_mut();
@@ -217,34 +229,13 @@ impl DomHost {
                 mut nodes,
             }) = input
             {
-                let nearest = h
-                    .renderer
-                    .blocks
-                    .iter()
-                    .filter_map(|(uid, el)| {
-                        let rect = el.get_bounding_client_rect();
-                        (rect.height() > 0.).then_some((uid, rect))
-                    })
-                    .min_by(|(_, a), (_, b)| {
-                        let da = if y < a.top() {
-                            a.top() - y
-                        } else if y > a.bottom() {
-                            y - a.bottom()
-                        } else {
-                            0.
-                        };
-                        let db = if y < b.top() {
-                            b.top() - y
-                        } else if y > b.bottom() {
-                            y - b.bottom()
-                        } else {
-                            0.
-                        };
-                        da.total_cmp(&db)
-                    });
-                if let Some((uid, rect)) = nearest {
+                // The engine is borrowed here, and hit testing reads it too.
+                drop(e);
+                let nearest = hit::nearest(&h, x, y);
+                e = h.engine.borrow_mut();
+                if let Some(hit::Hit { uid, rect, .. }) = nearest {
                     let (parent, index) =
-                        crate::engine::model::location(e.document(), uid).unwrap();
+                        crate::engine::model::location(e.document(), &uid).unwrap();
                     for node in &mut nodes {
                         if node.kind.0 != "block" {
                             *node = crate::engine::model::block_node(node.clone());
@@ -265,7 +256,6 @@ impl DomHost {
                         selection,
                         crate::engine::TxKind::Paste,
                     );
-                    let _ = x;
                     e.transact(tx).unwrap_or_default()
                 } else {
                     e.run(Command::InsertBlocks {

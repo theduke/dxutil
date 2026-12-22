@@ -1,6 +1,6 @@
 use super::{BlockPlacement, Command};
 use crate::engine::{
-    EditorEngine, EngineOutput, FocusTarget, model,
+    EditorEngine, EngineOutput, FocusTarget, containers, model,
     selection::{EditorSelection, InlineContainerRef, TextPoint, TextRange, Uid},
     text::{self, DeleteUnit, Direction},
     transaction::{Op, Transaction, TxKind},
@@ -8,6 +8,7 @@ use crate::engine::{
 use crate::{AttributeMap, ComponentMark, ComponentNode, InsertAt};
 
 pub fn select(e: &mut EditorEngine, s: EditorSelection) -> Vec<EngineOutput> {
+    let s = e.respect_borders(s);
     e.selection = s.clone();
     vec![EngineOutput::ApplySelection(s)]
 }
@@ -24,17 +25,14 @@ pub fn owner(e: &EditorEngine, c: &InlineContainerRef) -> Option<Uid> {
 
 pub fn selected_uids(e: &EditorEngine) -> Vec<Uid> {
     if let EditorSelection::Blocks { anchor, head } = &e.selection {
-        let order = model::block_order(&e.doc);
-        if let (Some(a), Some(b)) = (
-            order.iter().position(|x| x == anchor),
-            order.iter().position(|x| x == head),
-        ) {
-            return order[a.min(b)..=a.max(b)].to_vec();
+        let uids = e.blocks_between(anchor, head);
+        if !uids.is_empty() {
+            return uids;
         }
     }
     current_uid(e).into_iter().collect()
 }
-fn tx(
+pub(super) fn tx(
     e: &mut EditorEngine,
     ops: Vec<Op>,
     selection: EditorSelection,
@@ -147,7 +145,7 @@ pub fn run(e: &mut EditorEngine, cmd: Command) -> Vec<EngineOutput> {
         }
         Command::InsertInline(nodes) => insert_inline(e, nodes, TxKind::Typing),
         Command::ReplaceRange { range, text } => {
-            e.selection = EditorSelection::Text(range);
+            e.selection = e.respect_borders(EditorSelection::Text(range));
             run(e, Command::InsertText(text))
         }
         Command::HardBreak => {
@@ -229,9 +227,17 @@ pub fn run(e: &mut EditorEngine, cmd: Command) -> Vec<EngineOutput> {
             exit(e, "quote")
         }
         Command::SelectBlocks => {
-            let Some(uid) = current_uid(e) else {
+            let Some(mut uid) = current_uid(e) else {
                 return vec![];
             };
+            // From a selected block in a part, the selection grows to the container.
+            if matches!(
+                e.selection,
+                EditorSelection::Blocks { .. } | EditorSelection::Node(_)
+            ) && let Some(container) = e.part_around(&uid).and_then(|part| e.parent(&part))
+            {
+                uid = container;
+            }
             select(
                 e,
                 EditorSelection::Blocks {
@@ -352,6 +358,11 @@ fn delete(e: &mut EditorEngine, direction: Direction, unit: DeleteUnit) -> Vec<E
         return run(e, Command::Table(super::TableCommand::Clear));
     }
     if let DeleteUnit::TargetRange(range) = unit {
+        // A word or line before the caret can end in another part.
+        let range = match e.respect_borders(EditorSelection::Text(range)) {
+            EditorSelection::Text(range) => range,
+            _ => return vec![],
+        };
         e.selection = EditorSelection::Text(range);
         return delete(e, direction, DeleteUnit::Selection);
     }
@@ -629,7 +640,7 @@ fn split_block(e: &mut EditorEngine) -> Vec<EngineOutput> {
             "bulleted_list_item" | "numbered_list_item" | "todo" | "quote" | "callout"
         )
     {
-        if e.location(&uid).is_some_and(|(p, _)| p.is_some()) {
+        if e.nested_in(&uid).is_some() {
             return reparent(e, false);
         }
         return turn_into(e, "paragraph", AttributeMap::new());
@@ -678,7 +689,7 @@ fn split_block(e: &mut EditorEngine) -> Vec<EngineOutput> {
     // An empty nested paragraph steps out of its parent, ending the nesting.
     if before.content.is_empty()
         && before.kind.0 == "paragraph"
-        && e.location(&uid).is_some_and(|(p, _)| p.is_some())
+        && e.nested_in(&uid).is_some()
         && !model::children(&e.doc, Some(&uid)).is_some_and(|c| !c.is_empty())
     {
         return reparent(e, false);
@@ -828,7 +839,7 @@ fn merge(e: &mut EditorEngine, direction: Direction) -> Vec<EngineOutput> {
         if before.kind.0 != "paragraph" {
             return turn_into(e, "paragraph", AttributeMap::new());
         }
-        if parent.is_some() {
+        if e.nested_in(&uid).is_some() {
             return reparent(e, false);
         }
     }
@@ -841,7 +852,8 @@ fn merge(e: &mut EditorEngine, direction: Direction) -> Vec<EngineOutput> {
         Direction::Forward => Some(index + 1),
     }
     .and_then(|i| order.get(i))
-    .cloned();
+    // Text does not join across a border. A container is selected as a whole.
+    .and_then(|adjacent| e.across_border(adjacent, &uid));
     let Some(adjacent) = adjacent else {
         return vec![];
     };
@@ -899,7 +911,7 @@ fn merge(e: &mut EditorEngine, direction: Direction) -> Vec<EngineOutput> {
         TxKind::Deleting,
     )
 }
-fn top_level_selection(e: &EditorEngine, uids: &[Uid]) -> Vec<Uid> {
+pub(super) fn top_level_selection(e: &EditorEngine, uids: &[Uid]) -> Vec<Uid> {
     uids.iter()
         .filter(|uid| {
             let mut at = e.location(uid).and_then(|(p, _)| p);
@@ -916,6 +928,7 @@ fn top_level_selection(e: &EditorEngine, uids: &[Uid]) -> Vec<Uid> {
 }
 fn delete_blocks(e: &mut EditorEngine) -> Vec<EngineOutput> {
     let uids = top_level_selection(e, &selected_uids(e));
+    let emptied = emptied_part(e, &uids);
     let mut ops = vec![];
     for uid in uids.iter().rev() {
         if let Some((parent, index)) = e.location(uid) {
@@ -926,8 +939,29 @@ fn delete_blocks(e: &mut EditorEngine) -> Vec<EngineOutput> {
             });
         }
     }
-    let selection = caret_beside(e, &uids).unwrap_or_else(|| e.selection.clone());
+    let selection = if let Some(part) = emptied {
+        // Writing continues in the part whose blocks are gone.
+        let block = model::paragraph();
+        let caret = model::first_caret_in(&block);
+        ops.push(Op::InsertBlocks {
+            parent: Some(part),
+            index: 0,
+            blocks: vec![block],
+        });
+        caret
+    } else {
+        caret_beside(e, &uids)
+    }
+    .unwrap_or_else(|| e.selection.clone());
     tx(e, ops, selection, TxKind::Structural)
+}
+/// The part that holds the first of the blocks to remove and nothing else.
+fn emptied_part(e: &EditorEngine, removed: &[Uid]) -> Option<Uid> {
+    let part = e.parent(removed.first()?).filter(|uid| e.is_part(uid))?;
+    model::children(&e.doc, Some(&part))?
+        .iter()
+        .all(|block| block.id.as_ref().is_some_and(|id| removed.contains(&id.0)))
+        .then_some(part)
 }
 /// Where writing continues once blocks `removed` (and their children) are
 /// gone: the end of the nearest visible text block before them, else the
@@ -948,39 +982,33 @@ pub(crate) fn caret_beside(e: &EditorEngine, removed: &[Uid]) -> Option<EditorSe
     for block in removed.iter().filter_map(|root| e.block(root)) {
         collect(block, &mut gone);
     }
-    // Blocks inside a collapsed toggle are hidden.
-    let visible = |uid: &Uid| {
-        let mut current = e.location(uid).and_then(|(parent, _)| parent);
-        while let Some(parent) = current {
-            if e.is_collapsed(&parent) {
-                return false;
-            }
-            current = e.location(&parent).and_then(|(parent, _)| parent);
-        }
-        true
-    };
     let first = order.iter().position(|uid| gone.contains(uid.as_str()))?;
     let last = order.iter().rposition(|uid| gone.contains(uid.as_str()))?;
-    let text = |uid: &Uid| {
+    let part = e.part_around(&order[first]);
+    let writable = |uid: &Uid| {
         e.content(uid)
             .is_some_and(|content| model::is_text_kind(&content.kind.0))
+            && e.is_visible(uid)
     };
-    if let Some(previous) = order[..first]
-        .iter()
-        .rev()
-        .find(|uid| text(uid) && visible(uid))
-    {
-        let container = InlineContainerRef::Block(previous.clone());
+    let end = |uid: &Uid| {
+        let container = InlineContainerRef::Block(uid.clone());
         let length = e.inline(&container).map_or(0, |nodes| text::len(nodes));
-        return Some(EditorSelection::caret(container, length));
-    }
-    order[last + 1..]
-        .iter()
-        .find(|uid| text(uid) && visible(uid))
-        .map(|next| EditorSelection::caret(InlineContainerRef::Block(next.clone()), 0))
+        EditorSelection::caret(container, length)
+    };
+    let start = |uid: &Uid| EditorSelection::caret(InlineContainerRef::Block(uid.clone()), 0);
+    // Within the same part first, else wherever writing is possible.
+    [true, false].into_iter().find_map(|same_part| {
+        let here = |uid: &&Uid| writable(uid) && (!same_part || e.part_around(uid) == part);
+        order[..first]
+            .iter()
+            .rev()
+            .find(here)
+            .map(end)
+            .or_else(|| order[last + 1..].iter().find(here).map(start))
+    })
 }
 /// Structural selections are planned against a temporary tree and committed once.
-fn plan_op(doc: &mut crate::ComponentDocumentV2, ops: &mut Vec<Op>, op: Op) -> bool {
+pub(super) fn plan_op(doc: &mut crate::ComponentDocumentV2, ops: &mut Vec<Op>, op: Op) -> bool {
     if op.apply(doc).is_ok() {
         ops.push(op);
         true
@@ -1022,6 +1050,10 @@ fn reparent(e: &mut EditorEngine, indent: bool) -> Vec<EngineOutput> {
                 },
             );
         } else if let Some(parent_uid) = parent {
+            // Blocks do not leave the part of a container by unnesting.
+            if e.is_structural(&parent_uid) {
+                continue;
+            }
             let Some((grand, pi)) = model::location(&doc, &parent_uid) else {
                 continue;
             };
@@ -1070,6 +1102,10 @@ fn move_relative(e: &mut EditorEngine, down: bool) -> Vec<EngineOutput> {
             Some((parent.clone(), index + 1))
         } else if !down && index > 0 {
             Some((parent.clone(), index - 1))
+        } else if e.is_part(&uid) {
+            None
+        } else if let Some(part) = parent.as_ref().filter(|uid| e.is_part(uid)) {
+            beside_part(&doc, part, down)
         } else {
             parent
                 .as_ref()
@@ -1089,6 +1125,32 @@ fn move_relative(e: &mut EditorEngine, down: bool) -> Vec<EngineOutput> {
     }
     tx(e, ops, e.selection.clone(), TxKind::Structural)
 }
+/// Where a block goes that moves past the start or end of a part: into the
+/// next part in that direction, else out of the container.
+fn beside_part(
+    doc: &crate::ComponentDocumentV2,
+    part: &str,
+    down: bool,
+) -> Option<(Option<Uid>, usize)> {
+    let (container, index) = model::location(doc, part)?;
+    let parts = model::children(doc, container.as_deref())?;
+    let next = if down {
+        parts.get(index + 1)
+    } else {
+        index.checked_sub(1).and_then(|index| parts.get(index))
+    };
+    match next.and_then(|part| part.id.as_ref()) {
+        Some(id) => Some((
+            Some(id.0.clone()),
+            if down {
+                0
+            } else {
+                model::children(doc, Some(&id.0)).map_or(0, Vec::len)
+            },
+        )),
+        None => model::location(doc, &container?).map(|(p, i)| (p, i + usize::from(down))),
+    }
+}
 fn duplicate(e: &mut EditorEngine) -> Vec<EngineOutput> {
     let uids = top_level_selection(e, &selected_uids(e));
     let mut ops = vec![];
@@ -1096,6 +1158,13 @@ fn duplicate(e: &mut EditorEngine) -> Vec<EngineOutput> {
         let Some((parent, index)) = e.location(uid) else {
             continue;
         };
+        // A full container takes no more parts.
+        if parent
+            .as_deref()
+            .is_some_and(|parent| containers::is_full(e, parent))
+        {
+            continue;
+        }
         let mut node = e.block(uid).unwrap().clone();
         crate::engine::identity::rekey_in(&mut node, &e.schema().catalog);
         ops.push(Op::InsertBlocks {
@@ -1126,7 +1195,13 @@ pub fn insert_blocks(
         _ => current_uid(e).map(|u| (u, true)),
     };
     let (parent, index, replace) = if let Some((uid, selection)) = target {
-        let Some((p, i)) = e.location(&uid) else {
+        let place = if e.is_part(&uid) {
+            // Blocks go into a selected part, not beside it.
+            model::children(&e.doc, Some(&uid)).map(|blocks| (Some(uid.clone()), blocks.len() - 1))
+        } else {
+            e.location(&uid)
+        };
+        let Some((p, i)) = place else {
             return vec![];
         };
         // An empty paragraph (where the slash menu or a paste started) is
@@ -1173,15 +1248,19 @@ fn move_blocks(
     target: Uid,
     placement: BlockPlacement,
 ) -> Vec<EngineOutput> {
-    let roots = top_level_selection(e, &uids);
-    if roots.contains(&target)
-        || roots.iter().any(|u| {
-            e.block(u)
-                .is_some_and(|b| model::find(b, &target).is_some())
-        })
-    {
+    if !can_move(e, &uids, &target, placement) {
         return vec![];
     }
+    if matches!(placement, BlockPlacement::Left | BlockPlacement::Right) {
+        let roots = top_level_selection(e, &uids);
+        return super::containers::move_beside(
+            e,
+            roots,
+            &target,
+            placement == BlockPlacement::Right,
+        );
+    }
+    let roots = top_level_selection(e, &uids);
     let iter: Vec<_> = if placement == BlockPlacement::Before {
         roots
     } else {
@@ -1189,11 +1268,17 @@ fn move_blocks(
     };
     let mut doc = e.doc.clone();
     let mut ops = vec![];
+    // What goes into a column or tab by itself joins the end.
+    let end = e
+        .is_part(&target)
+        .then(|| model::children(&e.doc, Some(&target)).map_or(0, Vec::len));
     for uid in iter {
         let Some((from, index)) = model::location(&doc, &uid) else {
             continue;
         };
-        let to = if placement == BlockPlacement::Inside {
+        let to = if let Some(end) = end.filter(|_| placement == BlockPlacement::Inside) {
+            Some((Some(target.clone()), end))
+        } else if placement == BlockPlacement::Inside {
             if !model::content(&doc, &target).is_some_and(|c| is_children_kind(&c.kind.0)) {
                 continue;
             }
@@ -1217,6 +1302,42 @@ fn move_blocks(
         }
     }
     tx(e, ops, e.selection.clone(), TxKind::Structural)
+}
+/// Whether blocks can go to a place: not into themselves, and not where their
+/// containers would be nested in one of their kind.
+pub(crate) fn can_move(
+    e: &EditorEngine,
+    uids: &[Uid],
+    target: &str,
+    placement: BlockPlacement,
+) -> bool {
+    let roots = top_level_selection(e, uids);
+    let blocks = roots
+        .iter()
+        .filter_map(|uid| e.block(uid))
+        .collect::<Vec<_>>();
+    if blocks
+        .iter()
+        .any(|block| model::find(block, target).is_some())
+    {
+        return false;
+    }
+    match placement {
+        BlockPlacement::Before | BlockPlacement::After | BlockPlacement::Inside => {
+            let parent = if placement == BlockPlacement::Inside {
+                Some(target.to_owned())
+            } else {
+                e.parent(target)
+            };
+            blocks
+                .iter()
+                .all(|block| e.can_hold(parent.as_deref(), block))
+        }
+        BlockPlacement::Left | BlockPlacement::Right => {
+            super::containers::place_beside(e, &blocks, target, placement == BlockPlacement::Right)
+                .is_some()
+        }
+    }
 }
 fn exit(e: &mut EditorEngine, kind: &str) -> Vec<EngineOutput> {
     let Some(uid) = current_uid(e) else {
@@ -1260,7 +1381,46 @@ fn exit(e: &mut EditorEngine, kind: &str) -> Vec<EngineOutput> {
         TxKind::Structural,
     )
 }
+/// In a part of a container, the selection first grows from the text of the
+/// block to all blocks of the part, then outwards.
+fn grown_selection(e: &EditorEngine) -> Option<EditorSelection> {
+    let uid = current_uid(e)?;
+    let mut part = Some(uid.clone()).filter(|_| e.is_part(&uid));
+    if part.is_none() {
+        part = e.part_around(&uid);
+    }
+    part.as_ref()?;
+    if let Some((container, start, end)) = selected_text(e) {
+        let length = e.inline(&container).map_or(0, |nodes| text::len(nodes));
+        if end - start < length {
+            return Some(EditorSelection::Text(TextRange {
+                anchor: TextPoint::new(container.clone(), 0),
+                head: TextPoint::new(container, length),
+            }));
+        }
+    }
+    let selected = match &e.selection {
+        EditorSelection::Text(_) => Vec::new(),
+        _ => selected_uids(e),
+    };
+    while let Some(uid) = part {
+        let blocks = e.blocks_between(&uid, &uid);
+        if let (Some(first), Some(last)) = (blocks.get(1), blocks.last())
+            && !blocks[1..].iter().all(|uid| selected.contains(uid))
+        {
+            return Some(EditorSelection::Blocks {
+                anchor: first.clone(),
+                head: last.clone(),
+            });
+        }
+        part = e.part_around(&uid);
+    }
+    None
+}
 fn select_all(e: &mut EditorEngine) -> Vec<EngineOutput> {
+    if let Some(selection) = grown_selection(e) {
+        return select(e, selection);
+    }
     let order = model::block_order(&e.doc);
     // Cross-block text clipboard slices flatten nested children. Preserve whole
     // blocks for trees and nontext content, including collapsed descendants.
@@ -1296,17 +1456,9 @@ fn move_selection(e: &mut EditorEngine, direction: Direction, extend: bool) -> V
     let Some(uid) = current_uid(e) else {
         return vec![];
     };
-    let order = model::block_order(&e.doc);
-    let Some(i) = order.iter().position(|x| x == &uid) else {
+    let Some(head) = e.next_selectable(&uid, direction == Direction::Forward) else {
         return vec![];
     };
-    let next = match direction {
-        Direction::Backward => i.checked_sub(1),
-        Direction::Forward => Some(i + 1),
-    }
-    .and_then(|i| order.get(i))
-    .cloned();
-    let Some(head) = next else { return vec![] };
     let anchor = if extend {
         if let EditorSelection::Blocks { anchor, .. } = &e.selection {
             anchor.clone()
@@ -1336,6 +1488,13 @@ fn edit_selected(e: &mut EditorEngine) -> Vec<EngineOutput> {
             e,
             EditorSelection::caret(InlineContainerRef::Caption(uid), text::len(&node.content)),
         );
+    }
+    if e.is_structural(&uid) {
+        let shown = e.active_part(&uid).unwrap_or(uid);
+        return match e.block(&shown).and_then(model::first_caret_in) {
+            Some(caret) => select(e, caret),
+            None => vec![],
+        };
     }
     if e.schema().is_island(&node.kind.0) {
         vec![EngineOutput::Focus {
@@ -1385,12 +1544,12 @@ pub(crate) fn focus_after(
 
 fn focus_before(e: &mut EditorEngine, uid: Uid) -> Vec<EngineOutput> {
     let order = model::block_order(&e.doc);
-    if let Some(previous) = order
-        .iter()
-        .position(|x| x == &uid)
-        .and_then(|i| i.checked_sub(1))
-        .and_then(|i| order.get(i))
-    {
+    if let Some(previous) = order.iter().position(|x| x == &uid).and_then(|i| {
+        order[..i]
+            .iter()
+            .rev()
+            .find(|uid| e.is_shown(uid) && !(e.is_part(uid) && e.hides_children(uid)))
+    }) {
         if let Some(content) = e.content(previous) {
             if model::is_text_kind(&content.kind.0) {
                 let offset = text::len(&content.content);

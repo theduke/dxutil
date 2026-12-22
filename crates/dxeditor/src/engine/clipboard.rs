@@ -4,7 +4,7 @@
 //! engine's private JSON representation. Untrusted clipboard data is bounded and
 //! checked before it reaches a transaction.
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     ClipboardPolicy, ComponentCatalog, ComponentNode, ComponentSpec, PlainTextFallback,
@@ -12,7 +12,10 @@ use crate::{
     profiles::composer::ComposerValue,
 };
 
-use super::{html::HtmlNode, identity::BUILT_IN, schema::EditingSchema};
+use super::{
+    EditorEngine, EditorSelection, commands, containers, html::HtmlNode, identity::BUILT_IN, model,
+    schema::EditingSchema, text,
+};
 
 pub const INTERNAL_CLIPBOARD_MIME: &str = "application/x-semantic-dxeditor+json";
 pub const COMPOSER_CLIPBOARD_MIME: &str = "application/x-semantic-composer+json";
@@ -157,13 +160,159 @@ fn islands_to_text(
 }
 
 /// The copied blocks as other applications get them, for the HTML and plain
-/// text formats.
+/// text formats: one after another, without columns and tabs.
 pub fn external_blocks(slice: &ClipboardSlice, catalog: &ComponentCatalog) -> Vec<ComponentNode> {
-    let mut blocks = slice.content.clone();
+    let mut blocks = containers::flatten(slice.content.clone(), catalog);
     islands_to_text(&mut blocks, catalog, |node, spec| {
         island_text(node, spec).or_else(|| text_only(node, spec))
     });
     blocks
+}
+
+/// The selected content as it is copied. Containers and parts at the borders of
+/// a selection contribute the blocks in them.
+pub fn selected(e: &EditorEngine) -> Option<ClipboardSlice> {
+    match e.selection() {
+        EditorSelection::Text(r) if r.is_collapsed() => None,
+        EditorSelection::Text(r) if r.anchor.container == r.head.container => {
+            let source = model::inline(e.document(), &r.head.container)?;
+            let selected = text::slice(
+                source,
+                r.anchor.offset.min(r.head.offset),
+                r.anchor.offset.max(r.head.offset),
+            );
+            let mut block = model::paragraph();
+            block.content[0].content = selected;
+            Some(ClipboardSlice {
+                content: vec![block],
+                open_start: 1,
+                open_end: 1,
+            })
+        }
+        EditorSelection::Text(r) => {
+            let a = commands::blocks::owner(e, &r.anchor.container)?;
+            let b = commands::blocks::owner(e, &r.head.container)?;
+            let order = model::block_order(e.document());
+            let ai = order.iter().position(|u| u == &a)?;
+            let bi = order.iter().position(|u| u == &b)?;
+            if ai == bi {
+                return None;
+            }
+            let (start, end, from, to) = if ai < bi {
+                (&r.anchor, &r.head, ai, bi)
+            } else {
+                (&r.head, &r.anchor, bi, ai)
+            };
+            let mut content = Vec::new();
+            let mut whole: Option<ComponentNode> = None;
+            for uid in &order[from..=to] {
+                // A container between the ends is selected with all of its blocks.
+                if whole
+                    .as_ref()
+                    .is_some_and(|container| model::find(container, uid).is_some())
+                {
+                    continue;
+                }
+                let mut node = e.block(uid)?.clone();
+                if e.container(uid).is_some() {
+                    whole = Some(node.clone());
+                } else {
+                    node.content.retain(|n| n.kind.0 != "block_children");
+                }
+                content.push(node);
+            }
+            if let Some(first) = content.first_mut().and_then(|b| b.content.first_mut()) {
+                first.content = text::split(&first.content, start.offset).1;
+            }
+            if let Some(last) = content.last_mut().and_then(|b| b.content.first_mut()) {
+                last.content = text::split(&last.content, end.offset).0;
+            }
+            Some(ClipboardSlice {
+                content,
+                open_start: 1,
+                open_end: 1,
+            })
+        }
+        EditorSelection::Cells {
+            table,
+            anchor,
+            head,
+        } => {
+            let mut block = model::block(e.document(), table)?.clone();
+            let table = block.content.first_mut()?;
+            let (r0, r1) = (anchor.0.min(head.0), anchor.0.max(head.0));
+            let (c0, c1) = (anchor.1.min(head.1), anchor.1.max(head.1));
+            table.content = table.content.get(r0..=r1)?.to_vec();
+            for row in &mut table.content {
+                row.content = row.content.get(c0..=c1)?.to_vec();
+            }
+            table.attrs.insert(
+                "header_row".into(),
+                json!(
+                    r0 == 0
+                        && table
+                            .attrs
+                            .get("header_row")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                ),
+            );
+            table.attrs.insert(
+                "header_column".into(),
+                json!(
+                    c0 == 0
+                        && table
+                            .attrs
+                            .get("header_column")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                ),
+            );
+            if let Some(widths) = table
+                .attrs
+                .get_mut("column_widths")
+                .and_then(Value::as_array_mut)
+            {
+                *widths = widths.get(c0..=c1).unwrap_or_default().to_vec();
+            }
+            Some(ClipboardSlice {
+                content: vec![block],
+                open_start: 0,
+                open_end: 0,
+            })
+        }
+        _ => {
+            let ids = commands::blocks::selected_uids(e);
+            let mut roots = Vec::new();
+            for id in ids {
+                if !roots
+                    .iter()
+                    .any(|b: &ComponentNode| model::find(b, &id).is_some())
+                {
+                    if let Some(block) = e.block(&id) {
+                        roots.push(block.clone());
+                    }
+                }
+            }
+            // A part without its container is only the blocks in it.
+            let catalog = &e.schema().catalog;
+            let content = roots
+                .into_iter()
+                .flat_map(|block| {
+                    if catalog.is_part(containers::kind(&block)) {
+                        containers::content_of(&block, catalog)
+                    } else {
+                        vec![block]
+                    }
+                })
+                .collect();
+            Some(ClipboardSlice {
+                content,
+                open_start: 0,
+                open_end: 0,
+            })
+        }
+    }
 }
 
 /// [`encode_slice`] for documents with built-in kinds only.
@@ -296,7 +445,9 @@ fn valid_node(
             | "task_item"
             | "thematic_break"
             | "table_header"
-    ) || catalog.island(&node.kind.0).is_some();
+    ) || catalog.island(&node.kind.0).is_some()
+        || catalog.container(&node.kind.0).is_some()
+        || catalog.is_part(&node.kind.0);
     if !known
         || node
             .text

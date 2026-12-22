@@ -1,5 +1,6 @@
 //! Platform-neutral editing state. Browser APIs are confined to the DOM adapter.
 pub mod commands;
+pub(crate) mod containers;
 pub mod history;
 pub mod identity;
 pub mod input_rules;
@@ -182,6 +183,8 @@ pub struct EditorEngine {
     pub(crate) stored_marks_explicit: bool,
     pub(crate) composing: bool,
     pub(crate) collapsed: BTreeSet<Uid>,
+    /// The active tab of each container of tabs that shows another than the first.
+    pub(crate) active_parts: BTreeMap<Uid, Uid>,
     pub(crate) transient: BTreeMap<Uid, AttributeMap>,
     pub(crate) focused: bool,
     pub(crate) hover_block: Option<Uid>,
@@ -224,7 +227,7 @@ impl EditorEngine {
         for op in identity::repairs_in(&doc, &BTreeMap::new(), catalog.component_specs()) {
             op.apply(&mut doc)?;
         }
-        normalize_initial(&mut doc)?;
+        normalize_initial(&mut doc, catalog.component_specs())?;
         crate::validate_component_document(
             &doc,
             catalog.component_specs(),
@@ -247,6 +250,7 @@ impl EditorEngine {
             stored_marks_explicit: false,
             composing: false,
             collapsed: BTreeSet::new(),
+            active_parts: BTreeMap::new(),
             transient: BTreeMap::new(),
             focused: false,
             hover_block: None,
@@ -551,7 +555,10 @@ impl EditorEngine {
                 Vec::new()
             }
             Command::OpenMenu(menu) => {
-                self.block_menu_selection = (menu == "block").then(|| self.selection.clone());
+                // The menu of a tab may follow the one of a block in it.
+                if menu != "tab" {
+                    self.block_menu_selection = (menu == "block").then(|| self.selection.clone());
+                }
                 self.open_menu = Some(menu);
                 Vec::new()
             }
@@ -863,7 +870,7 @@ impl EditorEngine {
         let normalized = if self.batch.is_some() {
             Vec::new()
         } else if repair_tree {
-            normalization_ops(&self.doc)
+            normalization_ops(&self.doc, &self.schema.catalog)
         } else {
             trailing_paragraph_ops(&self.doc)
         };
@@ -924,10 +931,26 @@ impl EditorEngine {
         }
     }
     fn apply_history(&mut self, tx: &Transaction) -> Result<Vec<EngineOutput>, EngineError> {
-        let plan = tx.apply_indexed(&mut self.doc, &self.index)?;
+        let mut plan = tx.apply_indexed(&mut self.doc, &self.index)?;
         self.selection = tx.selection_after.clone();
         self.refresh_index(tx, &plan);
         self.clamp_selection();
+        let shown = |engine: &Self, uid: &str| {
+            engine.is_shown(uid) && !(engine.is_part(uid) && engine.hides_children(uid))
+        };
+        let changed = plan
+            .dirty
+            .iter()
+            .filter(|uid| self.index.paths.contains_key(*uid))
+            .collect::<Vec<_>>();
+        if let Some(uid) = changed.first().copied().cloned()
+            && !changed.iter().any(|uid| shown(self, uid))
+        {
+            // What changed is in a tab that is not shown.
+            if let Some(EngineOutput::Render(shown)) = self.reveal(&uid) {
+                plan.dirty.extend(shown.dirty);
+            }
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(vec![
             EngineOutput::Render(plan.clone()),
@@ -948,7 +971,7 @@ impl EditorEngine {
                 return vec![error_output(error)];
             }
         }
-        if let Err(error) = normalize_initial(&mut doc) {
+        if let Err(error) = normalize_initial(&mut doc, &self.schema.catalog) {
             return vec![error_output(error)];
         }
         if let Err(error) = crate::validate_component_document(
@@ -1055,6 +1078,8 @@ impl EditorEngine {
         if !valid && let Some(selection) = model::first_caret(&self.doc) {
             self.selection = selection;
         }
+        // A move can put the ends of a text selection into different parts.
+        self.selection = self.respect_borders(self.selection.clone());
     }
 }
 fn existing_islands(
@@ -1081,13 +1106,29 @@ fn existing_islands(
     visit(&doc.root, catalog, &mut result);
     result
 }
-fn normalize_initial(doc: &mut ComponentDocumentV2) -> Result<(), EngineError> {
-    for op in normalization_ops(doc) {
+fn normalize_initial(
+    doc: &mut ComponentDocumentV2,
+    catalog: &crate::ComponentCatalog,
+) -> Result<(), EngineError> {
+    for op in normalization_ops(doc, catalog) {
         op.apply(doc)?;
     }
     Ok(())
 }
-fn normalization_ops(doc: &ComponentDocumentV2) -> Vec<Op> {
+/// Makes the tree valid and editable: containers hold proper parts, the
+/// document ends in text and no block has an empty list of children.
+fn normalization_ops(doc: &ComponentDocumentV2, catalog: &crate::ComponentCatalog) -> Vec<Op> {
+    let mut ops = containers::repairs(doc, catalog);
+    if ops.is_empty() {
+        return basic_normalization_ops(doc);
+    }
+    let mut doc = doc.clone();
+    if ops.iter().all(|op| op.apply(&mut doc).is_ok()) {
+        ops.extend(basic_normalization_ops(&doc));
+    }
+    ops
+}
+fn basic_normalization_ops(doc: &ComponentDocumentV2) -> Vec<Op> {
     let mut ops = Vec::new();
     if let Some(list) = model::children(doc, None) {
         if list.is_empty()
@@ -1220,6 +1261,21 @@ impl EditorEngine {
             .filter(|matched| self.manual_suggestion && matched.trigger == "/")
             .map(|matched| matched.query.as_str())
     }
+    /// Shows the tabs a block is in. A caret they hide moves to the block.
+    pub(crate) fn reveal(&mut self, uid: &str) -> Option<EngineOutput> {
+        let dirty = self.show_tabs_around(uid);
+        if commands::blocks::current_uid(self).is_some_and(|uid| !self.is_shown(&uid))
+            && let Some(caret) = self.block(uid).and_then(model::first_caret_in)
+        {
+            self.selection = caret;
+        }
+        (!dirty.is_empty()).then(|| {
+            EngineOutput::Render(RenderPlan {
+                dirty,
+                ..RenderPlan::default()
+            })
+        })
+    }
     fn publish_ui(&mut self, mut outputs: Vec<EngineOutput>) -> Vec<EngineOutput> {
         let ui = self.ui_state();
         if self.last_ui.as_ref() != Some(&ui) {
@@ -1231,6 +1287,12 @@ impl EditorEngine {
     fn finish_outputs(&mut self, mut outputs: Vec<EngineOutput>) -> Vec<EngineOutput> {
         if self.composing {
             return outputs;
+        }
+        // Writing never happens in a tab that is not shown.
+        if self.batch.is_none()
+            && let Some(uid) = commands::blocks::current_uid(self)
+        {
+            outputs.extend(self.reveal(&uid));
         }
         if self.manual_slash_query().is_some()
             && self
@@ -1329,6 +1391,9 @@ impl EditorEngine {
         for spec in self.schema.kinds.values() {
             if self.profile == Profile::Composer {
                 break;
+            }
+            if !self.can_insert(&spec.id.0) {
+                continue;
             }
             items.extend(
                 spec.inserts
@@ -2518,7 +2583,7 @@ impl EditorEngine {
             self.index = model::BlockIndex::new(&self.doc);
             return self.finish_outputs(requests);
         }
-        for op in normalization_ops(&self.doc) {
+        for op in normalization_ops(&self.doc, &self.schema.catalog) {
             if let Err(error) = op.apply(&mut self.doc) {
                 requests.push(error_output(error));
             } else {

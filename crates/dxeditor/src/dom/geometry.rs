@@ -1,6 +1,6 @@
 use crate::engine::{
     EditorEngine,
-    ui_state::{Geometry, Rect},
+    ui_state::{ColumnBorder, Geometry, Rect},
 };
 use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
 use web_sys::{Document, Element, Node, Range};
@@ -265,12 +265,72 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
             table_columns,
             hovered_cell: None,
             cell,
+            column_borders: column_borders(root, e)
+                .into_iter()
+                .map(|border| ColumnBorder {
+                    rect: local(border.rect),
+                    ..border
+                })
+                .collect(),
+            tab: (e.open_menu.as_deref() == Some("tab"))
+                .then(|| current_tab(root, e))
+                .flatten()
+                .map(|tab| local(rect(tab.get_bounding_client_rect()))),
             viewport: local(viewport),
             scale_x: sx,
             scale_y: sy,
         }
     }
 }
+/// The right edges of the columns that have a neighbour beside them.
+fn column_borders(root: &Element, e: &EditorEngine) -> Vec<ColumnBorder> {
+    if e.read_only() || !e.schema().catalog.has_containers() {
+        return Vec::new();
+    }
+    let Ok(containers) = root.query_selector_all("[data-container=columns]") else {
+        return Vec::new();
+    };
+    let mut borders = Vec::new();
+    for container in (0..containers.length())
+        .filter_map(|index| containers.item(index)?.dyn_into::<Element>().ok())
+        .filter(|container| super::mapping::owns_node(root, container.as_ref()))
+    {
+        let Some(uid) = container.get_attribute("data-uid") else {
+            continue;
+        };
+        let columns = super::hit::parts(&container);
+        let around = rect(container.get_bounding_client_rect());
+        if around.height <= 0. || !super::hit::side_by_side(&columns) {
+            continue;
+        }
+        let shares = e.column_shares(&uid);
+        for (index, column) in columns.iter().enumerate().skip(1) {
+            let before = columns[index - 1].get_bounding_client_rect();
+            borders.push(ColumnBorder {
+                container: uid.clone(),
+                index: index - 1,
+                rect: Rect {
+                    x: before.right(),
+                    y: around.y,
+                    width: column.get_bounding_client_rect().left() - before.right(),
+                    height: around.height,
+                },
+                shares: shares.clone(),
+            });
+        }
+    }
+    borders
+}
+
+fn current_tab(root: &Element, e: &EditorEngine) -> Option<Element> {
+    let uid = crate::engine::commands::blocks::current_uid(e)?;
+    e.ancestors(&uid).find_map(|part| {
+        root.query_selector(&format!("[data-tab='{part}']"))
+            .ok()
+            .flatten()
+    })
+}
+
 pub fn caret_from_point(root: &Element, x: f64, y: f64) -> Option<crate::engine::TextPoint> {
     let doc = root.owner_document()?;
     if js_sys::Reflect::has(doc.as_ref(), &"caretPositionFromPoint".into()).unwrap_or(false) {
@@ -299,7 +359,7 @@ pub fn element_at(root: &Element, node: &Node) -> Option<Element> {
 /// content box top plus one line height. Blocks without text (tables, images,
 /// islands) report their content's top edge with a nominal line height.
 fn first_line(win: &web_sys::Window, block: &Element) -> Option<Rect> {
-    let content = block.first_element_child()?;
+    let content = super::render::content_element(block)?;
     let bounds = rect(content.get_bounding_client_rect());
     let style = win.get_computed_style(&content).ok()??;
     let scale = content

@@ -1,5 +1,6 @@
 //! Commands shared by browser input, contextual surfaces and host handles.
 pub mod blocks;
+pub mod containers;
 pub mod islands;
 pub mod media;
 pub mod tables;
@@ -73,6 +74,7 @@ pub enum Command {
         highlight: bool,
     },
     Table(TableCommand),
+    Container(ContainerCommand),
     Image {
         uid: Uid,
         attrs: AttributeMap,
@@ -116,6 +118,9 @@ pub enum BlockPlacement {
     Before,
     After,
     Inside,
+    /// In a column of its own beside the target.
+    Left,
+    Right,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
@@ -157,6 +162,40 @@ pub enum TableCommand {
     PasteGrid(Vec<Vec<String>>),
     PasteCells(Vec<Vec<Vec<ComponentNode>>>),
 }
+/// Changes the arrangement of blocks in columns or tabs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ContainerCommand {
+    /// Puts the selected blocks into a new container of this kind.
+    Wrap {
+        kind: String,
+    },
+    /// Adds an empty part after another one, or at the end.
+    AddPart {
+        container: Uid,
+        after: Option<Uid>,
+    },
+    /// Removes a column, whose blocks move to its neighbour, or a tab with
+    /// everything in it.
+    RemovePart(Uid),
+    MovePart {
+        part: Uid,
+        forward: bool,
+    },
+    /// Replaces a container with the blocks it holds.
+    Dissolve(Uid),
+    /// Shows a tab. This is not part of the document.
+    ShowPart(Uid),
+    /// Names a tab.
+    Rename {
+        part: Uid,
+        label: String,
+    },
+    /// Sets the widths of all columns, relative to each other.
+    Resize {
+        container: Uid,
+        shares: Vec<f64>,
+    },
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandAvailability {
     Enabled,
@@ -179,6 +218,7 @@ impl Command {
                 | Self::SelectNode(_)
                 | Self::SetCollapsed(_)
                 | Self::ToggleCollapsed(_)
+                | Self::Container(ContainerCommand::ShowPart(_))
                 | Self::SetSuggestionQuery(_)
                 | Self::OpenEntity(_)
                 | Self::OpenMenu(_)
@@ -200,6 +240,7 @@ pub fn run(engine: &mut EditorEngine, command: Command) -> Vec<EngineOutput> {
         Command::Undo => engine.undo(),
         Command::Redo => engine.redo(),
         Command::Table(cmd) => tables::run(engine, cmd),
+        Command::Container(cmd) => containers::run(engine, cmd),
         Command::Image { uid, attrs } => media::update(engine, uid, attrs),
         Command::UpdateNodeAttrs {
             uid,
@@ -236,7 +277,11 @@ pub fn run(engine: &mut EditorEngine, command: Command) -> Vec<EngineOutput> {
         Command::ReplaceNode { uid, nodes } => islands::replace(engine, uid, nodes),
         Command::SetCollapsed(uids) => islands::set_collapsed(engine, uids),
         Command::ToggleCollapsed(uid) => islands::toggle_collapsed(engine, uid),
-        Command::ScrollToBlock { uid, highlight } => vec![EngineOutput::Scroll { uid, highlight }],
+        Command::ScrollToBlock { uid, highlight } => engine
+            .reveal(&uid)
+            .into_iter()
+            .chain([EngineOutput::Scroll { uid, highlight }])
+            .collect(),
         Command::Request(event) => vec![EngineOutput::Request(event)],
         other => blocks::run(engine, other),
     }

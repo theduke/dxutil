@@ -1,9 +1,10 @@
 use dioxus::prelude::*;
 use dxeditor::{
     AttributeSpec, AttributeType, BlockInsert, ComponentDocumentV2, ComponentNode, ComponentSpec,
-    EditorCatalog, EntityLinkCandidate, EntityLinkExtension, EntityLinkPreview, EntityLinkProvider,
-    InsertGroup, InsertSpec, IslandIdentity, IslandRegistry, IslandSpec, PlainTextFallback,
-    SuggestionItem, SuggestionProvider, SuggestionQueryContext, SuggestionRegistry,
+    ContainerSpec, EditorCatalog, EntityLinkCandidate, EntityLinkExtension, EntityLinkPreview,
+    EntityLinkProvider, InsertGroup, InsertSpec, IslandIdentity, IslandRegistry, IslandSpec,
+    PlainTextFallback, SuggestionItem, SuggestionProvider, SuggestionQueryContext,
+    SuggestionRegistry,
     engine::{identity::new_uid, model},
     profiles::composer::*,
 };
@@ -71,7 +72,90 @@ fn harness_catalog() -> EditorCatalog {
     catalog
         .register_block(spec)
         .expect("the harness kind is valid");
+    register_flow(&mut catalog);
     catalog
+}
+/// Columns and tabs as an application registers them.
+fn register_flow(catalog: &mut EditorCatalog) {
+    let entry = |label: &str, icon: &str| InsertSpec {
+        label: label.into(),
+        description: "Arrange blocks.".into(),
+        icon: icon.into(),
+        keywords: vec!["layout".into()],
+        group: InsertGroup::Advanced,
+        shortcut: None,
+    };
+    for spec in [
+        ComponentSpec::part("flow_column", "Column")
+            .attribute("width", AttributeSpec::optional(AttributeType::Number)),
+        ComponentSpec::container(
+            "flow_columns",
+            "Columns",
+            ContainerSpec::columns("flow_column"),
+        )
+        .insert(BlockInsert::new("two", entry("Columns", "columns"))),
+        ComponentSpec::part("flow_tab", "Tab").attribute(
+            "label",
+            AttributeSpec::required(AttributeType::String).with_default(json!("")),
+        ),
+        ComponentSpec::container("flow_tabs", "Tabs", ContainerSpec::tabs("flow_tab"))
+            .insert(BlockInsert::new("two", entry("Tabs", "tabs"))),
+    ] {
+        catalog.register_block(spec).expect("a valid kind");
+    }
+}
+fn holding(kind: &str, attrs: Value, children: Vec<ComponentNode>) -> ComponentNode {
+    let mut block = content(kind, "");
+    block.content[0].attrs = serde_json::from_value(attrs).unwrap();
+    block
+        .content
+        .push(ComponentNode::container("block_children", None, children));
+    block
+}
+fn columns() -> ComponentNode {
+    holding(
+        "flow_columns",
+        json!({}),
+        vec![
+            holding(
+                "flow_column",
+                json!({"width": 60}),
+                vec![
+                    content("paragraph", "Left one"),
+                    content("paragraph", "Left two"),
+                ],
+            ),
+            holding(
+                "flow_column",
+                json!({"width": 40}),
+                vec![
+                    content("paragraph", "Right one"),
+                    content("paragraph", "Right two"),
+                ],
+            ),
+        ],
+    )
+}
+fn tabs() -> ComponentNode {
+    holding(
+        "flow_tabs",
+        json!({}),
+        vec![
+            holding(
+                "flow_tab",
+                json!({"label": "Notes"}),
+                vec![
+                    content("paragraph", "Note one"),
+                    content("paragraph", "Note two"),
+                ],
+            ),
+            holding(
+                "flow_tab",
+                json!({"label": "Sources"}),
+                vec![content("paragraph", "Source one")],
+            ),
+        ],
+    )
 }
 fn table() -> ComponentNode {
     let mut node = ComponentNode::new("table");
@@ -124,6 +208,16 @@ fn document(route: &str, fixture: &str, count: usize) -> ComponentDocumentV2 {
         match fixture {
             "table" => vec![table(), content("paragraph", "After table")],
             "image" => vec![image(), content("paragraph", "After image")],
+            "columns" => vec![
+                content("paragraph", "Before"),
+                columns(),
+                content("paragraph", "After"),
+            ],
+            "tabs" => vec![
+                content("paragraph", "Before"),
+                tabs(),
+                content("paragraph", "After"),
+            ],
             "quote" => vec![content("quote", "quote")],
             "todo" => vec![content("todo", "Task")],
             "task-children" => {

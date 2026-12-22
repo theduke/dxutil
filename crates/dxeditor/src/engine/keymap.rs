@@ -385,9 +385,25 @@ fn table_vertical(engine: &EditorEngine, down: bool) -> Option<KeyAction> {
     )))
 }
 fn leave_table(engine: &EditorEngine, uid: &str, down: bool) -> Option<KeyAction> {
-    let (parent, index) = engine.location(uid)?;
-    let siblings = super::model::children(engine.document(), parent.as_deref())?;
-    let text_caret = |block: &crate::ComponentNode| {
+    fn text_caret(
+        engine: &EditorEngine,
+        block: &crate::ComponentNode,
+        down: bool,
+    ) -> Option<EditorSelection> {
+        let uid = &block.id.as_ref()?.0;
+        if engine.is_structural(uid) {
+            if engine.hides_children(uid) {
+                return None;
+            }
+            let mut shown = super::containers::child_blocks(block).iter();
+            return if down {
+                shown.find_map(|block| text_caret(engine, block, down))
+            } else {
+                shown
+                    .rev()
+                    .find_map(|block| text_caret(engine, block, down))
+            };
+        }
         let content = block
             .content
             .first()
@@ -399,11 +415,22 @@ fn leave_table(engine: &EditorEngine, uid: &str, down: bool) -> Option<KeyAction
             super::text::len(&content.content)
         };
         Some(EditorSelection::caret(container, offset))
-    };
-    let selection = if down {
-        siblings.iter().skip(index + 1).find_map(text_caret)
-    } else {
-        siblings[..index].iter().rev().find_map(text_caret)
+    }
+    let mut from = uid.to_owned();
+    let selection = loop {
+        let (parent, index) = engine.location(&from)?;
+        let siblings = super::model::children(engine.document(), parent.as_deref())?;
+        let caret = |block| text_caret(engine, block, down);
+        let found = if down {
+            siblings.iter().skip(index + 1).find_map(caret)
+        } else {
+            siblings[..index].iter().rev().find_map(caret)
+        };
+        // The text beyond the border of a column or tab comes next.
+        match parent.filter(|parent| found.is_none() && engine.is_structural(parent)) {
+            Some(around) => from = around,
+            None => break found,
+        }
     };
     command(Command::SetSelection(
         selection.unwrap_or_else(|| engine.selection().clone()),

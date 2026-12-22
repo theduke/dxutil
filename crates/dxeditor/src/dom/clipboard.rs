@@ -29,126 +29,7 @@ fn sync(host: &Host) {
     }
 }
 fn slice(host: &Host) -> Option<ClipboardSlice> {
-    let h = host.borrow();
-    let e = h.engine.borrow();
-    match e.selection() {
-        EditorSelection::Text(r) if r.is_collapsed() => None,
-        EditorSelection::Text(r) if r.anchor.container == r.head.container => {
-            let source = model::inline(e.document(), &r.head.container)?;
-            let selected = text::slice(
-                source,
-                r.anchor.offset.min(r.head.offset),
-                r.anchor.offset.max(r.head.offset),
-            );
-            let mut block = model::paragraph();
-            block.content[0].content = selected;
-            Some(ClipboardSlice {
-                content: vec![block],
-                open_start: 1,
-                open_end: 1,
-            })
-        }
-        EditorSelection::Text(r) => {
-            let a = commands::blocks::owner(&e, &r.anchor.container)?;
-            let b = commands::blocks::owner(&e, &r.head.container)?;
-            let order = model::block_order(e.document());
-            let ai = order.iter().position(|u| u == &a)?;
-            let bi = order.iter().position(|u| u == &b)?;
-            if ai == bi {
-                return None;
-            }
-            let (start, end, from, to) = if ai < bi {
-                (&r.anchor, &r.head, ai, bi)
-            } else {
-                (&r.head, &r.anchor, bi, ai)
-            };
-            let mut content: Vec<_> = order[from..=to]
-                .iter()
-                .filter_map(|uid| model::block(e.document(), uid).cloned())
-                .collect();
-            for node in &mut content {
-                node.content.retain(|n| n.kind.0 != "block_children");
-            }
-            if let Some(first) = content.first_mut().and_then(|b| b.content.first_mut()) {
-                first.content = text::split(&first.content, start.offset).1;
-            }
-            if let Some(last) = content.last_mut().and_then(|b| b.content.first_mut()) {
-                last.content = text::split(&last.content, end.offset).0;
-            }
-            Some(ClipboardSlice {
-                content,
-                open_start: 1,
-                open_end: 1,
-            })
-        }
-        EditorSelection::Cells {
-            table,
-            anchor,
-            head,
-        } => {
-            let mut block = model::block(e.document(), table)?.clone();
-            let table = block.content.first_mut()?;
-            let (r0, r1) = (anchor.0.min(head.0), anchor.0.max(head.0));
-            let (c0, c1) = (anchor.1.min(head.1), anchor.1.max(head.1));
-            table.content = table.content.get(r0..=r1)?.to_vec();
-            for row in &mut table.content {
-                row.content = row.content.get(c0..=c1)?.to_vec();
-            }
-            table.attrs.insert(
-                "header_row".into(),
-                serde_json::json!(
-                    r0 == 0
-                        && table
-                            .attrs
-                            .get("header_row")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false)
-                ),
-            );
-            table.attrs.insert(
-                "header_column".into(),
-                serde_json::json!(
-                    c0 == 0
-                        && table
-                            .attrs
-                            .get("header_column")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false)
-                ),
-            );
-            if let Some(widths) = table
-                .attrs
-                .get_mut("column_widths")
-                .and_then(serde_json::Value::as_array_mut)
-            {
-                *widths = widths.get(c0..=c1).unwrap_or_default().to_vec();
-            }
-            Some(ClipboardSlice {
-                content: vec![block],
-                open_start: 0,
-                open_end: 0,
-            })
-        }
-        _ => {
-            let ids = commands::blocks::selected_uids(&e);
-            let mut roots = Vec::new();
-            for id in ids {
-                if !roots
-                    .iter()
-                    .any(|b: &crate::ComponentNode| model::find(b, &id).is_some())
-                {
-                    if let Some(block) = model::block(e.document(), &id) {
-                        roots.push(block.clone());
-                    }
-                }
-            }
-            Some(ClipboardSlice {
-                content: roots,
-                open_start: 0,
-                open_end: 0,
-            })
-        }
-    }
+    clipboard::selected(&host.borrow().engine.borrow())
 }
 fn copy(host: &Host, data: &DataTransfer) -> bool {
     let Some(slice) = slice(host) else {
@@ -755,6 +636,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                     rect.x(),
                     if after { rect.bottom() } else { rect.top() },
                     rect.width(),
+                    None,
                 );
             }
             autoscroll(drag.client_y() as f64);
@@ -964,7 +846,8 @@ fn row_drop_target(
             (index, count, rect, after)
         })
 }
-pub(super) fn show_indicator(host: &Host, x: f64, y: f64, width: f64) {
+/// A line where a drop goes: across, or down if it has a height.
+pub(super) fn show_indicator(host: &Host, x: f64, y: f64, width: f64, height: Option<f64>) {
     let mut current = host.borrow_mut();
     if current.drag_indicator.is_none() {
         if let Some(document) = current.root.owner_document() {
@@ -979,7 +862,13 @@ pub(super) fn show_indicator(host: &Host, x: f64, y: f64, width: f64) {
     if let Some(indicator) = &current.drag_indicator {
         let _ = indicator.set_attribute(
             "style",
-            &format!("left:{x}px;top:{y}px;width:{}px", width.max(0.0)),
+            &format!(
+                "left:{x}px;top:{y}px;width:{}px{}",
+                width.max(0.0),
+                height
+                    .map(|height| format!(";height:{height}px;transform:none"))
+                    .unwrap_or_default()
+            ),
         );
     }
 }

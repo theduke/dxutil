@@ -366,3 +366,27 @@ details[open] > summary.dxeditor-menu__row > svg:last-child { transform: rotate(
 .dxeditor--blocks .dx-block[data-selected] { background: transparent; }
 .dxeditor--blocks .dx-block[data-selected]::after { content: ''; position: absolute; inset: 0 -6px; z-index: 0; border-radius: 6px; background: color-mix(in srgb, var(--dx-accent, var(--semantic-color-primary, #176b87)) 12%, transparent); pointer-events: none; }
 .dxeditor--blocks .dx-block[data-block-kind=image][data-selected]::after { content: none; }
+/* Columns and tabs. The gap between columns has room for the block controls of
+   the right-hand column. */
+.dx-block[data-part][hidden] { display: none; }
+.dx-block[data-container] > .dx-block-group, .dx-block[data-part] > .dx-block-group { margin-left: 0; }
+.dx-block[data-container=columns] > .dx-block-group { display: flex; align-items: flex-start; gap: 54px; }
+.dx-block[data-part=column] { flex: var(--dx-column-share, 1) 1 0; min-width: 0; margin: 0; }
+.dx-tabs { display: flex; align-items: stretch; gap: 2px; margin-bottom: 6px; border-bottom: 1px solid var(--dx-border, var(--semantic-color-border, #e3e3e1)); user-select: none; -webkit-user-select: none; }
+.dx-tabs__list { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.dx-tabs button { flex: none; min-height: 32px; padding: 4px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--dx-text-muted, var(--semantic-color-text-muted, #617084)); font: inherit; cursor: pointer; }
+.dx-tabs button:hover { color: var(--dx-text, var(--semantic-color-text, #17202a)); background: var(--dx-surface-muted, var(--semantic-color-surface-2, #f6f8fa)); }
+.dx-tabs button[aria-selected=true] { border-bottom-color: var(--dx-accent, var(--semantic-color-primary, #176b87)); color: var(--dx-text, var(--semantic-color-text, #17202a)); font-weight: 600; }
+.dx-tabs button:focus-visible { outline: 2px solid var(--dx-accent, var(--semantic-color-primary, #176b87)); outline-offset: -2px; }
+.dxeditor-engine__content[contenteditable=false] .dx-tabs__add { display: none; }
+@media (max-width: 640px) {
+  .dx-block[data-container=columns] > .dx-block-group { flex-direction: column; align-items: stretch; gap: 0; }
+  .dx-block[data-part=column] { flex: none; }
+}
+.dxeditor-column-border { position: absolute; z-index: 5; pointer-events: auto; cursor: col-resize; touch-action: none; }
+.dxeditor-column-border::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: transparent; }
+.dxeditor-column-border:hover::before, .dxeditor-column-border:active::before, .dxeditor-column-border:focus-visible::before { background: var(--dx-accent, var(--semantic-color-primary, #176b87)); }
+.dxeditor-column-border:focus-visible { outline: none; }
+.dxeditor-tab-menu { flex-direction: column; min-width: 240px; }
+.dxeditor-tab-menu__actions { display: flex; flex-direction: column; gap: 1px; }
+.dx-block-drop-indicator[style*=height]::before { left: -2px; }

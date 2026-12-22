@@ -1,6 +1,6 @@
 use super::mapping::ZW;
 use crate::engine::{EditorEngine, InlineContainerRef, RenderPlan, model};
-use crate::{ComponentMark, ComponentNode};
+use crate::{ComponentMark, ComponentNode, ContainerLayout};
 use std::collections::{BTreeMap, BTreeSet};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, Node};
@@ -38,6 +38,23 @@ fn attrs(el: &Element, node: &ComponentNode) -> Result<(), JsValue> {
     }
     Ok(())
 }
+/// The element of a block's own content. Containers and their parts have none:
+/// carets would get stuck in it between the texts on either side.
+pub(super) fn content_element(block: &Element) -> Option<Element> {
+    block.first_element_child().filter(|element| {
+        !element.has_attribute("data-children") && !element.has_attribute("data-tabs")
+    })
+}
+/// Sets or removes an attribute, touching the document only for a change.
+fn set(el: &Element, name: &str, value: Option<&str>) -> Result<(), JsValue> {
+    if el.get_attribute(name).as_deref() == value {
+        return Ok(());
+    }
+    match value {
+        Some(value) => el.set_attribute(name, value),
+        None => el.remove_attribute(name),
+    }
+}
 fn bind(el: &Element, c: InlineContainerRef) -> Result<(), JsValue> {
     el.set_attribute("data-inline-container", &serde_json::to_string(&c).unwrap())
 }
@@ -48,7 +65,7 @@ impl Renderer {
     pub fn point(&self, root: &Element, point: &crate::engine::TextPoint) -> Option<(Node, u32)> {
         let content = match &point.container {
             InlineContainerRef::Block(uid) | InlineContainerRef::Caption(uid) => {
-                self.blocks.get(uid)?.first_element_child()?
+                content_element(self.blocks.get(uid)?)?
             }
             InlineContainerRef::Cell { .. } => return super::mapping::to_dom(root, point),
         };
@@ -109,6 +126,14 @@ impl Renderer {
             for uid in &plan.dirty {
                 if let (Some(block), Some(el)) = (e.block(uid), self.blocks.get(uid).cloned()) {
                     self.patch(&doc, &el, block, e, composing)?;
+                    // The label of a part is shown by its container.
+                    if e.is_part(uid)
+                        && let Some(container) = e.parent(uid)
+                        && let (Some(block), Some(el)) =
+                            (e.block(&container), self.blocks.get(&container).cloned())
+                    {
+                        self.patch(&doc, &el, block, e, composing)?;
+                    }
                 }
             }
         }
@@ -227,6 +252,11 @@ impl Renderer {
         if block_el.get_attribute("data-block-kind").as_deref() != Some(&content.kind.0) {
             block_el.set_attribute("data-block-kind", &content.kind.0)?;
         }
+        if e.container(&uid).is_some() || e.is_part(&uid) {
+            self.arrange(doc, block_el, e, &uid)?;
+            self.cache.insert(uid, content.clone());
+            return Ok(());
+        }
         if let Some(composing) = composing {
             let belongs = match composing {
                 InlineContainerRef::Block(id) | InlineContainerRef::Caption(id) => id == &uid,
@@ -237,7 +267,7 @@ impl Renderer {
             }
         }
         let old = self.cache.get(&uid);
-        let existing = block_el.first_element_child();
+        let existing = content_element(block_el);
         if old == Some(content) && existing.is_some() {
             self.update_controls(block_el, content, e, &uid)?;
             return Ok(());
@@ -312,7 +342,7 @@ impl Renderer {
             return Ok(());
         }
         let rendered = self.content(doc, content, &uid, e)?;
-        if let Some(old) = existing.filter(|el| !el.has_attribute("data-children")) {
+        if let Some(old) = existing {
             park_islands(&old);
             block_el.replace_child(&rendered, &old)?;
         } else {
@@ -320,6 +350,52 @@ impl Renderer {
         }
         self.cache.insert(uid.clone(), content.clone());
         self.update_controls(block_el, content, e, &uid)?;
+        Ok(())
+    }
+    /// Draws a container or part, which is all but the blocks in it.
+    fn arrange(
+        &self,
+        doc: &Document,
+        block: &Element,
+        e: &EditorEngine,
+        uid: &str,
+    ) -> Result<(), JsValue> {
+        if let Some(container) = e.container(uid) {
+            let tabs = container.layout == ContainerLayout::Tabs;
+            set(
+                block,
+                "data-container",
+                Some(if tabs { "tabs" } else { "columns" }),
+            )?;
+            return if tabs {
+                tab_list(doc, block, e, uid)
+            } else {
+                Ok(())
+            };
+        }
+        let container = e.parent(uid);
+        let layout = container
+            .as_deref()
+            .and_then(|container| e.container(container))
+            .map(|container| container.layout);
+        let tab = layout == Some(ContainerLayout::Tabs);
+        set(block, "data-part", Some(if tab { "tab" } else { "column" }))?;
+        let hidden = e.hides_children(uid);
+        set(block, "hidden", hidden.then_some(""))?;
+        set(block, "role", tab.then_some("tabpanel"))?;
+        set(
+            block,
+            "aria-labelledby",
+            tab.then(|| format!("dx-tab-{uid}")).as_deref(),
+        )?;
+        let share = container
+            .filter(|_| !tab)
+            .and_then(|container| e.column_share(&container, uid))
+            .map(|share| format!("--dx-column-share: {share}"));
+        set(block, "style", share.as_deref())?;
+        if tab {
+            block.set_id(&format!("dx-tab-panel-{uid}"));
+        }
         Ok(())
     }
     fn update_controls(
@@ -664,6 +740,80 @@ fn language_picker(doc: &Document, uid: &str, current: Option<&str>) -> Result<E
         append(&select, &option)?;
     }
     Ok(select)
+}
+/// The tabs of a container, outside the text. Existing buttons are updated in
+/// place, so they keep the focus.
+fn tab_list(doc: &Document, block: &Element, e: &EditorEngine, uid: &str) -> Result<(), JsValue> {
+    let header = match block.query_selector(":scope > [data-tabs]")? {
+        Some(header) => header,
+        None => {
+            let header = element(doc, "div", "dx-tabs")?;
+            header.set_attribute("data-tabs", uid)?;
+            header.set_attribute("contenteditable", "false")?;
+            let list = element(doc, "div", "dx-tabs__list")?;
+            list.set_attribute("role", "tablist")?;
+            append(&header, &list)?;
+            let add = element(doc, "button", "dx-tabs__add")?;
+            add.set_attribute("type", "button")?;
+            add.set_attribute("data-tab-add", uid)?;
+            add.set_attribute("aria-label", "Add tab")?;
+            add.set_attribute("title", "Add tab")?;
+            add.set_text_content(Some("+"));
+            append(&header, &add)?;
+            block.insert_before(&header, block.first_child().as_ref())?;
+            header
+        }
+    };
+    let Some(list) = header.first_element_child() else {
+        return Ok(());
+    };
+    if let Some(add) = header.last_element_child() {
+        let full = crate::engine::containers::is_full(e, uid);
+        set(&add, "hidden", full.then_some(""))?;
+    }
+    let active = e.active_part(uid);
+    let parts = model::children(e.document(), Some(uid))
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    for (index, part) in parts.iter().enumerate() {
+        let Some(part_uid) = part.id.as_ref().map(|id| id.0.as_str()) else {
+            continue;
+        };
+        let button = match list.children().item(index as u32) {
+            Some(button) => button,
+            None => {
+                let button = element(doc, "button", "dx-tabs__tab")?;
+                button.set_attribute("type", "button")?;
+                button.set_attribute("role", "tab")?;
+                append(&list, &button)?;
+                button
+            }
+        };
+        let selected = active.as_deref() == Some(part_uid);
+        set(&button, "data-tab", Some(part_uid))?;
+        set(&button, "id", Some(&format!("dx-tab-{part_uid}")))?;
+        set(
+            &button,
+            "aria-controls",
+            Some(&format!("dx-tab-panel-{part_uid}")),
+        )?;
+        set(
+            &button,
+            "aria-selected",
+            Some(if selected { "true" } else { "false" }),
+        )?;
+        set(&button, "tabindex", Some(if selected { "0" } else { "-1" }))?;
+        let label = crate::engine::containers::label(part).unwrap_or("Untitled");
+        if button.text_content().as_deref() != Some(label) {
+            button.set_text_content(Some(label));
+        }
+    }
+    while list.children().length() > parts.len() as u32 {
+        if let Some(last) = list.last_element_child() {
+            last.remove();
+        }
+    }
+    Ok(())
 }
 fn single_text(node: &Node) -> Option<Node> {
     fn collect(node: &Node, found: &mut Option<Node>) -> bool {

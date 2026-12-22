@@ -2,6 +2,7 @@ use super::controls::{
     MenuGroup, MenuRow, MenuSeparator, SwatchRow, mount_menu, turn_into_options,
 };
 use super::*;
+use crate::engine::commands::ContainerCommand;
 
 /// Space between the gutter controls and the start of the block's text.
 const GUTTER_GAP: f64 = 6.;
@@ -113,7 +114,11 @@ pub(super) fn BlockMenu(
             handle.close();
         }
     };
-    let options = turn_into_options(&catalog);
+    let options = if textual {
+        turn_into_options(&catalog)
+    } else {
+        Vec::new()
+    };
     rsx! {
         div {
             class: "dxeditor-engine__surface dxeditor-engine__block-menu",
@@ -123,7 +128,7 @@ pub(super) fn BlockMenu(
             onmounted: mount_menu,
             onfocusin: roving_focus,
             onkeydown: move |event| menu_keys(event, keys.clone()),
-            if textual {
+            if textual || !ui.wraps.is_empty() {
                 MenuGroup { label: "Turn into", icon: "turn_into", name: "dxeditor-block-menu",
                     for option in options {
                         MenuRow {
@@ -135,8 +140,15 @@ pub(super) fn BlockMenu(
                             onclick: run(Command::TurnInto { kind: option.kind, attrs: option.attrs }),
                         }
                     }
+                    for wrap in ui.wraps.iter() {
+                        MenuRow {
+                            label: wrap.label.clone(),
+                            icon: container_menu::icon(wrap.layout),
+                            onclick: run(Command::Container(ContainerCommand::Wrap { kind: wrap.kind.clone() })),
+                        }
+                    }
                 }
-                if ui.profile.allows_colors() && catalog.component_specs().spec_by_id("highlight").is_some() {
+                if textual && ui.profile.allows_colors() && catalog.component_specs().spec_by_id("highlight").is_some() {
                     MenuGroup { label: "Colour", icon: "colour", name: "dxeditor-block-menu",
                         for (key, label, filled) in [("text_color", "Text colour", false), ("background_color", "Background", true)] {
                             SwatchRow {
@@ -163,8 +175,8 @@ pub(super) fn BlockMenu(
                 let uid = uid.clone();
                 move |_| handle.run(Command::Request(EngineEvent::MoveToRequest { uids: vec![uid.clone()] }))
             } }
-            MenuRow { label: "Move up", icon: "arrow_up", shortcut: "Alt+Shift+ArrowUp", onclick: run(Command::MoveUp) }
-            MenuRow { label: "Move down", icon: "arrow_down", shortcut: "Alt+Shift+ArrowDown", onclick: run(Command::MoveDown) }
+            MenuRow { label: "Move up", icon: "arrow_up", shortcut: "Control+Shift+ArrowUp", onclick: run(Command::MoveUp) }
+            MenuRow { label: "Move down", icon: "arrow_down", shortcut: "Control+Shift+ArrowDown", onclick: run(Command::MoveDown) }
             if kind == Some("todo") {
                 MenuRow { label: "Convert to task", icon: "todo", onclick: {
                     let handle = handle.clone();
@@ -172,6 +184,7 @@ pub(super) fn BlockMenu(
                     move |_| handle.create(&state, "task", String::new())
                 } }
             }
+            container_menu::ContainerGroups { ui: ui.clone(), handle: handle.clone() }
             MenuSeparator {}
             MenuRow { label: "Delete", icon: "delete", danger: true, onclick: run(Command::DeleteBlocks) }
         }
