@@ -403,6 +403,12 @@ pub fn App() -> Element {
                 button { onclick:move |_| revision += 1, "Acknowledge" }
                 button { onclick:move |_| if let Some(handle)=handle.read().clone(){handle.replace_document(model::document(vec![content("paragraph","Replaced")]),dxeditor::HistoryPolicy::Reset);}, "Reset document" }
                 button { onclick:move |_| if let Some(handle)=handle.read().clone(){handle.replace_document(model::document(vec![content("paragraph","Preserved")]),dxeditor::HistoryPolicy::Preserve);}, "Preserve document" }
+                button { onclick:move |_| if let Some(handle)=handle.read().clone(){
+                    let mut changed = current.peek().clone();
+                    let text = changed.root.content[0].content[0].content[0].content.first_mut().and_then(|node| node.text.as_mut());
+                    if let Some(text) = text { text.insert_str(0, "Elsewhere "); }
+                    handle.replace_document(changed, dxeditor::HistoryPolicy::Preserve);
+                }, "Change first block elsewhere" }
                 button { onclick:move |_| if let Some(handle)=handle.read().clone(){handle.insert_text("host text".into());}, "Insert host text" }
                 button { onclick:move |_| {
                     let request = events.peek().iter().rev().find(|event| event["kind"] == "entityCreateRequest").and_then(|event| event["request_id"].as_u64());

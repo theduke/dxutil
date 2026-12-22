@@ -1269,3 +1269,64 @@ fn invalid_replacement_during_composition_is_rejected_without_overwriting_live_c
     });
     assert_eq!(plain(&e), "before日本");
 }
+/// What others wrote meanwhile and the word that was being composed are both kept.
+#[test]
+fn a_document_that_arrives_during_composition_keeps_the_composed_text() {
+    for (name, composed, remote, expected) in [
+        (
+            "elsewhere in the text",
+            "one two日本",
+            "ONE more two",
+            "ONE more two日本|",
+        ),
+        (
+            "after it",
+            "日本 one two",
+            "one two three",
+            "日本| one two three",
+        ),
+        (
+            "at the same place",
+            "one two日本",
+            "one two three",
+            "one two three日本|",
+        ),
+        ("over the same word", "one 日本", "one 2", "one 2日本|"),
+        ("a word that is gone", "one 日本 two", "", "日本| "),
+        ("the same", "one two日本", "one two日本", "one two日本|"),
+    ] {
+        for policy in [HistoryPolicy::Preserve, HistoryPolicy::Reset] {
+            let mut e = engine("one two");
+            let container = InlineContainerRef::Block(uid(&e));
+            let mut changed = e.document().clone();
+            changed.root.content[0].content[0].content[0].content =
+                vec![dxeditor::ComponentNode::text(remote)];
+            if remote.is_empty() {
+                changed.root.content[0].content[0].content[0]
+                    .content
+                    .clear();
+            }
+            e.handle(EngineInput::CompositionStart);
+            e.replace_document(changed, policy);
+            let caret = composed.chars().position(|c| c == '本').unwrap() + 1;
+            let output = e.handle(EngineInput::CompositionEnd {
+                container,
+                dom_text: composed.into(),
+                dom_caret: Some(caret),
+            });
+            let mut text = plain(&e);
+            let head = e.selection().text_range().unwrap().head.offset;
+            let at = text
+                .char_indices()
+                .nth(head)
+                .map_or(text.len(), |(at, _)| at);
+            text.insert(at, '|');
+            assert_eq!(text, expected, "{name}");
+            // The host hears of the text it does not have yet.
+            let told = output
+                .iter()
+                .any(|o| matches!(o, EngineOutput::Changed { .. }));
+            assert_eq!(told, plain(&e) != remote, "{name}");
+        }
+    }
+}

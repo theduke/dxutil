@@ -793,52 +793,61 @@ impl EditorEngine {
                 dom_caret,
             } => {
                 self.composing = false;
+                let written = self.inline(&container).map(|nodes| {
+                    let before = text::plain(nodes).chars().collect::<Vec<_>>();
+                    let after = dom_text.chars().collect::<Vec<_>>();
+                    (text::Change::between(&before, &after), before)
+                });
+                // What others changed meanwhile comes first. It doesn't know
+                // of this text, which would be lost if it came second.
                 let continues = std::mem::take(&mut self.composition_continues);
-                self.history.set_continued(continues);
-                let mut outputs = Vec::new();
-                if let Some(nodes) = self.inline(&container) {
-                    let before = text::plain(nodes);
-                    if before != dom_text && !self.options.read_only {
-                        let a: Vec<_> = before.chars().collect();
-                        let b: Vec<_> = dom_text.chars().collect();
-                        let prefix = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
-                        let suffix = a[prefix..]
-                            .iter()
-                            .rev()
-                            .zip(b[prefix..].iter().rev())
-                            .take_while(|(a, b)| a == b)
-                            .count();
+                let mut outputs = self.apply_queued_replacement();
+                let now = self.inline(&container).map(|nodes| text::plain(nodes));
+                if let (Some((mut change, before)), Some(now)) = (written, now)
+                    && !self.options.read_only
+                {
+                    let now = now.chars().collect::<Vec<_>>();
+                    let others = text::Change::between(&before, &now);
+                    let caret = dom_caret.map(|caret| change.caret_after(&others, caret));
+                    change = change.after(&others);
+                    // Replace only the changed run so marks and inline atoms outside it survive.
+                    if !change.is_empty() {
+                        let point = |offset| TextPoint::new(container.clone(), offset);
                         let range = TextRange {
-                            anchor: TextPoint::new(container.clone(), prefix),
-                            head: TextPoint::new(container.clone(), a.len() - suffix),
+                            anchor: point(change.start),
+                            head: point(change.end),
                         };
-                        // Replace only the changed run so marks and inline atoms outside it survive.
-                        outputs = self.batch_commands(
+                        self.history.set_continued(continues);
+                        outputs.extend(self.batch_commands(
                             vec![Command::ReplaceRange {
                                 range,
-                                text: b[prefix..b.len() - suffix].iter().collect(),
+                                text: change.inserted.iter().collect(),
                             }],
                             TxKind::Composition,
-                        );
+                        ));
+                        self.history.set_continued(false);
                         self.history.close_group();
                     }
-                    if let Some(caret) = dom_caret {
+                    if let Some(caret) = caret {
                         self.selection = EditorSelection::caret(container, caret);
                         self.clamp_selection();
                         outputs.push(EngineOutput::ApplySelection(self.selection.clone()));
                     }
                 }
-                outputs.extend(self.end_composition());
                 outputs
             }
             EngineInput::Paste(content) => self.paste(content),
         }
     }
-    /// Leaves composing mode. What others changed meanwhile is applied now.
+    /// Leaves composing mode without new text.
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
     pub(crate) fn end_composition(&mut self) -> Vec<EngineOutput> {
         self.composing = false;
         self.composition_continues = false;
-        self.history.set_continued(false);
+        self.apply_queued_replacement()
+    }
+    /// Applies the document that arrived during a composition.
+    fn apply_queued_replacement(&mut self) -> Vec<EngineOutput> {
         match self.queued_replace.take() {
             Some((doc, policy)) => self.replace_document(doc, policy),
             None => Vec::new(),

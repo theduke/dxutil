@@ -193,6 +193,9 @@ catalog.register_block(
   (`blocks_between`). Nobody would see that it is about to go.
 - An input method writes into the document by itself, at a caret. So a selection
   it could not replace, of blocks or across blocks, is removed before it starts.
+- A document that arrives while someone composes waits for the end. It is applied
+  before the composed text, which then goes to its place in the new one. Where
+  both changed the same words, both stay. If the block is gone, so is the text.
 - Which tab is open is view state in the engine, not content. Whatever puts the
   caret in a hidden tab, undo or a link for example, opens it (`reveal`).
   Changes from the host do not; they would take a reader away from the text.

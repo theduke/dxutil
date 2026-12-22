@@ -17,6 +17,87 @@ pub enum DeleteUnit {
     TargetRange(super::selection::TextRange),
 }
 
+/// The one run in which two versions of a text differ: `start..end` of the
+/// first became `inserted`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Change {
+    pub start: usize,
+    pub end: usize,
+    pub inserted: Vec<char>,
+}
+impl Change {
+    pub fn between(before: &[char], after: &[char]) -> Self {
+        let start = before
+            .iter()
+            .zip(after)
+            .take_while(|(before, after)| before == after)
+            .count();
+        let kept = before[start..]
+            .iter()
+            .rev()
+            .zip(after[start..].iter().rev())
+            .take_while(|(before, after)| before == after)
+            .count();
+        Self {
+            start,
+            end: before.len() - kept,
+            inserted: after[start..after.len() - kept].to_vec(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.start == self.end && self.inserted.is_empty()
+    }
+    /// Where a place in the text is once this change is made. A place within
+    /// what it replaced moves behind it.
+    fn moved(&self, at: usize) -> usize {
+        if at >= self.end {
+            at - self.end + self.start + self.inserted.len()
+        } else if at <= self.start {
+            at
+        } else {
+            self.start + self.inserted.len()
+        }
+    }
+    /// The same change to a text that `others` changed first. Where both
+    /// changed the same words, the text of both is kept.
+    pub fn after(self, others: &Self) -> Self {
+        if self == *others {
+            let start = others.start + others.inserted.len();
+            return Self {
+                start,
+                end: start,
+                inserted: Vec::new(),
+            };
+        }
+        let apart = self.start >= others.end || self.end <= others.start;
+        let (start, removed) = if apart {
+            (others.moved(self.start), self.end - self.start)
+        } else {
+            (others.moved(others.end), 0)
+        };
+        Self {
+            start,
+            end: start + removed,
+            inserted: self.inserted,
+        }
+    }
+    /// Where a caret goes that stood at `caret` in the text this change made,
+    /// once `others` came first.
+    pub fn caret_after(&self, others: &Self, caret: usize) -> usize {
+        let written = self.start + self.inserted.len();
+        if caret < self.start {
+            others.moved(caret)
+        } else if caret > written {
+            let made = self.clone().after(others);
+            let behind = others.moved(caret - written + self.end);
+            behind + made.inserted.len() - (made.end - made.start)
+        } else {
+            let made = self.clone().after(others);
+            made.start + made.inserted.len().min(caret - self.start)
+        }
+    }
+}
+
 pub fn len(nodes: &[ComponentNode]) -> usize {
     nodes.iter().map(node_len).sum()
 }
