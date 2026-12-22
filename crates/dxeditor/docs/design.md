@@ -189,7 +189,8 @@ catalog.register_block(
   blocks (`respect_borders`). What moves blocks on purpose crosses it: dragging,
   moving up and down, the menus. Arrow keys follow reading order.
 - What a selection passes over in hidden tabs is not part of it, unless the whole
-  container is (`blocks_between`). Nobody would see that it is about to go.
+  container is: the selection ends at the container itself or outside of it
+  (`blocks_between`). Nobody would see that it is about to go.
 - An input method writes into the document by itself, at a caret. So a selection
   it could not replace, of blocks or across blocks, is removed before it starts.
 - Which tab is open is view state in the engine, not content. Whatever puts the

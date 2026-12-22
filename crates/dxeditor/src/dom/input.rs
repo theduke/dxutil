@@ -1,5 +1,6 @@
 use super::{
-    DomHost, Host, inside_island, is_form_control, mapping, selection_sync, target_element,
+    DomHost, Following, Host, inside_island, is_form_control, mapping, selection_sync,
+    target_element,
 };
 use crate::engine::{
     Command, EditorSelection, EngineInput, EngineOutput, RenderPlan, TextPoint, TextRange,
@@ -16,11 +17,23 @@ fn follows_native_selection(host: &DomHost) -> bool {
         .root
         .class_list()
         .contains("dxeditor-engine--hide-selection")
-        || host.selecting
+        || host.following != Following::No
             && matches!(
                 host.engine.borrow().selection(),
                 EditorSelection::Blocks { .. }
             )
+}
+/// From here on a selection of blocks stays one.
+fn stop_following(host: &Host) {
+    let following = std::mem::replace(&mut host.borrow_mut().following, Following::No);
+    if following == Following::No {
+        return;
+    }
+    let selection = host.borrow().engine.borrow().selection().clone();
+    // The native selection still spans the text the pointer went over.
+    if matches!(selection, EditorSelection::Blocks { .. }) {
+        DomHost::publish(host, vec![EngineOutput::ApplySelection(selection)]);
+    }
 }
 fn sync(host: &Host) {
     let selection = {
@@ -166,7 +179,9 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
     })?;
     DomHost::listen(host, root.as_ref(), "input", false, |host, event| {
-        if inside_island(&event, &host.borrow().root) {
+        if inside_island(&event, &host.borrow().root)
+            || target_element(&event).as_ref().is_some_and(is_form_control)
+        {
             return;
         }
         let composing = event
@@ -271,6 +286,9 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             return;
         }
         host.borrow_mut().shift = key.shift_key();
+        if host.borrow().following == Following::Handles {
+            stop_following(host);
+        }
         if key.is_composing() || key.key_code() == 229 || host.borrow().composing.is_some() {
             return;
         }
@@ -574,6 +592,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         );
     })?;
     DomHost::listen(host, root.as_ref(), "pointerdown", false, |host, event| {
+        host.borrow_mut().following = Following::No;
         if inside_island(&event, &host.borrow().root) {
             return;
         }
@@ -604,7 +623,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                 .is_some()
             {
                 let mut host = host.borrow_mut();
-                host.selecting = true;
+                host.following = Following::Pointer;
                 let _ = host
                     .root
                     .class_list()
@@ -853,22 +872,21 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         },
     )?;
     // A touch that turns into scrolling is cancelled.
-    for name in ["pointerup", "pointercancel"] {
-        DomHost::listen(host, doc.as_ref(), name, false, |host, _| {
-            host.borrow_mut().cell_drag = None;
-            if !host.borrow().selecting {
-                return;
-            }
-            // The browser reports the last change of the selection only later.
+    DomHost::listen(host, doc.as_ref(), "pointerup", false, |host, _| {
+        host.borrow_mut().cell_drag = None;
+        // The browser reports the last change of the selection only later.
+        if host.borrow().following != Following::No {
             adopt_native_selection(host);
-            host.borrow_mut().selecting = false;
-            let selection = host.borrow().engine.borrow().selection().clone();
-            // The native selection still spans the text the pointer went over.
-            if matches!(selection, EditorSelection::Blocks { .. }) {
-                DomHost::publish(host, vec![EngineOutput::ApplySelection(selection)]);
-            }
-        })?;
-    }
+        }
+        stop_following(host);
+    })?;
+    DomHost::listen(host, doc.as_ref(), "pointercancel", false, |host, _| {
+        let mut host = host.borrow_mut();
+        host.cell_drag = None;
+        if host.following == Following::Pointer {
+            host.following = Following::Handles;
+        }
+    })?;
     for name in ["mouseover", "focusin"] {
         DomHost::listen(host, root.as_ref(), name, false, |host, event| {
             if inside_island(&event, &host.borrow().root) {

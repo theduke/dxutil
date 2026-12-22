@@ -135,7 +135,7 @@ pub fn resolve(engine: &EditorEngine, key: &KeyChord) -> Option<KeyAction> {
     let step = match key.key.as_str() {
         "PageUp" | "PageDown" if key.alt && !modified && !key.shift => Some(key.key == "PageDown"),
         "ArrowLeft" | "ArrowRight"
-            if bare && !key.shift && matches!(engine.selection, EditorSelection::Node(_)) =>
+            if bare && !key.shift && engine.selection.single_block().is_some() =>
         {
             Some(key.key == "ArrowRight")
         }
@@ -143,7 +143,7 @@ pub fn resolve(engine: &EditorEngine, key: &KeyChord) -> Option<KeyAction> {
     };
     if let Some(forward) = step
         && let Some(container) = engine.tabs_at_selection()
-        && (key.alt || engine.selection == EditorSelection::Node(container.clone()))
+        && (key.alt || engine.selection.single_block() == Some(&container))
     {
         return command(Command::Container(ContainerCommand::ShowNext {
             container,

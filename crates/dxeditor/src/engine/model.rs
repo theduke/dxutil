@@ -266,22 +266,21 @@ pub fn first_caret(doc: &ComponentDocumentV2) -> Option<super::selection::Editor
 }
 /// The first place to write within a block or document root.
 pub fn first_caret_in(node: &ComponentNode) -> Option<super::selection::EditorSelection> {
-    if node.kind.0 == "block"
-        && let Some(uid) = &node.id
-        && let Some(content) = node.content.first()
-    {
-        if is_text_kind(&content.kind.0) {
-            return Some(super::selection::EditorSelection::caret(
-                InlineContainerRef::Block(uid.0.clone()),
-                0,
-            ));
-        }
-        if content.kind.0 == "image" {
-            return Some(super::selection::EditorSelection::caret(
-                InlineContainerRef::Caption(uid.0.clone()),
-                0,
-            ));
-        }
+    own_caret(node).or_else(|| node.content.iter().find_map(first_caret_in))
+}
+/// The start of the text a block itself holds.
+pub(crate) fn own_caret(node: &ComponentNode) -> Option<super::selection::EditorSelection> {
+    if node.kind.0 != "block" {
+        return None;
     }
-    node.content.iter().find_map(first_caret_in)
+    let uid = node.id.as_ref()?.0.clone();
+    let content = node.content.first()?;
+    let container = if is_text_kind(&content.kind.0) {
+        InlineContainerRef::Block(uid)
+    } else if content.kind.0 == "image" {
+        InlineContainerRef::Caption(uid)
+    } else {
+        return None;
+    };
+    Some(super::selection::EditorSelection::caret(container, 0))
 }

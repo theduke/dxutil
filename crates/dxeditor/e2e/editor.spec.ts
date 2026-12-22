@@ -143,6 +143,20 @@ test('code language selection keeps native focus and preserves the code', async 
   await expect(editor(page).locator('pre code')).toHaveText('code_block');
 });
 
+test('the language of a selected code block can be chosen', async ({ page }) => {
+  await open(page, '/blocks?fixture=all');
+  const code = editor(page).locator('pre code');
+  await caret(page, code);
+  await page.keyboard.press('Escape');
+  await expect(editor(page).locator('[data-selected]')).toHaveCount(1);
+  const select = page.getByRole('combobox', { name: 'Code language' });
+  await select.focus();
+  await select.selectOption('rust');
+  await expect(select).toBeFocused();
+  await expect(select).toHaveValue('rust');
+  await expect.poll(async () => JSON.stringify((await state(page)).document)).toContain('"language":"rust"');
+});
+
 test('table Enter is inline, Tab from the last cell adds one row', async ({ page }) => {
   await open(page, '/blocks?fixture=table');
   const cells = editor(page).locator('td,th');

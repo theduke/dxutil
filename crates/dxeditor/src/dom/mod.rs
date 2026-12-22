@@ -25,6 +25,17 @@ fn is_form_control(element: &Element) -> bool {
         "SELECT" | "INPUT" | "TEXTAREA" | "BUTTON"
     )
 }
+/// Whether the native selection counts while blocks are selected, so that a
+/// selection which crossed a border can become text again.
+#[derive(Clone, Copy, PartialEq)]
+enum Following {
+    No,
+    /// The pointer went down in text and is still there.
+    Pointer,
+    /// The browser took a touch over. Its handles report no pointer events, so
+    /// this lasts until the next one or a key.
+    Handles,
+}
 
 pub type Host = Rc<RefCell<DomHost>>;
 pub struct DomHost {
@@ -63,8 +74,7 @@ pub struct DomHost {
     resizing: Option<containers::Resize>,
     /// The tab under dragged blocks and since when.
     hovered_tab: Option<(String, f64)>,
-    /// The pointer went down in text, so the native selection follows it.
-    selecting: bool,
+    following: Following,
     /// The text had the focus when the pointer went down.
     writing: bool,
     frame: Option<i32>,
@@ -180,7 +190,7 @@ impl DomHost {
             table_drag: None,
             resizing: None,
             hovered_tab: None,
-            selecting: false,
+            following: Following::No,
             writing: false,
             frame: None,
             scroll_selection: false,

@@ -13,6 +13,8 @@ pub struct History {
     depth: usize,
     group_ms: u64,
     group_closed: bool,
+    /// The next transaction belongs to the step before it.
+    continued: bool,
 }
 impl History {
     pub fn new(depth: usize, group_ms: u64) -> Self {
@@ -22,7 +24,12 @@ impl History {
             depth,
             group_ms,
             group_closed: false,
+            continued: false,
         }
+    }
+    /// Whether what is recorded next continues the last step.
+    pub fn set_continued(&mut self, continued: bool) {
+        self.continued = continued;
     }
     pub fn clear(&mut self) {
         self.undo.clear();
@@ -52,7 +59,8 @@ impl History {
                     && same_container(&tx)
                     && same_container(&entry.transaction)
             });
-        if (can_group || tx.history == HistoryMode::Merge)
+        let continued = std::mem::take(&mut self.continued);
+        if (can_group || continued || tx.history == HistoryMode::Merge)
             && let Some(entry) = self.undo.back_mut()
         {
             for op in tx.ops {

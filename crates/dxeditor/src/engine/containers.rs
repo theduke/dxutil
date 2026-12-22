@@ -628,7 +628,8 @@ impl EditorEngine {
     /// its parts. So deleting what a selection passed over empties a column
     /// rather than removing it. A container or part at either end stands for
     /// all it holds. What hidden tabs hold belongs only to their whole
-    /// container: nobody sees that it would be selected.
+    /// container, and that only to a selection which ends outside of it or at
+    /// the container itself: nobody sees that it would be selected.
     pub fn blocks_between(&self, anchor: &str, head: &str) -> Vec<Uid> {
         let order = &self.index.order;
         let position = |uid: &str| order.iter().position(|other| other == uid);
@@ -658,6 +659,19 @@ impl EditorEngine {
                 && at != b
                 && !(holds(a) && holds(b))
         };
+        // Tabs the selection ends in, with others hidden.
+        let ends_inside = [a, b]
+            .into_iter()
+            .flat_map(|end| self.ancestors(&order[end]))
+            .filter(|uid| {
+                self.active_part(uid).is_some()
+                    && self
+                        .block(uid)
+                        .is_some_and(|tabs| child_blocks(tabs).len() > 1)
+            })
+            .filter_map(|uid| position(&uid))
+            .filter(|at| *at != a && *at != b)
+            .collect::<Vec<_>>();
         let mut whole = BTreeSet::new();
         let mut found = Vec::new();
         let hidden_around = self
@@ -682,6 +696,7 @@ impl EditorEngine {
             }
             let included = !self.is_structural(uid)
                 || last <= end
+                    && !ends_inside.iter().any(|tabs| (at..=last).contains(tabs))
                     && (!self.is_part(uid)
                         || in_whole
                         || self
@@ -696,6 +711,16 @@ impl EditorEngine {
             at += 1;
         }
         found
+    }
+
+    /// The end of a selection of all blocks up to the last one, `last`, in a
+    /// part or in the document: the container that ends with it, if there is one.
+    pub(crate) fn whole_end(&self, last: &str, part: Option<&str>) -> Uid {
+        self.ancestors(last)
+            .take_while(|uid| Some(uid.as_str()) != part)
+            .filter(|uid| self.container(uid).is_some())
+            .last()
+            .unwrap_or_else(|| last.into())
     }
 
     /// The tabs around the selection, or the selected tabs themselves.

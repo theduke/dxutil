@@ -182,6 +182,8 @@ pub struct EditorEngine {
     pub(crate) stored_marks: Vec<ComponentMark>,
     pub(crate) stored_marks_explicit: bool,
     pub(crate) composing: bool,
+    /// The composed text belongs to the step that removed the selection.
+    composition_continues: bool,
     pub(crate) collapsed: BTreeSet<Uid>,
     /// The active tab of each container of tabs that shows another than the first.
     pub(crate) active_parts: BTreeMap<Uid, Uid>,
@@ -249,6 +251,7 @@ impl EditorEngine {
             stored_marks: Vec::new(),
             stored_marks_explicit: false,
             composing: false,
+            composition_continues: false,
             collapsed: BTreeSet::new(),
             active_parts: BTreeMap::new(),
             transient: BTreeMap::new(),
@@ -774,7 +777,11 @@ impl EditorEngine {
                 let outputs = if native {
                     Vec::new()
                 } else {
-                    self.run(Command::InsertText(String::new()))
+                    let before = self.revision;
+                    let outputs = self.run(Command::InsertText(String::new()));
+                    // What is composed replaces the selection in one step.
+                    self.composition_continues = self.revision != before;
+                    outputs
                 };
                 self.composing = true;
                 self.history.close_group();
@@ -786,6 +793,8 @@ impl EditorEngine {
                 dom_caret,
             } => {
                 self.composing = false;
+                let continues = std::mem::take(&mut self.composition_continues);
+                self.history.set_continued(continues);
                 let mut outputs = Vec::new();
                 if let Some(nodes) = self.inline(&container) {
                     let before = text::plain(nodes);
@@ -828,6 +837,8 @@ impl EditorEngine {
     /// Leaves composing mode. What others changed meanwhile is applied now.
     pub(crate) fn end_composition(&mut self) -> Vec<EngineOutput> {
         self.composing = false;
+        self.composition_continues = false;
+        self.history.set_continued(false);
         match self.queued_replace.take() {
             Some((doc, policy)) => self.replace_document(doc, policy),
             None => Vec::new(),
@@ -1054,6 +1065,15 @@ impl EditorEngine {
             EngineOutput::ApplySelection(self.selection.clone()),
         ]
     }
+    /// The first place to write that is on screen, or else anywhere.
+    fn first_shown_caret(&self) -> Option<EditorSelection> {
+        let order = self.index.order.iter();
+        order
+            .filter(|uid| self.is_shown(uid))
+            .filter_map(|uid| self.block(uid))
+            .find_map(model::own_caret)
+            .or_else(|| model::first_caret(&self.doc))
+    }
     pub(crate) fn clamp_selection(&mut self) {
         fn clamp(
             doc: &ComponentDocumentV2,
@@ -1103,7 +1123,7 @@ impl EditorEngine {
                 }
             }
         };
-        if !valid && let Some(selection) = model::first_caret(&self.doc) {
+        if !valid && let Some(selection) = self.first_shown_caret() {
             self.selection = selection;
         }
         // A move can put the ends of a text selection into different parts.

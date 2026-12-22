@@ -568,3 +568,28 @@ test('columns stack where the editor is narrow, and none are made there', async 
   await page.mouse.up();
   await expect.poll(() => doc(page)).toContain('40: Right one, After, Right two)');
 });
+
+test('a touch selection goes on following the native one after the browser takes over', async ({ page }) => {
+  await open(page, '/blocks?fixture=columns');
+  const pointer = (type: string) => text(page, 'Left one').dispatchEvent(type, { pointerType: 'touch', pointerId: 7, isPrimary: true, bubbles: true });
+  const select = (from: string, to: string) => editor(page).evaluate((root, [from, to]) => {
+    const find = (value: string) => [...root.querySelectorAll('[data-inline-container]')].find(e => e.textContent === value)!.firstChild!;
+    (root as HTMLElement).focus();
+    window.getSelection()!.setBaseAndExtent(find(from), 1, find(to), 3);
+  }, [from, to]);
+  const selected = editor(page).locator('[data-selected]');
+  // A long press starts the selection, then the browser cancels the pointer.
+  await pointer('pointerdown');
+  await select('Left one', 'Left one');
+  await pointer('pointercancel');
+  await select('Left one', 'Right one');
+  await expect(block(page, 'Right one')).toHaveAttribute('data-selected', '');
+  await select('Left one', 'Left two');
+  await expect(selected).toHaveCount(0);
+  // The keyboard ends that: a selected block stays one.
+  await page.keyboard.press('Escape');
+  await expect(selected).not.toHaveCount(0);
+  await select('Left one', 'Left two');
+  await page.waitForTimeout(100);
+  await expect(selected).not.toHaveCount(0);
+});

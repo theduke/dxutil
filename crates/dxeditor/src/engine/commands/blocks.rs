@@ -1410,7 +1410,7 @@ fn grown_selection(e: &EditorEngine) -> Option<EditorSelection> {
         {
             return Some(EditorSelection::Blocks {
                 anchor: first.clone(),
-                head: last.clone(),
+                head: e.whole_end(last, Some(&uid)),
             });
         }
         part = e.part_around(&uid);
@@ -1448,7 +1448,7 @@ fn select_all(e: &mut EditorEngine) -> Vec<EngineOutput> {
         e,
         EditorSelection::Blocks {
             anchor: first.clone(),
-            head: last.clone(),
+            head: e.whole_end(last, None),
         },
     )
 }

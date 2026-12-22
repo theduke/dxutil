@@ -753,6 +753,79 @@ fn what_a_selection_passes_over_in_hidden_tabs_is_left_alone() {
     );
 }
 
+/// Which tab is open makes no difference. Selecting around the tabs, or all of what holds them,
+/// takes everything.
+#[test]
+fn a_selection_that_ends_in_the_last_tab_leaves_the_others_alone() {
+    const TABS: &str = "
+        p Before
+        columns
+          column
+            p One
+          column
+            p Two
+            tabs
+              tab A
+                p Three
+              tab B
+                p Four
+        p";
+    let kept = "
+        columns
+          column
+            p
+          column
+            tabs
+              tab A
+                p Three
+              tab B
+                p
+        p";
+    let nothing = "
+        p Before
+        columns
+          column
+            p One
+          column
+            p
+        p";
+    let blocks = |anchor: &'static str, head: &'static str| {
+        move |engine: &mut EditorEngine| {
+            let [anchor, head] = [anchor, head].map(|name| find(engine, name));
+            engine.run(Command::SetSelection(EditorSelection::Blocks {
+                anchor,
+                head,
+            }));
+        }
+    };
+    type Select = Box<dyn FnOnce(&mut EditorEngine)>;
+    let cases: [(&str, Select, &str); 4] = [
+        ("from above", Box::new(blocks("Before", "Four")), kept),
+        ("upwards", Box::new(blocks("Four", "Before")), kept),
+        ("to the tabs", Box::new(blocks("Two", "tabs")), nothing),
+        (
+            "all of the column",
+            Box::new(|engine| {
+                let two = InlineContainerRef::Block(find(engine, "Two"));
+                engine.run(Command::SetSelection(EditorSelection::caret(two, 0)));
+                engine.run(Command::SelectAll);
+                engine.run(Command::SelectAll);
+            }),
+            nothing,
+        ),
+    ];
+    for (name, select, after) in cases {
+        let action = |engine: &mut EditorEngine| {
+            engine.run(Command::Container(ContainerCommand::ShowPart(find(
+                engine, "B",
+            ))));
+            select(engine);
+            engine.run(Command::DeleteBlocks);
+        };
+        check(name, TABS, action, after);
+    }
+}
+
 /// Composition replaces a selection like typing, and always ends.
 #[test]
 fn an_input_method_replaces_selected_blocks() {
@@ -794,8 +867,7 @@ fn an_input_method_replaces_selected_blocks() {
         compose(&mut edited);
         assert_eq!(write_outline(&edited), tidy(after), "{name}");
         edited.run(Command::Undo);
-        edited.run(Command::Undo);
-        assert_eq!(edited.document(), &original, "{name}");
+        assert_eq!(edited.document(), &original, "{name}: one step");
     }
 }
 
@@ -843,6 +915,25 @@ fn replacing_the_document_keeps_the_open_tab() {
     editor.replace_document(changed, HistoryPolicy::Preserve);
     assert_eq!(editor.active_part(&tabs), Some(find(&editor, "New")));
     assert!(write_outline(&editor).contains("One|"));
+
+    // The block with the caret is removed: the caret goes to text that is shown.
+    let mut editor = engine(
+        "
+        tabs
+          tab A
+            p One
+          tab B
+            p Two
+        p Below|
+        p",
+    );
+    let (tabs, b) = (find(&editor, "tabs"), find(&editor, "B"));
+    editor.run(Command::Container(ContainerCommand::ShowPart(b.clone())));
+    let mut changed = editor.document().clone();
+    changed.root.content[0].content.remove(1);
+    editor.replace_document(changed, HistoryPolicy::Preserve);
+    assert_eq!(editor.active_part(&tabs), Some(b));
+    assert!(write_outline(&editor).contains("p |Two"));
 }
 
 #[test]
@@ -897,10 +988,14 @@ fn tabs_open_from_the_keyboard() {
     editor.handle(alt("PageDown"));
     assert!(write_outline(&editor).contains("p |Two"));
     let tabs = find(&editor, "tabs");
-    editor.run(Command::SelectNode(tabs.clone()));
+    for _ in 0..2 {
+        press("Escape")(&mut editor);
+    }
+    let selected = editor.selection().clone();
+    assert!(write_outline(&editor).contains("*tabs"));
     editor.handle(EngineInput::Key(KeyChord::new("ArrowRight")));
     assert_eq!(editor.active_part(&tabs), Some(find(&editor, "C")));
-    assert_eq!(editor.selection(), &EditorSelection::Node(tabs.clone()));
+    assert_eq!(editor.selection(), &selected);
     editor.handle(EngineInput::Key(KeyChord::new("ArrowLeft")));
     assert_eq!(editor.active_part(&tabs), Some(find(&editor, "B")));
     assert_eq!(editor.revision(), 0);

@@ -66,6 +66,14 @@ impl EditorSelection {
     pub fn is_collapsed(&self) -> bool {
         matches!(self, Self::Text(range) if range.is_collapsed())
     }
+    /// The block, if one block and nothing else is selected.
+    pub(crate) fn single_block(&self) -> Option<&super::Uid> {
+        match self {
+            Self::Node(uid) => Some(uid),
+            Self::Blocks { anchor, head } if anchor == head => Some(head),
+            _ => None,
+        }
+    }
 }
 
 impl EditorSelection {
