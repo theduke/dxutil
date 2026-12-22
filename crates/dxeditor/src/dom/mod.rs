@@ -13,7 +13,8 @@ pub mod render;
 mod scrolling;
 pub mod selection_sync;
 use crate::engine::{
-    Command, EditorEngine, EngineInput, EngineOutput, FocusTarget, InlineContainerRef, RenderPlan,
+    Command, EditorEngine, EditorSelection, EngineInput, EngineOutput, FocusTarget,
+    InlineContainerRef, RenderPlan,
 };
 use dxutil::{time::now_ms, web::EventListener};
 use std::{cell::RefCell, rc::Rc};
@@ -564,6 +565,14 @@ impl DomHost {
                 )
             })
         {
+            // For selected blocks the native selection becomes a caret, which
+            // says nothing about what is selected.
+            if matches!(
+                self.engine.borrow().selection(),
+                EditorSelection::Blocks { .. }
+            ) {
+                self.following = Following::No;
+            }
             selection_sync::write_with(&self.root, &self.engine.borrow(), |point| {
                 self.renderer.point(&self.root, point)
             });

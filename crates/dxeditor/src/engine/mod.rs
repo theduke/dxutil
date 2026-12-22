@@ -1,4 +1,5 @@
 //! Platform-neutral editing state. Browser APIs are confined to the DOM adapter.
+pub(crate) mod changes;
 pub mod commands;
 pub(crate) mod containers;
 pub mod history;
@@ -796,7 +797,7 @@ impl EditorEngine {
                 let written = self.inline(&container).map(|nodes| {
                     let before = text::plain(nodes).chars().collect::<Vec<_>>();
                     let after = dom_text.chars().collect::<Vec<_>>();
-                    (text::Change::between(&before, &after), before)
+                    (changes::Change::between(&before, &after), before)
                 });
                 // What others changed meanwhile comes first. It doesn't know
                 // of this text, which would be lost if it came second.
@@ -819,13 +820,13 @@ impl EditorEngine {
                     }
                 }
                 let now = self.inline(&container).map(|nodes| text::plain(nodes));
-                if let (Some((mut change, before)), Some(now)) = (written, now)
+                if let (Some((change, before)), Some(now)) = (written, now)
                     && !self.options.read_only
                 {
                     let now = now.chars().collect::<Vec<_>>();
-                    let others = text::Change::between(&before, &now);
-                    let caret = dom_caret.map(|caret| change.caret_after(&others, caret));
-                    change = change.after(&others);
+                    let others = changes::Changes::between(&before, &now);
+                    let caret = dom_caret.map(|caret| others.caret_after(&change, caret));
+                    let change = others.rebase(&change);
                     // Replace only the changed run so marks and inline atoms outside it survive.
                     if !change.is_empty() {
                         let point = |offset| TextPoint::new(container.clone(), offset);

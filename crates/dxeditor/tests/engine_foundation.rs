@@ -1292,6 +1292,18 @@ fn a_document_that_arrives_during_composition_keeps_the_composed_text() {
             "one two three日本|",
         ),
         ("over the same word", "one 日本", "one 2", "one 2日本|"),
+        (
+            "between two changes",
+            "one日本 two",
+            "ONE two three",
+            "ONE日本| two three",
+        ),
+        (
+            "a correction of the same word",
+            "one twist",
+            "one 2",
+            "one 2twist|",
+        ),
         ("a word that is gone", "one 日本 two", "", "日本| "),
         ("the same", "one two日本", "one two日本", "one two日本|"),
     ] {
@@ -1308,7 +1320,10 @@ fn a_document_that_arrives_during_composition_keeps_the_composed_text() {
             }
             e.handle(EngineInput::CompositionStart);
             e.replace_document(changed, policy);
-            let caret = composed.chars().position(|c| c == '本').unwrap() + 1;
+            let caret = composed
+                .chars()
+                .position(|c| c == '本')
+                .map_or(composed.chars().count(), |at| at + 1);
             let output = e.handle(EngineInput::CompositionEnd {
                 container,
                 dom_text: composed.into(),

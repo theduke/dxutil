@@ -592,4 +592,13 @@ test('a touch selection goes on following the native one after the browser takes
   await select('Left one', 'Left two');
   await page.waitForTimeout(100);
   await expect(selected).not.toHaveCount(0);
+  // So does a document from elsewhere, which moves the native caret itself.
+  await pointer('pointerdown');
+  await select('Left one', 'Left one');
+  await pointer('pointercancel');
+  await select('Left one', 'Right one');
+  await expect(block(page, 'Right one')).toHaveAttribute('data-selected', '');
+  await page.getByRole('button', { name: 'Change first block elsewhere' }).evaluate((button: HTMLElement) => button.click());
+  await page.waitForTimeout(100);
+  await expect(block(page, 'Right one')).toHaveAttribute('data-selected', '');
 });

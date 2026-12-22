@@ -195,7 +195,9 @@ catalog.register_block(
   it could not replace, of blocks or across blocks, is removed before it starts.
 - A document that arrives while someone composes waits for the end. It is applied
   before the composed text, which then goes to its place in the new one. Where
-  both changed the same words, both stay. If the block is gone, so is the text.
+  both changed the same words, both stay, the composed ones behind. What others
+  changed is found word by word (`engine/changes.rs`), so that text composed
+  between two of their changes stays there. If the block is gone, so is the text.
   A table column has no identity and is found by what its cells hold
   (`tables::column_after`). A line of the composer keeps its identity as long as
   the lines before or behind it stay.
