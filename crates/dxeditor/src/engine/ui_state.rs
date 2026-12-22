@@ -34,6 +34,7 @@ pub struct Geometry {
 }
 /// The border between two columns that stand side by side.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ColumnBorder {
     pub container: Uid,
     /// The column before the border.
@@ -91,6 +92,7 @@ pub struct TableUi {
 }
 /// A container around the current block, or the current block itself.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ContainerUi {
     pub uid: Uid,
     pub layout: ContainerLayout,
@@ -108,6 +110,7 @@ impl ContainerUi {
     }
 }
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PartUi {
     pub uid: Uid,
     pub label: String,
@@ -116,6 +119,7 @@ pub struct PartUi {
 }
 /// A kind of container the selected blocks can be put into.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct WrapUi {
     pub kind: String,
     pub label: String,

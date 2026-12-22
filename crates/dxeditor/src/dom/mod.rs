@@ -65,6 +65,8 @@ pub struct DomHost {
     hovered_tab: Option<(String, f64)>,
     /// The pointer went down in text, so the native selection follows it.
     selecting: bool,
+    /// The text had the focus when the pointer went down.
+    writing: bool,
     frame: Option<i32>,
     scroll_selection: bool,
     last_geometry: crate::engine::ui_state::Geometry,
@@ -179,6 +181,7 @@ impl DomHost {
             resizing: None,
             hovered_tab: None,
             selecting: false,
+            writing: false,
             frame: None,
             scroll_selection: false,
             last_geometry: crate::engine::ui_state::Geometry::default(),
@@ -278,6 +281,24 @@ impl DomHost {
     }
     pub fn run(host: &Host, command: Command) {
         Self::dispatch(host, EngineInput::Command(command));
+    }
+    /// Writes the whole document again, over whatever the browser made of it.
+    pub(crate) fn redraw(host: &Host) {
+        if let Ok(mut host) = host.try_borrow_mut() {
+            host.renderer = render::Renderer::default();
+        }
+        let selection = host.borrow().engine.borrow().selection().clone();
+        Self::publish(
+            host,
+            vec![
+                EngineOutput::Render(RenderPlan {
+                    full: true,
+                    structure_changed: true,
+                    dirty: vec![],
+                }),
+                EngineOutput::ApplySelection(selection),
+            ],
+        );
     }
     pub fn publish(host: &Host, mut output: Vec<EngineOutput>) {
         let measured = now_ms();
@@ -750,21 +771,7 @@ impl DomHost {
                     );
                 }
                 if invalid {
-                    if let Ok(mut host) = h.try_borrow_mut() {
-                        host.renderer = render::Renderer::default();
-                    }
-                    let selection = h.borrow().engine.borrow().selection().clone();
-                    DomHost::publish(
-                        &h,
-                        vec![
-                            EngineOutput::Render(RenderPlan {
-                                full: true,
-                                structure_changed: true,
-                                dirty: vec![],
-                            }),
-                            EngineOutput::ApplySelection(selection),
-                        ],
-                    );
+                    Self::redraw(&h);
                 }
             }) as Box<dyn FnMut(js_sys::Array, MutationObserver)>,
         );

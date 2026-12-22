@@ -63,7 +63,23 @@ fn target_range(host: &Host, event: &InputEvent) -> Option<TextRange> {
         head: mapping::from_dom(&h.root, &range.end_container(), range.end_offset())?,
     })
 }
-fn read_back(host: &Host) {
+/// The block the browser composes in is left alone until it is done. The
+/// engine puts the caret there first, where a selection of blocks was.
+fn start_composition(host: &Host) {
+    sync(host);
+    DomHost::dispatch(host, EngineInput::CompositionStart);
+    let container = host
+        .borrow()
+        .engine
+        .borrow()
+        .selection()
+        .text_range()
+        .map(|range| range.head.container.clone());
+    host.borrow_mut().composing = container;
+}
+/// Takes over what the browser wrote. Returns false if it wrote into no text
+/// that belongs to the document.
+fn read_back(host: &Host) -> bool {
     let value = {
         let h = host.borrow();
         let container = h.composing.clone().or_else(|| {
@@ -83,16 +99,18 @@ fn read_back(host: &Host) {
             Some((container, text, caret))
         })
     };
-    if let Some((container, dom_text, dom_caret)) = value {
-        DomHost::dispatch(
-            host,
-            EngineInput::CompositionEnd {
-                container,
-                dom_text,
-                dom_caret,
-            },
-        );
-    }
+    let Some((container, dom_text, dom_caret)) = value else {
+        return false;
+    };
+    DomHost::dispatch(
+        host,
+        EngineInput::CompositionEnd {
+            container,
+            dom_text,
+            dom_caret,
+        },
+    );
+    true
 }
 pub fn install(host: &Host) -> Result<(), JsValue> {
     let root = host.borrow().root.clone();
@@ -156,21 +174,12 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             .is_some_and(|e| e.is_composing());
         if composing {
             if host.borrow().composing.is_none() {
-                sync(host);
-                let c = host
-                    .borrow()
-                    .engine
-                    .borrow()
-                    .selection()
-                    .text_range()
-                    .map(|r| r.head.container.clone());
-                host.borrow_mut().composing = c;
-                DomHost::dispatch(host, EngineInput::CompositionStart);
+                start_composition(host);
             }
             return;
         }
-        if host.borrow().composing.is_none() {
-            read_back(host);
+        if host.borrow().composing.is_none() && !read_back(host) {
+            DomHost::redraw(host);
         }
     })?;
     DomHost::listen(
@@ -182,16 +191,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             if inside_island(&event, &host.borrow().root) {
                 return;
             }
-            sync(host);
-            let c = host
-                .borrow()
-                .engine
-                .borrow()
-                .selection()
-                .text_range()
-                .map(|r| r.head.container.clone());
-            host.borrow_mut().composing = c;
-            DomHost::dispatch(host, EngineInput::CompositionStart);
+            start_composition(host);
         },
     )?;
     DomHost::listen(
@@ -204,8 +204,14 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                 return;
             }
             host.borrow_mut().last_composition = dxutil::time::now_ms();
-            read_back(host);
+            let taken_over = read_back(host);
             host.borrow_mut().composing = None;
+            if !taken_over {
+                let output = host.borrow().engine.borrow_mut().end_composition();
+                DomHost::publish(host, output);
+                DomHost::redraw(host);
+                return;
+            }
             let uid = host
                 .borrow()
                 .engine
@@ -278,7 +284,8 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
         sync(host);
         if host.borrow().engine.borrow().read_only() {
-            if matches!(key.key().as_str(), "Enter" | "Backspace" | "Delete" | "Tab")
+            // Tab moves on through the page, as in any other text.
+            if matches!(key.key().as_str(), "Enter" | "Backspace" | "Delete")
                 || ((key.ctrl_key() || key.meta_key())
                     && !matches!(key.key().to_lowercase().as_str(), "a" | "c"))
             {
@@ -845,20 +852,23 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             DomHost::publish(host, output);
         },
     )?;
-    DomHost::listen(host, doc.as_ref(), "pointerup", false, |host, _| {
-        host.borrow_mut().cell_drag = None;
-        if !host.borrow().selecting {
-            return;
-        }
-        // The browser reports the last change of the selection only later.
-        adopt_native_selection(host);
-        host.borrow_mut().selecting = false;
-        let selection = host.borrow().engine.borrow().selection().clone();
-        // The native selection still spans the text the pointer went over.
-        if matches!(selection, EditorSelection::Blocks { .. }) {
-            DomHost::publish(host, vec![EngineOutput::ApplySelection(selection)]);
-        }
-    })?;
+    // A touch that turns into scrolling is cancelled.
+    for name in ["pointerup", "pointercancel"] {
+        DomHost::listen(host, doc.as_ref(), name, false, |host, _| {
+            host.borrow_mut().cell_drag = None;
+            if !host.borrow().selecting {
+                return;
+            }
+            // The browser reports the last change of the selection only later.
+            adopt_native_selection(host);
+            host.borrow_mut().selecting = false;
+            let selection = host.borrow().engine.borrow().selection().clone();
+            // The native selection still spans the text the pointer went over.
+            if matches!(selection, EditorSelection::Blocks { .. }) {
+                DomHost::publish(host, vec![EngineOutput::ApplySelection(selection)]);
+            }
+        })?;
+    }
     for name in ["mouseover", "focusin"] {
         DomHost::listen(host, root.as_ref(), name, false, |host, event| {
             if inside_island(&event, &host.borrow().root) {

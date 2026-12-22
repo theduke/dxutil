@@ -164,6 +164,7 @@ pub enum TableCommand {
 }
 /// Changes the arrangement of blocks in columns or tabs.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum ContainerCommand {
     /// Puts the selected blocks into a new container of this kind.
     Wrap {
@@ -185,6 +186,11 @@ pub enum ContainerCommand {
     Dissolve(Uid),
     /// Shows a tab. This is not part of the document.
     ShowPart(Uid),
+    /// Shows the tab after or before the open one, starting over at the ends.
+    ShowNext {
+        container: Uid,
+        forward: bool,
+    },
     /// Names a tab.
     Rename {
         part: Uid,
@@ -218,7 +224,9 @@ impl Command {
                 | Self::SelectNode(_)
                 | Self::SetCollapsed(_)
                 | Self::ToggleCollapsed(_)
-                | Self::Container(ContainerCommand::ShowPart(_))
+                | Self::Container(
+                    ContainerCommand::ShowPart(_) | ContainerCommand::ShowNext { .. }
+                )
                 | Self::SetSuggestionQuery(_)
                 | Self::OpenEntity(_)
                 | Self::OpenMenu(_)

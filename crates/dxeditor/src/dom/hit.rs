@@ -37,6 +37,41 @@ pub(super) fn side_by_side(parts: &[Element]) -> bool {
     })
 }
 
+/// The narrowest container in which columns stand side by side. The container
+/// query in `block_document.css` has the same number.
+const COLUMNS_FROM: f64 = 560.;
+
+/// Whether a column added beside this block would stand there, rather than
+/// above or below it.
+pub(super) fn has_side(block: &Element) -> bool {
+    let around = block
+        .closest("[data-part]")
+        .ok()
+        .flatten()
+        .filter(|part| part.get_attribute("data-part").as_deref() == Some("column"))
+        .and_then(|column| column.closest("[data-container]").ok().flatten());
+    around
+        .as_ref()
+        .unwrap_or(block)
+        .get_bounding_client_rect()
+        .width()
+        >= COLUMNS_FROM
+}
+
+/// Where the area begins that a block lies in, a part or the document. Blocks
+/// inside others are indented from there.
+pub(super) fn area_left(block: &Element) -> f64 {
+    let mut outermost = block.clone();
+    while let Some(parent) = outermost
+        .parent_element()
+        .and_then(|parent| parent.closest(".dx-block[data-uid]").ok().flatten())
+        .filter(|parent| !parent.has_attribute("data-part"))
+    {
+        outermost = parent;
+    }
+    outermost.get_bounding_client_rect().left()
+}
+
 /// The innermost part around a point. The space beside columns belongs to them.
 fn part_at(host: &DomHost, x: f64, y: f64) -> Option<Uid> {
     let containers = host.root.query_selector_all("[data-container]").ok()?;

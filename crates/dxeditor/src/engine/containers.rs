@@ -294,10 +294,35 @@ pub(crate) fn content_of(block: &ComponentNode, catalog: &ComponentCatalog) -> V
         return vec![block.clone()];
     }
     label(block)
+        .filter(|label| !is_untouched(label, block, catalog))
         .map(|label| heading(label, catalog))
         .into_iter()
         .chain(child_blocks(block).iter().cloned())
         .collect()
+}
+
+/// The name of a new tab. Tabs are numbered, so that they can be told apart.
+pub(crate) fn numbered_label(number: usize) -> String {
+    format!("Tab {number}")
+}
+
+/// Whether nobody named a tab, so that its label says nothing. Labels are
+/// trimmed before.
+fn is_untouched(label: &str, part: &ComponentNode, catalog: &ComponentCatalog) -> bool {
+    let number = label.strip_prefix("Tab ");
+    label == "Tab"
+        || number.is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+        })
+        || catalog
+            .spec_by_id(kind(part))
+            .and_then(|spec| {
+                let labels = spec
+                    .attributes
+                    .get(ContainerLayout::Tabs.part_attribute())?;
+                labels.default.as_ref()?.as_str()
+            })
+            .is_some_and(|default| default.trim() == label)
 }
 
 /// The label of a tab.
@@ -602,7 +627,8 @@ impl EditorEngine {
     /// container belongs to them only if everything in it does, and then with
     /// its parts. So deleting what a selection passed over empties a column
     /// rather than removing it. A container or part at either end stands for
-    /// all it holds.
+    /// all it holds. What hidden tabs hold belongs only to their whole
+    /// container: nobody sees that it would be selected.
     pub fn blocks_between(&self, anchor: &str, head: &str) -> Vec<Uid> {
         let order = &self.index.order;
         let position = |uid: &str| order.iter().position(|other| other == uid);
@@ -623,26 +649,75 @@ impl EditorEngine {
             .filter(|uid| self.is_part(uid))
             .filter_map(|uid| self.parent(uid))
             .collect::<Vec<_>>();
+        // A hidden tab counts if it is selected itself or holds both ends.
+        let passed_over = |at: usize| {
+            let holds = |end: usize| (at..=self.last_within(at)).contains(&end);
+            self.is_part(&order[at])
+                && self.hides_children(&order[at])
+                && at != a
+                && at != b
+                && !(holds(a) && holds(b))
+        };
         let mut whole = BTreeSet::new();
-        order[start..=end]
-            .iter()
-            .enumerate()
-            .filter(|(offset, uid)| {
-                if !self.is_structural(uid) {
-                    return true;
-                }
-                let included = self.last_within(start + offset) <= end
+        let mut found = Vec::new();
+        let hidden_around = self
+            .ancestors(&order[start])
+            .filter_map(|uid| position(&uid))
+            .filter(|at| passed_over(*at))
+            .last();
+        let mut at = hidden_around.map_or(start, |part| self.last_within(part) + 1);
+        while at <= end {
+            let uid = &order[at];
+            let last = if self.is_structural(uid) {
+                self.last_within(at)
+            } else {
+                at
+            };
+            let in_whole = self
+                .parent(uid)
+                .is_some_and(|parent| whole.contains(&parent));
+            if !in_whole && passed_over(at) {
+                at = last + 1;
+                continue;
+            }
+            let included = !self.is_structural(uid)
+                || last <= end
                     && (!self.is_part(uid)
+                        || in_whole
                         || self
                             .parent(uid)
-                            .is_some_and(|uid| whole.contains(&uid) || ends.contains(&uid)));
-                if included {
-                    whole.insert((*uid).clone());
+                            .is_some_and(|parent| ends.contains(&parent)));
+            if included {
+                if self.is_structural(uid) {
+                    whole.insert(uid.clone());
                 }
-                included
-            })
-            .map(|(_, uid)| uid.clone())
-            .collect()
+                found.push(uid.clone());
+            }
+            at += 1;
+        }
+        found
+    }
+
+    /// The tabs around the selection, or the selected tabs themselves.
+    pub(crate) fn tabs_at_selection(&self) -> Option<Uid> {
+        let current = super::commands::blocks::current_uid(self)?;
+        std::iter::once(current.clone())
+            .chain(self.ancestors(&current))
+            .find(|uid| self.active_part(uid).is_some())
+    }
+
+    /// Notes which tab is open wherever nobody chose one, so that it stays
+    /// open when others are put before it.
+    pub(crate) fn keep_open_tabs(&mut self) {
+        if !self.schema.catalog.has_containers() {
+            return;
+        }
+        self.active_parts = self
+            .index
+            .order
+            .iter()
+            .filter_map(|uid| Some((uid.clone(), self.active_part(uid)?)))
+            .collect();
     }
 
     /// The position in reading order of the last block inside the one at `at`.

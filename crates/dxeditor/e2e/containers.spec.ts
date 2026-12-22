@@ -440,3 +440,131 @@ test('tabs work by touch and announce their state', async ({ browser, browserNam
   await expect.poll(() => doc(page)).toContain('Source one!');
   await context.close();
 });
+
+test('input methods replace a selection that crosses a border', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Composition is driven through CDP');
+  for (const [fixture, from, to, expected] of [
+    ['columns', 'Left two', 'Right one', 'Before, (60: Left one, 日本 | 40: Right two), After'],
+    ['tabs', 'Note two', 'After', 'Before, [Notes: Note one, 日本 | Sources: Source one], _'],
+  ] as const) {
+    await open(page, `/blocks?fixture=${fixture}`);
+    const start = (await text(page, from).boundingBox())!, end = (await text(page, to).boundingBox())!;
+    await page.mouse.move(start.x + 4, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end.x + 20, end.y + end.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(block(page, to)).toHaveAttribute('data-selected', '');
+    const session = await page.context().newCDPSession(page);
+    await session.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+    await session.send('Input.imeSetComposition', { text: '日本', selectionStart: 2, selectionEnd: 2 });
+    await session.send('Input.insertText', { text: '日本' });
+    await expect.poll(() => doc(page)).toBe(expected);
+    await expect(text(page, '日本')).toHaveText('日本');
+    // Typing, shortcuts and changes from elsewhere work again.
+    await page.keyboard.type('!');
+    await expect.poll(() => doc(page)).toContain('日本!');
+    for (let i = 0; i < 4 && await doc(page) !== (fixture === 'tabs' ? TABS : COLUMNS); i++) await page.keyboard.press('ControlOrMeta+z');
+    expect(await doc(page)).toBe(fixture === 'tabs' ? TABS : COLUMNS);
+    await page.getByRole('button', { name: 'Preserve document' }).click();
+    await expect(editor(page)).toContainText('Preserved');
+    await session.detach();
+  }
+  // The same for text of two blocks in one column.
+  await open(page, '/blocks?fixture=columns');
+  await caret(page, text(page, 'Left one'), false);
+  await page.keyboard.press('Shift+ArrowDown');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+  const session = await page.context().newCDPSession(page);
+  await session.send('Input.imeSetComposition', { text: '日本', selectionStart: 2, selectionEnd: 2 });
+  await session.send('Input.insertText', { text: '日本' });
+  await expect.poll(() => doc(page)).toBe('Before, (60: 日本two | 40: Right one, Right two), After');
+  await expect(text(page, '日本')).toHaveText('日本two');
+  await session.detach();
+});
+
+test('writers and readers reach every tab with the keyboard', async ({ page }) => {
+  await open(page, '/blocks?fixture=tabs');
+  await caret(page, text(page, 'Note one'));
+  await page.keyboard.press('Alt+PageDown');
+  await expect(text(page, 'Source one')).toBeVisible();
+  await page.keyboard.type('New ');
+  await expect.poll(() => doc(page)).toContain('Sources: New Source one');
+  await page.keyboard.press('ControlOrMeta+/');
+  const menu = page.getByRole('menu', { name: 'Block actions' });
+  await menu.locator('summary', { hasText: /^Tab$/ }).click();
+  await menu.getByRole('menuitem', { name: 'Previous tab' }).click();
+  await expect(text(page, 'Note one')).toBeVisible();
+  await page.keyboard.type('More ');
+  await expect.poll(() => doc(page)).toContain('More Note one');
+  // Readers move through the page as usual.
+  const before = await doc(page);
+  await page.getByRole('button', { name: 'Toggle read only' }).click();
+  const content = page.locator('.dxeditor-engine__content').first();
+  await expect(content).toHaveAttribute('contenteditable', 'false');
+  await content.getByText('Before').click();
+  const notes = content.getByRole('tab', { name: 'Notes' });
+  for (let i = 0; i < 4 && !await notes.evaluate(e => e === document.activeElement); i++) await page.keyboard.press('Tab');
+  await expect(notes).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(content.getByText('Source one')).toBeVisible();
+  // Backwards: nothing follows the document on this page.
+  for (let i = 0; i < 4 && await content.evaluate(e => e.contains(document.activeElement)); i++) await page.keyboard.press('Shift+Tab');
+  expect(await content.evaluate(e => e.contains(document.activeElement))).toBe(false);
+  expect(await doc(page)).toBe(before);
+});
+
+test('a tab opened to read it does not take the focus into the text', async ({ page }) => {
+  await open(page, '/blocks?fixture=tabs');
+  const writing = () => editor(page).evaluate(element => element === document.activeElement);
+  await tab(page, 'Sources').click();
+  await expect(text(page, 'Source one')).toBeVisible();
+  expect(await writing()).toBe(false);
+  // Text elsewhere keeps its caret, and what is typed doesn't go there unseen.
+  await caret(page, text(page, 'Before'));
+  await tab(page, 'Notes').click();
+  await expect(text(page, 'Note one')).toBeVisible();
+  await page.keyboard.type('x');
+  expect(await doc(page)).toBe(TABS);
+  // Writing in a tab goes on in the next one.
+  await caret(page, text(page, 'Note one'));
+  await tab(page, 'Sources').click();
+  await page.keyboard.type('x');
+  await expect.poll(() => doc(page)).toContain('xSource one');
+});
+
+test('a block dragged straight down past a nested list stays one block', async ({ page }) => {
+  await open(page, '/blocks?fixture=columns');
+  await caret(page, text(page, 'After'));
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('- One');
+  for (const line of ['Two', 'Three']) {
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type(line);
+  }
+  const before = `${COLUMNS}, One {Two {Three}}`;
+  await expect.poll(() => doc(page)).toBe(before);
+  await text(page, 'Before').hover();
+  const from = (await grip(page).boundingBox())!;
+  const three = await box(page, 'Three');
+  await drag(page, 'Before', from.x + from.width / 2, three.y + three.height - 3);
+  await page.mouse.up();
+  await expect.poll(() => doc(page)).toContain('After, One {Two {Three, Before}}');
+});
+
+test('columns stack where the editor is narrow, and none are made there', async ({ page }) => {
+  await open(page, '/blocks?fixture=columns');
+  const side = async () => (await box(page, 'Right one')).x > (await box(page, 'Left one')).x + 50;
+  expect(await side()).toBe(true);
+  await page.addStyleTag({ content: '.dxeditor { max-width: 480px !important; }' });
+  await expect.poll(side).toBe(false);
+  await expect(page.getByRole('separator', { name: /Width of column/ })).toHaveCount(0);
+  const after = await box(page, 'After');
+  await drag(page, 'Before', after.x + after.width - 6, after.y + after.height - 4);
+  await page.mouse.up();
+  await expect.poll(() => doc(page)).toBe('(60: Left one, Left two | 40: Right one, Right two), After, Before');
+  const right = await box(page, 'Right one');
+  await drag(page, 'After', right.x + right.width - 6, right.y + right.height - 4);
+  await page.mouse.up();
+  await expect.poll(() => doc(page)).toContain('40: Right one, After, Right two)');
+});

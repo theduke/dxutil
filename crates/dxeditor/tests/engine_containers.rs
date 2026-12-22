@@ -271,7 +271,7 @@ fn check(name: &str, before: &str, action: impl FnOnce(&mut EditorEngine), after
     action(&mut engine);
     let mut result = write_outline(&engine);
     if !after.contains(['|', '*']) {
-        result.retain(|mark| !['|', '*'].contains(&mark));
+        result = tidy(&result.replace(['|', '*'], ""));
     }
     assert_eq!(result, tidy(after), "{name}");
     assert_valid(engine.document());
@@ -633,6 +633,284 @@ fn deleting_a_selection_removes_exactly_what_it_marks() {
             p Four
         p",
     );
+}
+
+/// A tab in the middle is open; the selection starts or ends in it.
+#[test]
+fn what_a_selection_passes_over_in_hidden_tabs_is_left_alone() {
+    const TABS: &str = "
+        p Before
+        tabs
+          tab A
+            p One
+          tab B
+            p Two
+            p Three
+          tab C
+            p Four
+        p After
+        p";
+    let select = |anchor: &'static str, head: &'static str| {
+        move |engine: &mut EditorEngine| {
+            engine.run(Command::Container(ContainerCommand::ShowPart(find(
+                engine, "B",
+            ))));
+            let [anchor, head] = [anchor, head].map(|text| find(engine, text));
+            engine.run(Command::SetSelection(EditorSelection::Blocks {
+                anchor,
+                head,
+            }));
+        }
+    };
+    for (name, ends, input, after) in [
+        (
+            "deleting to below",
+            ("Three", "After"),
+            EngineInput::Command(Command::DeleteBlocks),
+            TABS.replace("            p Three\n", "")
+                .replace("        p After\n", ""),
+        ),
+        (
+            "deleting from above",
+            ("Before", "Two"),
+            EngineInput::Command(Command::DeleteBlocks),
+            TABS.replace("        p Before\n", "")
+                .replace("            p Two\n", ""),
+        ),
+        (
+            "deleting upwards",
+            ("Two", "Before"),
+            EngineInput::Command(Command::DeleteBlocks),
+            TABS.replace("        p Before\n", "")
+                .replace("            p Two\n", ""),
+        ),
+        (
+            "typing",
+            ("Three", "After"),
+            EngineInput::InsertText { text: "x".into() },
+            TABS.replace("            p Three\n", "            p x\n")
+                .replace("        p After\n", ""),
+        ),
+        (
+            "turning into a list",
+            ("Three", "After"),
+            EngineInput::Command(Command::TurnInto {
+                kind: "bulleted_list_item".into(),
+                attrs: Default::default(),
+            }),
+            TABS.replace("p Three", "li Three")
+                .replace("p After", "li After"),
+        ),
+        (
+            "duplicating",
+            ("Three", "After"),
+            EngineInput::Command(Command::Duplicate),
+            TABS.replace(
+                "            p Three\n",
+                "            p Three\n            p Three\n",
+            )
+            .replace("        p After\n", "        p After\n        p After\n"),
+        ),
+        (
+            "everything",
+            ("Before", "After"),
+            EngineInput::Command(Command::DeleteBlocks),
+            "p".into(),
+        ),
+    ] {
+        let action = |engine: &mut EditorEngine| {
+            select(ends.0, ends.1)(engine);
+            engine.handle(input);
+        };
+        check(name, TABS, action, &after);
+    }
+    // Copying takes what is marked, moving leaves the rest behind.
+    let mut source = engine(TABS);
+    select("Three", "After")(&mut source);
+    let slice = clipboard::selected(&source).unwrap();
+    let external = clipboard::external_blocks(&slice, &source.schema().catalog);
+    assert_eq!(clipboard::blocks_to_plain_text(&external), "Three\nAfter");
+    check(
+        "moving",
+        TABS,
+        |engine| {
+            select("Three", "After")(engine);
+            let uids = ["Three", "After"].map(|text| find(engine, text)).to_vec();
+            let target = find(engine, "Before");
+            engine.run(Command::MoveBlocks {
+                uids,
+                target,
+                placement: BlockPlacement::Before,
+            });
+        },
+        &TABS
+            .replace("            p Three\n", "")
+            .replace("        p After\n", "")
+            .replace(
+                "        p Before\n",
+                "        p Three\n        p After\n        p Before\n",
+            ),
+    );
+}
+
+/// Composition replaces a selection like typing, and always ends.
+#[test]
+fn an_input_method_replaces_selected_blocks() {
+    for (name, before, after) in [
+        (
+            "across columns",
+            "
+            columns
+              column
+                p One
+                *p Two
+              column
+                *p Three
+                p Four
+            p",
+            "
+            columns
+              column
+                p One
+                p x|
+              column
+                p Four
+            p",
+        ),
+        ("a divider", "*hr\np", "p x|\np"),
+    ] {
+        let compose = |engine: &mut EditorEngine| {
+            engine.handle(EngineInput::CompositionStart);
+            let range = engine.selection().text_range().expect("a caret").clone();
+            assert!(range.is_collapsed(), "{name}");
+            engine.handle(EngineInput::CompositionEnd {
+                container: range.head.container,
+                dom_text: "x".into(),
+                dom_caret: Some(1),
+            });
+        };
+        let mut edited = engine(before);
+        let original = edited.document().clone();
+        compose(&mut edited);
+        assert_eq!(write_outline(&edited), tidy(after), "{name}");
+        edited.run(Command::Undo);
+        edited.run(Command::Undo);
+        assert_eq!(edited.document(), &original, "{name}");
+    }
+}
+
+/// A change from elsewhere leaves readers and writers where they are.
+#[test]
+fn replacing_the_document_keeps_the_open_tab() {
+    let before = "
+        p Before
+        tabs
+          tab A
+            p One|
+          tab B
+            p Two
+        p";
+    let mut editor = engine(before);
+    let (tabs, a) = (find(&editor, "tabs"), find(&editor, "A"));
+    let one = editor.document().clone();
+    // Someone else moves the other tab to the front.
+    let mut changed = one.clone();
+    changed.root.content[0].content[1].content[1]
+        .content
+        .reverse();
+    editor.replace_document(changed, HistoryPolicy::Preserve);
+    assert_eq!(editor.active_part(&tabs), Some(a.clone()));
+    assert!(write_outline(&editor).contains("One|"));
+    editor.handle(EngineInput::InsertText { text: "!".into() });
+    assert!(write_outline(&editor).contains("One!|"));
+    editor.run(Command::Undo);
+    assert_eq!(editor.active_part(&tabs), Some(a.clone()));
+
+    // The open tab is removed, its block moved to a new one: the caret goes on being shown.
+    let mut changed = editor.document().clone();
+    let parts = &mut changed.root.content[0].content[1].content[1].content;
+    let blocks = parts
+        .iter_mut()
+        .find(|part| part.id.as_ref().is_some_and(|id| id.0 == a))
+        .and_then(|part| part.content.pop())
+        .unwrap();
+    parts.retain(|part| part.id.as_ref().is_some_and(|id| id.0 != a));
+    let mut added = ComponentNode::new("tab");
+    added.attrs.insert("label".into(), json!("New"));
+    let mut added = model::block_node(added);
+    added.content.push(blocks);
+    parts.push(added);
+    editor.replace_document(changed, HistoryPolicy::Preserve);
+    assert_eq!(editor.active_part(&tabs), Some(find(&editor, "New")));
+    assert!(write_outline(&editor).contains("One|"));
+}
+
+#[test]
+fn parts_that_repair_could_not_create_are_refused() {
+    let mut catalog = EditorCatalog::block_document();
+    catalog
+        .register_block(
+            ComponentSpec::part("tab", "Tab")
+                .attribute("label", AttributeSpec::required(AttributeType::String)),
+        )
+        .unwrap();
+    let tabs = ComponentSpec::container("tabs", "Tabs", ContainerSpec::tabs("tab"));
+    assert!(catalog.register_block(tabs).is_err());
+}
+
+#[test]
+fn tabs_open_from_the_keyboard() {
+    let source = "
+        tabs
+          tab A
+            p One|
+            columns
+              column
+                p Inner
+              column
+                p
+          tab B
+            p Two
+          tab C
+            p Three
+        p After";
+    let alt = |key: &str| {
+        let mut chord = KeyChord::new(key);
+        chord.alt = true;
+        EngineInput::Key(chord)
+    };
+    let mut editor = engine(source);
+    for (key, caret) in [
+        ("PageDown", "p |Two"),
+        ("PageDown", "p |Three"),
+        ("PageDown", "p |One"),
+        ("PageUp", "p |Three"),
+    ] {
+        editor.handle(alt(key));
+        assert!(write_outline(&editor).contains(caret), "{key} {caret}");
+    }
+    // From within columns inside a tab, and with the tabs selected.
+    editor.run(Command::SetSelection(EditorSelection::caret(
+        InlineContainerRef::Block(find(&editor, "Inner")),
+        0,
+    )));
+    editor.handle(alt("PageDown"));
+    assert!(write_outline(&editor).contains("p |Two"));
+    let tabs = find(&editor, "tabs");
+    editor.run(Command::SelectNode(tabs.clone()));
+    editor.handle(EngineInput::Key(KeyChord::new("ArrowRight")));
+    assert_eq!(editor.active_part(&tabs), Some(find(&editor, "C")));
+    assert_eq!(editor.selection(), &EditorSelection::Node(tabs.clone()));
+    editor.handle(EngineInput::Key(KeyChord::new("ArrowLeft")));
+    assert_eq!(editor.active_part(&tabs), Some(find(&editor, "B")));
+    assert_eq!(editor.revision(), 0);
+    // Elsewhere the keys do nothing.
+    editor.run(Command::SetSelection(EditorSelection::caret(
+        InlineContainerRef::Block(find(&editor, "After")),
+        0,
+    )));
+    editor.handle(alt("PageDown"));
+    assert_eq!(editor.active_part(&tabs), Some(find(&editor, "B")));
 }
 
 #[test]
@@ -1044,13 +1322,17 @@ fn commands_arrange_blocks() {
             p",
         ),
         (
-            "dissolving tabs keeps their labels",
+            "dissolving tabs keeps the names people chose",
             "
             tabs
               tab A
                 p One|
               tab B
                 p Two
+              tab Tab 3
+                p Three
+              tab Tab two
+                p Four
             p",
             run(|engine| Dissolve(find(engine, "tabs"))),
             "
@@ -1058,6 +1340,9 @@ fn commands_arrange_blocks() {
             p One|
             h B
             p Two
+            p Three
+            h Tab two
+            p Four
             p",
         ),
         (
@@ -1470,6 +1755,35 @@ fn entries_insert_complete_containers_where_they_fit() {
     assert_eq!(labels(&document), ["Tabs"]);
 }
 
+/// The blocks in each hidden tab in which the selection neither begins nor
+/// ends, with the container.
+fn passed_over(engine: &EditorEngine) -> Vec<(String, Vec<String>)> {
+    let ends = match engine.selection() {
+        EditorSelection::Text(range) => [&range.anchor, &range.head]
+            .into_iter()
+            .filter_map(|point| engine.container_owner(&point.container))
+            .collect(),
+        EditorSelection::Blocks { anchor, head } => vec![anchor.clone(), head.clone()],
+        EditorSelection::Node(uid) | EditorSelection::Cells { table: uid, .. } => {
+            vec![uid.clone()]
+        }
+    };
+    let mut found = Vec::new();
+    for tabs in model::block_order(engine.document()) {
+        let Some(open) = engine.active_part(&tabs) else {
+            continue;
+        };
+        for tab in model::children(engine.document(), Some(&tabs)).unwrap() {
+            let uid = &tab.id.as_ref().unwrap().0;
+            if *uid != open && !ends.iter().any(|end| model::find(tab, end).is_some()) {
+                let blocks = model::block_order(&model::document(vec![tab.clone()]));
+                found.push((tabs.clone(), blocks));
+            }
+        }
+    }
+    found
+}
+
 /// Any sequence of commands leaves a valid document whose selection can be
 /// used, and undoing all of it gives back the first document exactly.
 #[test]
@@ -1601,6 +1915,18 @@ fn random_edits_stay_valid_and_undo_exactly() {
             if let Some(selection) = selection {
                 engine.handle(EngineInput::SelectionChanged(selection));
             }
+            let removes = matches!(
+                command,
+                Command::SplitBlock
+                    | Command::Delete { .. }
+                    | Command::InsertText(_)
+                    | Command::DeleteBlocks
+            );
+            let unseen = if removes {
+                passed_over(&engine)
+            } else {
+                Vec::new()
+            };
             let outputs = engine.run(command);
             let context = || {
                 format!(
@@ -1608,6 +1934,14 @@ fn random_edits_stay_valid_and_undo_exactly() {
                     trace[trace.len().saturating_sub(3)..].join("\n")
                 )
             };
+            for (tabs, blocks) in &unseen {
+                assert!(
+                    engine.block(tabs).is_none()
+                        || blocks.iter().all(|uid| engine.block(uid).is_some()),
+                    "lost unseen: {}",
+                    context()
+                );
+            }
             for output in &outputs {
                 assert!(
                     !format!("{output:?}").starts_with("Request(Error"),

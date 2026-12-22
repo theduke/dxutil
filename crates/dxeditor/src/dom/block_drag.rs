@@ -110,13 +110,14 @@ fn target(host: &Host, x: f64, y: f64) -> Option<Target> {
     }) {
         return None;
     }
-    if engine.schema().catalog.has_containers() {
+    if engine.schema().catalog.has_containers() && hit::has_side(&block) {
         let edge = (rect.width() * 0.15).min(48.);
         // The controls of a block are beside it, so on the left the edge
-        // begins behind them.
+        // begins behind them. They stay where they are while a block is
+        // dragged down past others that are indented further.
         let side = if x > rect.right() - edge {
             Some(BlockPlacement::Right)
-        } else if x < rect.left() - hit::GUTTER {
+        } else if x < hit::area_left(&block) - hit::GUTTER {
             Some(BlockPlacement::Left)
         } else {
             None

@@ -19,6 +19,18 @@ pub fn run(e: &mut EditorEngine, command: ContainerCommand) -> Vec<EngineOutput>
         ContainerCommand::MovePart { part, forward } => move_part(e, &part, forward),
         ContainerCommand::Dissolve(container) => dissolve(e, &container),
         ContainerCommand::ShowPart(part) => show_part(e, &part),
+        ContainerCommand::ShowNext { container, forward } => {
+            let tabs = parts(e, &container).iter().map(uid_of).collect::<Vec<_>>();
+            let active = e.active_part(&container);
+            let at = tabs.iter().position(|tab| Some(tab) == active.as_ref());
+            match at {
+                Some(at) => {
+                    let step = if forward { 1 } else { tabs.len() - 1 };
+                    show_part(e, &tabs[(at + step) % tabs.len()])
+                }
+                None => vec![],
+            }
+        }
         ContainerCommand::Rename { part, label } => {
             let attribute = ContainerLayout::Tabs.part_attribute();
             let part = Some(part).filter(|part| layout_of(e, part) == Some(ContainerLayout::Tabs));
@@ -56,7 +68,7 @@ fn caret_in(block: &ComponentNode, fallback: &EditorSelection) -> EditorSelectio
     model::first_caret_in(block).unwrap_or_else(|| fallback.clone())
 }
 
-/// An empty part. Tabs are numbered, so that they can be told apart.
+/// An empty part.
 fn empty_part(e: &EditorEngine, spec: &ContainerSpec, number: usize) -> ComponentNode {
     part_with(e, spec, number, Vec::new())
 }
@@ -71,7 +83,7 @@ fn part_with(
     if spec.layout == ContainerLayout::Tabs {
         part.content[0].attrs.insert(
             spec.layout.part_attribute().into(),
-            format!("Tab {number}").into(),
+            containers::numbered_label(number).into(),
         );
     }
     part

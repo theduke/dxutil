@@ -1,7 +1,7 @@
 //! Shortcut precedence is kept here so every adapter uses the same behavior.
 use super::{
     Command, EditorEngine, EditorSelection, InlineContainerRef, Profile,
-    commands::TableCommand,
+    commands::{ContainerCommand, TableCommand},
     model,
     text::{DeleteUnit, Direction},
 };
@@ -130,6 +130,25 @@ pub fn resolve(engine: &EditorEngine, key: &KeyChord) -> Option<KeyAction> {
             "ArrowUp" => return command(Command::FocusBeforeBlock(uid.clone())),
             _ => {}
         }
+    }
+    // The tabs are outside the text, so writers switch them from within it.
+    let step = match key.key.as_str() {
+        "PageUp" | "PageDown" if key.alt && !modified && !key.shift => Some(key.key == "PageDown"),
+        "ArrowLeft" | "ArrowRight"
+            if bare && !key.shift && matches!(engine.selection, EditorSelection::Node(_)) =>
+        {
+            Some(key.key == "ArrowRight")
+        }
+        _ => None,
+    };
+    if let Some(forward) = step
+        && let Some(container) = engine.tabs_at_selection()
+        && (key.alt || engine.selection == EditorSelection::Node(container.clone()))
+    {
+        return command(Command::Container(ContainerCommand::ShowNext {
+            container,
+            forward,
+        }));
     }
     if matches!(engine.selection, EditorSelection::Cells { .. })
         && bare

@@ -176,17 +176,34 @@ catalog.register_block(
   a wrong number of parts, a part elsewhere, a container inside one of its own
   kind at any depth. The engine repairs a document it opens and after every
   change, in the same undo step. Repair never drops a block; a container that
-  must go leaves its blocks, and the names of its tabs as headings.
+  must go leaves its blocks, and the names people gave its tabs as level 3
+  headings. "Tab", "Tab 2" and the declared default are no such names. What repair
+  adds needs defaults, so registration refuses parts and containers with a
+  required attribute that has none.
+- Repair gives the paragraphs and parts it adds new identities and does not report
+  them. Two people who open the same broken document get different ones, and a
+  merge can keep both. An application that merges documents repairs them itself
+  first, with identities derived from the document.
 - The border of a part is a wall for editing. Backspace, Delete, Enter, Tab and
   joins never act across it, and a text selection that crosses it becomes one of
   blocks (`respect_borders`). What moves blocks on purpose crosses it: dragging,
   moving up and down, the menus. Arrow keys follow reading order.
+- What a selection passes over in hidden tabs is not part of it, unless the whole
+  container is (`blocks_between`). Nobody would see that it is about to go.
+- An input method writes into the document by itself, at a caret. So a selection
+  it could not replace, of blocks or across blocks, is removed before it starts.
 - Which tab is open is view state in the engine, not content. Whatever puts the
   caret in a hidden tab, undo or a link for example, opens it (`reveal`).
   Changes from the host do not; they would take a reader away from the text.
+  The same tab stays open even if others are put before it. Alt+PageDown and
+  Alt+PageUp switch tabs from within the text. A click on a tab leaves the focus
+  there, unless the text of that container was being written.
 - `ContainerCommand` holds all commands. Blocks dropped at the side of a block
   make columns (`BlockPlacement::Left`, `Right`); on the left that zone begins
-  beyond the block's own controls.
+  beyond the controls of the blocks at the edge of the document or part. With
+  several kinds of columns, new ones are of the kind whose name sorts first.
+- Columns stand side by side from a width of 560 px of their container, not of the
+  window. Below that they are stacked, and nothing is dropped at the side.
 - `dom/hit` finds the block at a point. Side by side, blocks share their height, so
   it looks for the part first. A part gets half the gap to its neighbour.
 - Containers are copied whole within the editor. Other applications, and

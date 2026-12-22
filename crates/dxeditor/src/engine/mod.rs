@@ -765,9 +765,20 @@ impl EditorEngine {
                 self.finish_outputs(Vec::new())
             }
             EngineInput::CompositionStart => {
+                // The browser composes at a caret. A selection that it cannot
+                // replace itself makes way first, as for typed text.
+                let native = matches!(
+                    &self.selection,
+                    EditorSelection::Text(range) if range.anchor.container == range.head.container
+                );
+                let outputs = if native {
+                    Vec::new()
+                } else {
+                    self.run(Command::InsertText(String::new()))
+                };
                 self.composing = true;
                 self.history.close_group();
-                self.publish_ui(Vec::new())
+                self.publish_ui(outputs)
             }
             EngineInput::CompositionEnd {
                 container,
@@ -808,12 +819,18 @@ impl EditorEngine {
                         outputs.push(EngineOutput::ApplySelection(self.selection.clone()));
                     }
                 }
-                if let Some((doc, policy)) = self.queued_replace.take() {
-                    outputs.extend(self.replace_document(doc, policy));
-                }
+                outputs.extend(self.end_composition());
                 outputs
             }
             EngineInput::Paste(content) => self.paste(content),
+        }
+    }
+    /// Leaves composing mode. What others changed meanwhile is applied now.
+    pub(crate) fn end_composition(&mut self) -> Vec<EngineOutput> {
+        self.composing = false;
+        match self.queued_replace.take() {
+            Some((doc, policy)) => self.replace_document(doc, policy),
+            None => Vec::new(),
         }
     }
     pub fn transact(&mut self, tx: Transaction) -> Result<Vec<EngineOutput>, EngineError> {
@@ -1001,9 +1018,20 @@ impl EditorEngine {
                 self.history.clear();
             }
         }
+        let shown = |engine: &Self| {
+            commands::blocks::current_uid(engine).is_some_and(|uid| engine.is_shown(&uid))
+        };
+        let was_shown = shown(self);
+        self.keep_open_tabs();
         self.doc = doc;
         self.index = model::BlockIndex::new(&self.doc);
         self.clamp_selection();
+        if was_shown
+            && !shown(self)
+            && let Some(uid) = commands::blocks::current_uid(self)
+        {
+            self.show_tabs_around(&uid);
+        }
         self.stored_marks.clear();
         self.stored_marks_explicit = false;
         self.pending.clear();
@@ -1265,9 +1293,16 @@ impl EditorEngine {
     pub(crate) fn reveal(&mut self, uid: &str) -> Option<EngineOutput> {
         let dirty = self.show_tabs_around(uid);
         if commands::blocks::current_uid(self).is_some_and(|uid| !self.is_shown(&uid))
-            && let Some(caret) = self.block(uid).and_then(model::first_caret_in)
+            && let Some(block) = self.block(uid)
         {
-            self.selection = caret;
+            // A tab can hold nothing but blocks without text.
+            let first = containers::child_blocks(block).first().unwrap_or(block);
+            let first = first.id.as_ref().map(|id| id.0.clone());
+            if let Some(selection) =
+                model::first_caret_in(block).or(first.map(EditorSelection::Node))
+            {
+                self.selection = selection;
+            }
         }
         (!dirty.is_empty()).then(|| {
             EngineOutput::Render(RenderPlan {

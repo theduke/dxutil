@@ -144,6 +144,17 @@ fn PartRows(container: ContainerUi, handle: EngineHandle, in_block_menu: bool) -
                 },
             }
         }
+        if part.is_some() && !columns && in_block_menu && count > 1 {
+            for (label , shortcut , forward) in [("Next tab", "Alt+PageDown", true), ("Previous tab", "Alt+PageUp", false)] {
+                MenuRow {
+                    key: "{label}",
+                    label,
+                    icon: if forward { "arrow_right" } else { "arrow_left" },
+                    shortcut,
+                    onclick: run(ContainerCommand::ShowNext { container: container.uid.clone(), forward }),
+                }
+            }
+        }
         if !container.full {
             MenuRow {
                 label: "Add {noun}",

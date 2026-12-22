@@ -27,12 +27,15 @@ pub(super) fn install(host: &Host) -> Result<(), JsValue> {
                 .is_some_and(|tab| tab.get_attribute("aria-selected").as_deref() == Some("true"));
             if !active {
                 show(host, part.clone());
-                // After a click the text goes on being written. The keyboard
-                // and readers stay on the tabs.
+                // Who was writing in the tab before goes on in this one.
+                // Everyone else only looks at it, and the focus stays on the
+                // tab: no on-screen keyboard opens, and nothing is typed into
+                // text elsewhere.
                 let pointer = event
                     .dyn_ref::<web_sys::MouseEvent>()
                     .is_some_and(|event| event.detail() > 0);
-                if pointer && !host.borrow().engine.borrow().read_only() {
+                let writing = std::mem::take(&mut host.borrow_mut().writing);
+                if pointer && writing && holds_selection(host, &part) {
                     super::input::focus_in_place(host);
                 } else {
                     focus_tab(host, &part);
@@ -58,6 +61,16 @@ pub(super) fn install(host: &Host) -> Result<(), JsValue> {
         "pointerdown",
         false,
         |host, event| {
+            // Read before the browser gives the focus to what is pressed.
+            let writing = {
+                let host = host.borrow();
+                let active = host
+                    .root
+                    .owner_document()
+                    .and_then(|document| document.active_element());
+                active.as_ref() == Some(&host.root) && !host.engine.borrow().read_only()
+            };
+            host.borrow_mut().writing = writing;
             let Some(pointer) = event.dyn_ref::<PointerEvent>().filter(|e| e.button() == 0) else {
                 return;
             };
@@ -171,15 +184,16 @@ pub(super) fn show(host: &Host, part: String) {
     DomHost::run(host, Command::Container(ContainerCommand::ShowPart(part)));
 }
 
+fn holds_selection(host: &Host, part: &str) -> bool {
+    let host = host.borrow();
+    let engine = host.engine.borrow();
+    crate::engine::commands::blocks::current_uid(&engine)
+        .is_some_and(|uid| engine.ancestors(&uid).any(|uid| uid == part))
+}
+
 /// Opens the menu of a tab. The menu acts on the tab around the caret.
 fn open_tab_menu(host: &Host, part: &str) {
-    let inside = {
-        let host = host.borrow();
-        let engine = host.engine.borrow();
-        crate::engine::commands::blocks::current_uid(&engine)
-            .is_some_and(|uid| engine.ancestors(&uid).any(|uid| uid == part))
-    };
-    if !inside {
+    if !holds_selection(host, part) {
         let caret = {
             let host = host.borrow();
             let engine = host.engine.borrow();

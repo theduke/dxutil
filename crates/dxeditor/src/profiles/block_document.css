@@ -379,7 +379,9 @@ details[open] > summary.dxeditor-menu__row > svg:last-child { transform: rotate(
 .dx-tabs button[aria-selected=true] { border-bottom-color: var(--dx-accent, var(--semantic-color-primary, #176b87)); color: var(--dx-text, var(--semantic-color-text, #17202a)); font-weight: 600; }
 .dx-tabs button:focus-visible { outline: 2px solid var(--dx-accent, var(--semantic-color-primary, #176b87)); outline-offset: -2px; }
 .dxeditor-engine__content[contenteditable=false] .dx-tabs__add { display: none; }
-@media (max-width: 640px) {
+/* `COLUMNS_FROM` in dom/hit.rs has the same number. */
+.dx-block[data-container=columns] { container: dx-columns / inline-size; }
+@container dx-columns (width < 560px) {
   .dx-block[data-container=columns] > .dx-block-group { flex-direction: column; align-items: stretch; gap: 0; }
   .dx-block[data-part=column] { flex: none; }
 }

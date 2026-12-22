@@ -600,6 +600,22 @@ pub(crate) fn validate_container(
         ContainerLayout::Columns => AttributeType::Number,
         ContainerLayout::Tabs => AttributeType::String,
     };
+    // The editor makes both itself when it repairs or arranges blocks.
+    for made in [Some(spec), catalog.spec(&container.part)]
+        .into_iter()
+        .flatten()
+    {
+        if let Some((name, _)) = made
+            .attributes
+            .iter()
+            .find(|(_, attribute)| attribute.required && attribute.default.is_none())
+        {
+            return Err(invalid_spec(
+                spec,
+                &format!("'{}' needs a default for '{name}'", made.id.0),
+            ));
+        }
+    }
     if catalog.is_part(&container.part.0)
         && catalog
             .spec(&container.part)
