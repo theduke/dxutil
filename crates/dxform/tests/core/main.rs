@@ -6,6 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use dioxus::prelude::*;
 use dxform::prelude::*;
+use futures::FutureExt;
 
 #[derive(Clone, PartialEq, Debug, Default)]
 struct Hobby {
@@ -85,9 +86,19 @@ fn run_in_runtime(f: impl FnOnce() + 'static) {
         rsx! {}
     }
 
+    // Dioxus catches what a component panics with, so a failed assertion is carried out of it.
+    let failed = Rc::new(RefCell::new(None));
+    let caught = failed.clone();
+    let f = move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        *caught.borrow_mut() = result.err();
+    };
     let f = Rc::new(RefCell::new(Some(Box::new(f) as Box<dyn FnOnce()>)));
     let mut dom = VirtualDom::new_with_props(app, TestProps { f });
     dom.rebuild_to_vec();
+    if let Some(panic) = failed.take() {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 #[test]
@@ -155,6 +166,11 @@ fn field_change_marks_root_dirty_and_reset_clears_it() {
         assert_eq!(form.values().name, "");
         assert!(!name.meta().dirty);
         assert!(!form.meta().dirty);
+        assert!(!form.meta().touched);
+
+        name.set_value("Bob".to_string());
+        name.set_value(String::new());
+        assert!(!form.meta().dirty, "a change that was taken back");
     });
 }
 
@@ -439,38 +455,72 @@ fn field_validation_updates_root_validity() {
         assert!(result.is_err());
         assert_eq!(name.meta().errors.len(), 1);
         assert_eq!(form.meta().validity, Validity::Invalid);
+
+        name.set_value("Ada".to_string());
+        futures::executor::block_on(name.validate()).expect("a name is given");
+        assert!(!form.meta().validating);
+        assert!(form.meta().errors.is_empty());
     });
 }
 
 #[test]
-fn submit_error_maps_to_nested_list_path() {
-    run_in_runtime(|| {
-        let form = FormRoot::with_options(
-            FormOptions::new(Person {
-                hobbies: vec![Hobby::default()],
-                ..Person::default()
-            })
-            .on_submit(SubmitHandler::sync(|_ctx| {
-                Err(SubmitError::errors(vec![FormError::field(
-                    "hobbies[0].name",
-                    "invalid hobby",
-                )]))
-            })),
-        );
-        let hobbies = form.scope().list(ListSpec::new(
-            "hobbies",
-            |person: &Person| person.hobbies.clone(),
-            |person, value| person.hobbies = value,
-        ));
-        let hobby_scope = hobbies.items().remove(0).scope();
-        let name = hobby_name_field(&hobby_scope);
+fn submit_error_maps_to_the_item_it_is_about() {
+    type Change = fn(&ListHandle<Hobby, Person>);
+    let cases: [(&str, Change, [usize; 2]); 3] = [
+        ("unchanged", |_| {}, [0, 1]),
+        ("moved meanwhile", |list| list.move_item(1, 0), [1, 0]),
+        ("removed meanwhile", |list| drop(list.remove(1)), [0, 0]),
+    ];
+    for (case, change, errors) in cases {
+        run_in_runtime(move || {
+            let (answer, answered) = futures::channel::oneshot::channel::<()>();
+            let answered = answered.shared();
+            let form = FormRoot::with_options(
+                FormOptions::new(Person {
+                    hobbies: vec![Hobby::default(); 2],
+                    ..Person::default()
+                })
+                .on_submit(SubmitHandler::async_(move |_ctx| {
+                    let answered = answered.clone();
+                    async move {
+                        let _ = answered.await;
+                        Err(SubmitError::errors(vec![FormError::field(
+                            "hobbies[1].name",
+                            "invalid hobby",
+                        )]))
+                    }
+                    .boxed_local()
+                })),
+            );
+            let hobbies = form.scope().list(ListSpec::new(
+                "hobbies",
+                |person: &Person| person.hobbies.clone(),
+                |person, value| person.hobbies = value,
+            ));
+            let names = || {
+                let items = hobbies.items().into_iter();
+                items
+                    .map(|item| hobby_name_field(&item.scope()))
+                    .collect::<Vec<_>>()
+            };
+            names();
+            let mut submit = Box::pin(form.submit());
+            let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
+            assert!(submit.as_mut().poll(&mut context).is_pending());
+            change(&hobbies);
+            answer.send(()).unwrap();
+            assert!(futures::executor::block_on(submit).is_err());
 
-        let result = futures::executor::block_on(form.submit());
-
-        assert!(result.is_err());
-        assert_eq!(name.meta().submit_errors.len(), 1);
-        assert!(form.meta().submit_failed);
-    });
+            let shown = names()
+                .iter()
+                .map(|name| name.meta().submit_errors.len())
+                .collect::<Vec<_>>();
+            assert_eq!(shown, errors[..shown.len()], "{case}");
+            assert!(form.meta().submit_failed);
+            let reasons = form.meta().submit_errors;
+            assert_eq!(reasons.len(), 1, "{case}: the reason is known anyway");
+        });
+    }
 }
 
 #[test]
