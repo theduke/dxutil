@@ -32,6 +32,7 @@ impl Change {
 pub(crate) struct Changes<'a> {
     before: &'a [char],
     runs: Vec<Change>,
+    whole: Change,
 }
 impl<'a> Changes<'a> {
     pub fn between(before: &'a [char], after: &[char]) -> Self {
@@ -45,7 +46,11 @@ impl<'a> Changes<'a> {
             let start = old[..first].iter().map(Vec::len).sum();
             word_changes(start, old_rest, new_rest)
         };
-        Self { before, runs }
+        Self {
+            before,
+            runs,
+            whole: Change::between(before, after),
+        }
     }
     /// Where a place in the text is once these changes are made. A place
     /// within what they replaced moves behind it.
@@ -63,7 +68,8 @@ impl<'a> Changes<'a> {
     /// `change` for the text that these changes made. Where both changed the
     /// same words, the words of both are kept whole.
     pub fn rebase(&self, change: &Change) -> Change {
-        if self.runs.contains(change) {
+        // The same edit may look like one change here and like several there.
+        if self.whole == *change || self.runs.contains(change) {
             let start = self.moved(change.end);
             return Change {
                 start,

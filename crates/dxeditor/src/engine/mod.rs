@@ -825,6 +825,7 @@ impl EditorEngine {
                     }
                     _ => None,
                 };
+                let waited = self.queued_replace.is_some();
                 let mut outputs = self.apply_queued_replacement();
                 if let (InlineContainerRef::Cell { row, col }, Some(before)) =
                     (&mut container, table)
@@ -840,10 +841,14 @@ impl EditorEngine {
                 if let (Some((change, before)), Some(now)) = (written, now)
                     && !self.options.read_only
                 {
-                    let now = now.chars().collect::<Vec<_>>();
-                    let others = changes::Changes::between(&before, &now);
-                    let caret = dom_caret.map(|caret| others.caret_after(&change, caret));
-                    let change = others.rebase(&change);
+                    let (change, caret) = if waited {
+                        let now = now.chars().collect::<Vec<_>>();
+                        let others = changes::Changes::between(&before, &now);
+                        let caret = dom_caret.map(|caret| others.caret_after(&change, caret));
+                        (others.rebase(&change), caret)
+                    } else {
+                        (change, dom_caret)
+                    };
                     // Replace only the changed run so marks and inline atoms outside it survive.
                     if !change.is_empty() {
                         let point = |offset| TextPoint::new(container.clone(), offset);

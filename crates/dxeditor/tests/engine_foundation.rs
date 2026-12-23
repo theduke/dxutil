@@ -1306,6 +1306,12 @@ fn a_document_that_arrives_during_composition_keeps_the_composed_text() {
         ),
         ("a word that is gone", "one 日本 two", "", "日本| "),
         ("the same", "one two日本", "one two日本", "one two日本|"),
+        (
+            "the same between words",
+            "one three two",
+            "one three two",
+            "one three two|",
+        ),
     ] {
         for policy in [HistoryPolicy::Preserve, HistoryPolicy::Reset] {
             let mut e = engine("one two");
