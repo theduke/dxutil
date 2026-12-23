@@ -1007,6 +1007,23 @@ pub(crate) fn caret_beside(e: &EditorEngine, removed: &[Uid]) -> Option<EditorSe
             .or_else(|| order[last + 1..].iter().find(here).map(start))
     })
 }
+/// Where somebody who left the editor continues to write: at the caret, or beside what is selected
+/// as a whole. A document without text keeps its selection.
+pub(crate) fn resting_caret(e: &EditorEngine) -> EditorSelection {
+    if let EditorSelection::Text(range) = &e.selection {
+        return EditorSelection::caret(range.head.container.clone(), range.head.offset);
+    }
+    let Some(uid) = current_uid(e) else {
+        return e.selection.clone();
+    };
+    if let Some(content) = e.content(&uid)
+        && model::is_text_kind(&content.kind.0)
+    {
+        let end = text::len(&content.content);
+        return EditorSelection::caret(InlineContainerRef::Block(uid), end);
+    }
+    caret_beside(e, &[uid]).unwrap_or_else(|| e.selection.clone())
+}
 /// Structural selections are planned against a temporary tree and committed once.
 pub(super) fn plan_op(doc: &mut crate::ComponentDocumentV2, ops: &mut Vec<Op>, op: Op) -> bool {
     if op.apply(doc).is_ok() {

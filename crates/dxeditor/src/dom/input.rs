@@ -44,6 +44,14 @@ fn focus_edge(root: &Element, backwards: bool) {
         let _ = edge.focus_with_options(&options);
     }
 }
+/// Whether the application acts on `key` itself in some paragraphs.
+fn is_host_shortcut(root: &Element, key: &KeyboardEvent) -> bool {
+    root.closest("[data-dxeditor-paragraph-shortcuts]")
+        .ok()
+        .flatten()
+        .and_then(|e| e.get_attribute("data-dxeditor-paragraph-shortcuts"))
+        .is_some_and(|v| v.split_whitespace().any(|k| k == key.key().to_lowercase()))
+}
 /// From here on a selection of blocks stays one.
 fn stop_following(host: &Host) {
     let following = std::mem::replace(&mut host.borrow_mut().following, Following::No);
@@ -310,18 +318,36 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                     event.stop_propagation();
                     DomHost::run(host, Command::SelectNode(uid));
                     DomHost::run(host, Command::Focus);
-                    host.borrow_mut().leaving = true;
+                    let back = {
+                        let host = host.borrow();
+                        let engine = host.engine.borrow();
+                        // Tab moves on through a document for reading as through any other text.
+                        (!engine.read_only())
+                            .then(|| crate::engine::commands::blocks::resting_caret(&engine))
+                    };
+                    host.borrow_mut().leaving = back;
                 }
             }
             return;
         }
         host.borrow_mut().shift = key.shift_key();
-        if key.key() != "Shift" && std::mem::take(&mut host.borrow_mut().leaving) {
-            let modified = key.ctrl_key() || key.meta_key() || key.alt_key();
-            if key.key() == "Tab" && !modified {
-                focus_edge(&root, key.shift_key());
-                return;
+        // Shift is a key of its own that comes before the Tab of Shift+Tab.
+        let leaving = match key.key().as_str() {
+            "Shift" => None,
+            _ => host.borrow_mut().leaving.take(),
+        };
+        let modified = key.ctrl_key() || key.meta_key() || key.alt_key();
+        if key.key() == "Tab"
+            && !modified
+            && let Some(back) = leaving
+        {
+            if is_host_shortcut(&root, key) {
+                event.stop_propagation();
             }
+            // A block that stays selected would be replaced by what is typed after coming back.
+            DomHost::run(host, Command::SetSelection(back));
+            focus_edge(&root, key.shift_key());
+            return;
         }
         if host.borrow().following == Following::Handles {
             stop_following(host);
@@ -350,13 +376,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
         let bare = !key.ctrl_key() && !key.meta_key() && !key.alt_key() && !key.shift_key();
         if bare && matches!(key.key().as_str(), "Tab" | "Enter") {
-            let configured = root
-                .closest("[data-dxeditor-paragraph-shortcuts]")
-                .ok()
-                .flatten()
-                .and_then(|e| e.get_attribute("data-dxeditor-paragraph-shortcuts"))
-                .is_some_and(|v| v.split_whitespace().any(|k| k == key.key().to_lowercase()));
-            if configured {
+            if is_host_shortcut(&root, key) {
                 if keymap::host_paragraph_shortcut_eligible(&host.borrow().engine.borrow()) {
                     event.prevent_default();
                     return;
@@ -381,11 +401,17 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         };
         let action = keymap::resolve(&host.borrow().engine.borrow(), &chord);
         // An Escape that closed a menu was meant for the menu.
-        let leaving = key.key() == "Escape"
+        let leaves = key.key() == "Escape"
             && matches!(
                 action,
                 None | Some(keymap::KeyAction::Command(Command::SelectBlocks))
             );
+        // Every further Escape selects more, but the caret was where it was before the first.
+        let back = leaves.then(|| {
+            leaving.unwrap_or_else(|| {
+                crate::engine::commands::blocks::resting_caret(&host.borrow().engine.borrow())
+            })
+        });
         if action.is_some() {
             event.prevent_default();
             if host.borrow().engine.borrow().suggestion().active.is_some() {
@@ -396,9 +422,8 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             }
             DomHost::dispatch(host, EngineInput::Key(chord));
         }
-        // Shift is a key of its own that comes before the Tab of Shift+Tab.
-        if key.key() != "Shift" {
-            host.borrow_mut().leaving = leaving;
+        if back.is_some() {
+            host.borrow_mut().leaving = back;
         }
     })?;
     DomHost::listen(host, root.as_ref(), "keyup", false, |host, event| {
@@ -423,6 +448,8 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                     return;
                 }
                 if !focused {
+                    // Also when it only goes to a menu or a toolbar of the editor.
+                    host.borrow_mut().leaving = None;
                     let moving_inside = event
                         .dyn_ref::<web_sys::FocusEvent>()
                         .and_then(|event| event.related_target())
@@ -431,7 +458,6 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                     if moving_inside {
                         return;
                     }
-                    host.borrow_mut().leaving = false;
                 }
                 let output = host.borrow().engine.borrow_mut().set_focused(focused);
                 DomHost::publish(host, output);
@@ -641,7 +667,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
     })?;
     DomHost::listen(host, root.as_ref(), "pointerdown", false, |host, event| {
         host.borrow_mut().following = Following::No;
-        host.borrow_mut().leaving = false;
+        host.borrow_mut().leaving = None;
         if inside_island(&event, &host.borrow().root) {
             return;
         }

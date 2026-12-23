@@ -67,3 +67,51 @@ test('Escape and then Tab leaves the editor in either direction', async ({page})
   expect(await inside()).toBe(false);
   expect((await state(page)).document).toEqual(before);
 });
+
+test('Tab stays in the editor when a menu was used after Escape', async ({page}) => {
+  await open(page);
+  const paragraph = editor(page).locator('[data-content-kind=paragraph]').first();
+  await caret(page, paragraph);
+
+  await page.keyboard.press('Escape');
+  await paragraph.hover();
+  await page.getByRole('button', {name: 'Insert block', exact: true}).click();
+  await page.getByRole('option', {name: /Bulleted list/}).click();
+  await page.keyboard.press('Tab');
+  await expect(editor(page)).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await paragraph.hover();
+  await page.getByRole('button', {name: 'Block actions', exact: true}).click();
+  await expect(page.getByRole('menu', {name: 'Block actions'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu', {name: 'Block actions'})).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await expect(editor(page)).toBeFocused();
+});
+
+test('who comes back after Escape and Tab writes on without replacing a block', async ({page}) => {
+  const leaveAndWrite = async (escapes: number) => {
+    for (let press = 0; press < escapes; press++) await page.keyboard.press('Escape');
+    await page.keyboard.press('Shift+Tab');
+    await expect(editor(page)).not.toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(editor(page)).toBeFocused();
+    await page.keyboard.type('Z');
+  };
+  await open(page);
+  const paragraph = editor(page).locator('[data-content-kind=paragraph]').first();
+  await caret(page, paragraph);
+  await page.keyboard.type('Kept text');
+  for (const escapes of [1, 2]) await leaveAndWrite(escapes);
+  await expect(editor(page)).toContainText('Kept text');
+  await expect.poll(async () => JSON.stringify((await state(page)).document).split('Z').length).toBe(3);
+
+  // An island that Escape selects as a whole stays, too.
+  await open(page, '/islands');
+  const island = editor(page).getByTestId('island').first();
+  await island.getByRole('textbox', {name: 'Island input'}).click();
+  await leaveAndWrite(1);
+  await expect(island).toBeVisible();
+  await expect.poll(async () => JSON.stringify((await state(page)).document)).toContain('Z');
+});

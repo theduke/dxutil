@@ -44,8 +44,9 @@ pub struct DomHost {
     pub engine: Rc<RefCell<EditorEngine>>,
     pub(crate) renderer: render::Renderer,
     pub(crate) composing: Option<InlineContainerRef>,
-    /// Escape was the last key, so Tab leaves the editor instead of indenting.
-    pub(crate) leaving: bool,
+    /// Set while Escape was the last thing that happened, so that Tab leaves the editor instead of
+    /// indenting. Holds where writing continues for whoever comes back.
+    pub(crate) leaving: Option<EditorSelection>,
     pub(crate) shift: bool,
     pub(crate) last_composition: f64,
     pub(crate) safari: bool,
@@ -161,7 +162,7 @@ impl DomHost {
             renderer: render::Renderer::default(),
             composing: None,
             shift: false,
-            leaving: false,
+            leaving: None,
             last_composition: -1000.,
             safari: web_sys::window()
                 .and_then(|w| w.navigator().user_agent().ok())
@@ -234,6 +235,9 @@ impl DomHost {
         Ok(result)
     }
     pub fn dispatch(host: &Host, input: EngineInput) {
+        if let Ok(mut h) = host.try_borrow_mut() {
+            h.leaving = None;
+        }
         let measured = now_ms();
         let output = {
             let Ok(h) = host.try_borrow() else { return };
@@ -325,6 +329,12 @@ impl DomHost {
             };
             if h.destroyed {
                 return;
+            }
+            if output
+                .iter()
+                .any(|output| matches!(output, EngineOutput::Render(_)))
+            {
+                h.leaving = None;
             }
             if let Err(err) = h.refresh(&output) {
                 output.push(EngineOutput::Request(crate::EngineEvent::Error {
