@@ -883,6 +883,14 @@ mod tests {
         assert_eq!(zoom_label(f64::NAN), "100%");
     }
 
+    /// Runs a component that ends with "passed" if its assertions hold. Dioxus catches the panic
+    /// of one that fails, so it would not fail the test by itself.
+    fn assert_passes(fixture: fn() -> Element) {
+        let mut dom = VirtualDom::new(fixture);
+        dom.rebuild_in_place();
+        assert!(dioxus_ssr::render(&dom).contains("passed"));
+    }
+
     #[component]
     fn FitPolicyFixture() -> Element {
         let mut controller = use_graph_controller();
@@ -927,13 +935,12 @@ mod tests {
                 "invalid Fit caps leave generic limits intact"
             );
         });
-        rsx! {}
+        rsx! { "passed" }
     }
 
     #[test]
     fn fit_cap_preserves_manual_zoom_and_generic_defaults() {
-        let mut dom = VirtualDom::new(FitPolicyFixture);
-        dom.rebuild_in_place();
+        assert_passes(FitPolicyFixture);
     }
 
     /// A layout switch animates from the old positions. Framing it must use
@@ -977,13 +984,12 @@ mod tests {
             let leaf = viewport.world_to_screen(settled[&NodeId::from("leaf41")].center());
             assert!((0.0..1006.0).contains(&leaf.x), "{leaf:?}");
         });
-        rsx! {}
+        rsx! { "passed" }
     }
 
     #[test]
     fn layout_switch_frames_the_settled_root() {
-        let mut dom = VirtualDom::new(LayoutSwitchFixture);
-        dom.rebuild_in_place();
+        assert_passes(LayoutSwitchFixture);
     }
 
     #[test]
