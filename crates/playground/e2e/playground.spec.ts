@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 async function openStory(page: Page, id: string, title: string) {
   await page.goto(`?story=${id}`);
@@ -58,6 +58,31 @@ test('dialog keyboard dismissal and confirmation', async ({ page }) => {
   await page.getByRole('button', { name: 'Open dialog' }).click();
   await page.getByRole('button', { name: 'Confirm share' }).click();
   await expect(page.getByRole('status')).toContainText('Confirmed');
+});
+
+test('Tab goes around in a dialog, past what cannot take the focus', async ({ page }) => {
+  await openStory(page, 'dialog', 'Dialog');
+  await page.getByRole('button', { name: 'Open dialog' }).click();
+  const dialog = page.getByRole('dialog');
+  const stops = [
+    dialog.getByText('More options'),
+    dialog.getByRole('button', { name: 'Cancel' }),
+    dialog.getByRole('button', { name: 'Confirm share' }),
+  ];
+  const around = async (stops: Locator[]) => {
+    await stops[0].focus();
+    for (const stop of [...stops.slice(1), stops[0]]) {
+      await page.keyboard.press('Tab');
+      await expect(stop).toBeFocused();
+    }
+    for (const stop of [...stops].reverse()) {
+      await page.keyboard.press('Shift+Tab');
+      await expect(stop).toBeFocused();
+    }
+  };
+  await around(stops);
+  await page.keyboard.press('Enter');
+  await around([stops[0], dialog.getByLabel('Message'), ...stops.slice(1)]);
 });
 
 test('virtualized list jumps without mounting all rows', async ({ page }) => {

@@ -88,6 +88,13 @@ pub fn DialogStory() -> Element {
         Dialog { open: open(), on_open_change: move |value| open.set(value),
             DialogTitle { "Share this project?" }
             DialogDescription { "This is a local demo. Confirming updates the story state without publishing anything." }
+            details { summary { "More options" }
+                label { "Message" input { name: "message" } }
+            }
+            fieldset { disabled: true,
+                legend { "For administrators" }
+                label { input { r#type: "checkbox" } "Notify everyone" }
+            }
             div { class: "dialog-actions",
                 DialogClose { "Cancel" }
                 Button { onclick: move |_| { result.set("Confirmed — project shared locally".into()); open.set(false); }, "Confirm share" }

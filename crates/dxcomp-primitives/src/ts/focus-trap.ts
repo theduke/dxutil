@@ -1,5 +1,5 @@
 function focusable(element: HTMLElement) {
-  if (element.tabIndex < 0 || element.getAttribute("disabled")) {
+  if (element.tabIndex < 0 || element.hasAttribute("disabled")) {
     return false;
   }
 
@@ -14,6 +14,8 @@ function focusable(element: HTMLElement) {
     case "BUTTON":
     case "SELECT":
     case "TEXTAREA":
+    // Without it nobody could open a closed `details` with the keyboard.
+    case "SUMMARY":
       return true;
     default:
       return false;
@@ -63,37 +65,37 @@ class FocusTrap {
     this.restoreFocusElement.focus();
   }
 
-  focusChild(child: HTMLElement) {
-    // Focus the element
-    child.focus();
-  }
-
   focusNext() {
-    // Move to the next focusable element
-    const nextNode = this.nodeWalker.nextNode() as HTMLElement | null;
-    if (nextNode) {
-      this.focusChild(nextNode);
-    } else {
-      // Try to reset to the first focusable element
-      this.nodeWalker.currentNode = this.container;
-      const nextNode = this.nodeWalker.nextNode() as HTMLElement | null;
-      if (nextNode) {
-        this.focusChild(nextNode);
-      }
-    }
+    this.move(
+      () => this.nodeWalker.nextNode(),
+      () => this.nodeWalker.nextNode()
+    );
   }
 
   focusPrevious() {
-    // Move to the previous focusable element
-    const previousNode = this.nodeWalker.previousNode() as HTMLElement | null;
-    if (previousNode) {
-      this.focusChild(previousNode);
-    } else {
-      // Try to reset to the last focusable element
-      this.nodeWalker.currentNode = this.container;
-      const lastNode = this.nodeWalker.lastChild() as HTMLElement | null;
-      if (lastNode) {
-        this.focusChild(lastNode);
+    this.move(
+      () => this.nodeWalker.previousNode(),
+      () => this.nodeWalker.lastChild()
+    );
+  }
+
+  // Goes on until an element takes the focus. One in a closed `details` or in a disabled
+  // `fieldset` does not. At the end it starts over once, from the other end of the container.
+  private move(step: () => Node | null, restart: () => Node | null) {
+    const before = document.activeElement;
+    let restarted = false;
+    let node = step();
+    while (node || !restarted) {
+      if (node) {
+        (node as HTMLElement).focus();
+        // An element may also pass the focus on.
+        const focused = document.activeElement;
+        if (focused === node || focused !== before) return;
+        node = step();
+      } else {
+        restarted = true;
+        this.nodeWalker.currentNode = this.container;
+        node = restart();
       }
     }
   }
