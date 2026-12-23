@@ -1463,6 +1463,30 @@ fn commands_arrange_blocks() {
 }
 
 #[test]
+fn columns_without_a_width_share_what_is_left() {
+    for (widths, expected) in [
+        (vec!["", ""], vec![50, 50]),
+        (vec!["60", ""], vec![60, 40]),
+        (vec!["20", "", ""], vec![20, 40, 40]),
+        // A column added to a full row, whose widths are rounded.
+        (vec!["33.3", "33.3", "33.3", ""], vec![25, 25, 25, 25]),
+        (vec!["100", ""], vec![50, 50]),
+    ] {
+        let columns = widths
+            .iter()
+            .map(|width| format!("  column {width}\n    p Text\n"))
+            .collect::<String>();
+        let engine = engine(&format!("columns\n{columns}p"));
+        let shares = engine
+            .column_shares(&find(&engine, "columns"))
+            .iter()
+            .map(|share| share.round() as i32)
+            .collect::<Vec<_>>();
+        assert_eq!(shares, expected, "{widths:?}");
+    }
+}
+
+#[test]
 fn opening_a_document_repairs_its_arrangement_without_losing_content() {
     for (name, before, after) in [
         (

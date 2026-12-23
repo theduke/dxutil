@@ -503,8 +503,9 @@ impl EditorEngine {
             .or_else(|| Some(parts.first()?.id.as_ref()?.0.clone()))
     }
 
-    /// The widths of a container's columns in percent, adding up to 100. A
-    /// column without a width gets the average of the others.
+    /// The widths of a container's columns in percent, adding up to 100.
+    /// Columns without a width share what the others leave. If that is too little,
+    /// as for a column added to a full row, they get the average of the others.
     pub fn column_shares(&self, container: &str) -> Vec<f64> {
         let Some(block) = self.block(container) else {
             return Vec::new();
@@ -520,15 +521,18 @@ impl EditorEngine {
                     .filter(|width| width.is_finite() && *width > 0.)
             })
             .collect::<Vec<_>>();
-        let given = widths.iter().flatten().collect::<Vec<_>>();
-        let average = if given.is_empty() {
-            1.
+        let given = widths.iter().flatten().copied().collect::<Vec<_>>();
+        let sum = given.iter().sum::<f64>();
+        let open = widths.len() - given.len();
+        let left = (100. - sum) / open.max(1) as f64;
+        let rest = if given.is_empty() || left >= super::ui_state::MIN_SHARE {
+            left
         } else {
-            given.iter().copied().sum::<f64>() / given.len() as f64
+            sum / given.len() as f64
         };
         let widths = widths
             .iter()
-            .map(|width| width.unwrap_or(average))
+            .map(|width| width.unwrap_or(rest))
             .collect::<Vec<_>>();
         let sum = widths.iter().sum::<f64>();
         widths.iter().map(|width| width / sum * 100.).collect()
