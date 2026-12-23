@@ -1,3 +1,5 @@
+mod rows;
+
 type PendingCallback = std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce()>>>>;
 
 use std::{cell::RefCell, rc::Rc};

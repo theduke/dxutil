@@ -74,6 +74,14 @@ getter/setter functions; its `FieldHandle` exposes values, drafts, and metadata.
 - Use `SubformSpec` for nested structs and `ListSpec` for dynamic lists with
   stable item keys. Context helpers expose roots, scopes, and list items to
   nested components.
+- An item of a list keeps its key while it is moved, or while others are inserted
+  or removed, and everything the form remembers goes with it: drafts, errors,
+  touched and dirty state, pending checks, and handles. Paths such as
+  `hobbies[0].name` follow the current order; `path()` and errors always name the
+  current one. A removed item takes its state along, and its handles no longer
+  change the form.
+- When `update_value` or a reset replaces a whole list, items that are equal at
+  its start and end keep their keys, and those between keep them by position.
 - Use `InputValue` for text conversion and checkbox helpers for booleans.
   `FieldSpec::with_draft` preserves intermediate input through explicit format
   and parse functions.
@@ -114,10 +122,11 @@ Use `novalidate` on HTML forms with native `required` attributes so dxform owns
 validation messages.
 
 Async validation is not protected against stale results. Overlapping runs can
-apply older results after a newer value or reset. Prefer synchronous change
+apply older results after a newer value or reset, though never to another list
+item than the one that was checked. Prefer synchronous change
 validators and avoid concurrent async runs where ordering matters. Field errors
 are node-local; form metadata aggregates descendant errors. Reset restores drafts
-and clears parse errors, but retains the form's `submit_attempted` flag. Legacy
+of everything it covers and clears parse errors, but retains the form's `submit_attempted` flag. Legacy
 `on_input_text` drops invalid text and stores its parse failures as validation
 errors; use string drafts for parsing controls.
 

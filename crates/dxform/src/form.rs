@@ -5,9 +5,10 @@ use dioxus::prelude::*;
 use futures::FutureExt;
 
 use crate::{
-    FieldPath, FormError, FormErrorSource, FormMeta, FormNodeKind, FormNodeState, FormRegistry,
-    FormScope, FormValidationContext, FormValidator, SubmitContext, SubmitError, SubmitHandler,
-    ValidationPhase, ValidationStrategy, Validity, set_signal_if_changed,
+    Below, DynValidator, FieldPath, FormError, FormErrorSource, FormMeta, FormNodeKind,
+    FormRegistry, FormScope, FormValidationContext, FormValidator, NodeId, Places, Refresh,
+    SubmitContext, SubmitError, SubmitHandler, ValidationPhase, ValidationStrategy, Validity,
+    set_signal_if_changed,
 };
 
 #[derive(Clone)]
@@ -99,9 +100,13 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         let owner = current_scope_id();
         let initial_values = options.initial_values.clone();
         let mut registry = FormRegistry::default();
-        let mut root = FormNodeState::new(FormNodeKind::Scope, FieldPath::root(), owner);
-        root.empty = false;
-        registry.nodes.insert(FieldPath::root(), root);
+        registry.register(
+            &NodeId::root(),
+            FormNodeKind::Scope,
+            &FieldPath::root(),
+            owner,
+            |root| root.empty = false,
+        );
         let root = Self {
             state: Rc::new(FormState {
                 owner,
@@ -133,6 +138,7 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
     pub fn scope(&self) -> FormScope<T> {
         FormScope::new(
             self.clone(),
+            NodeId::root(),
             FieldPath::root(),
             Rc::new(|value: &T| value.clone()),
             Rc::new(|root: &mut T, value: T| *root = value),
@@ -143,20 +149,13 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
     pub fn reset(&self) {
         let initial = self.state.initial_values.read().clone();
         self.set_values_signal(initial);
+        self.refresh_value_signals(&NodeId::root(), Some(Refresh::Reset), Refresh::Reset);
+        self.refresh_initial_value_signals();
         self.with_registry(|registry| {
-            for node in registry.nodes.values_mut() {
-                node.touched = false;
-                node.focused = false;
-                node.dirty = false;
-                node.validating = false;
-                node.validity = Validity::NotValidated;
-                node.parse_errors.clear();
-                node.errors.clear();
-                node.submit_errors.clear();
+            for node in registry.values_mut() {
+                node.clear_marks();
             }
         });
-        self.refresh_value_signals_for_change(&FieldPath::root());
-        self.refresh_initial_value_signals();
         self.recompute_all_meta();
     }
 
@@ -169,32 +168,27 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
 
     pub fn commit_current_as_initial(&self) {
         self.set_initial_values_signal(self.values());
-        self.with_registry(|registry| {
-            for node in registry.nodes.values_mut() {
-                node.dirty = false;
-            }
-        });
         self.refresh_initial_value_signals();
         self.recompute_all_meta();
     }
 
     pub fn touch_all(&self) {
-        self.with_registry(|registry| registry.touch_under(&FieldPath::root()));
+        self.with_registry(|registry| registry.touch_under(&NodeId::root()));
         self.recompute_all_meta();
     }
 
     pub fn clear_errors(&self) {
-        self.with_registry(|registry| registry.clear_errors_under(&FieldPath::root(), false));
+        self.with_registry(|registry| registry.clear_errors_under(&NodeId::root(), false));
         self.recompute_all_meta();
     }
 
     pub fn clear_submit_errors(&self) {
-        self.with_registry(|registry| registry.clear_errors_under(&FieldPath::root(), true));
+        self.with_registry(|registry| registry.clear_errors_under(&NodeId::root(), true));
         self.recompute_all_meta();
     }
 
     pub async fn validate(&self) -> std::result::Result<(), Vec<FormError>> {
-        self.validate_path(FieldPath::root(), ValidationPhase::Manual)
+        self.validate_node(&NodeId::root(), ValidationPhase::Manual)
             .await
     }
 
@@ -212,7 +206,7 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         });
 
         if let Err(errors) = self
-            .validate_path(FieldPath::root(), ValidationPhase::Submit)
+            .validate_node(&NodeId::root(), ValidationPhase::Submit)
             .await
         {
             self.with_meta(|meta| {
@@ -224,6 +218,7 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
 
         self.with_meta(|meta| meta.submitting = true);
         let values = self.values();
+        let places = self.state.registry.peek().places();
         let submit_count = self.meta().submit_count;
         let result = if let Some(submit) = &self.state.options.submit {
             submit
@@ -256,7 +251,7 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         match result {
             Ok(()) => Ok(values),
             Err(err) => {
-                self.apply_submit_errors(&err);
+                self.apply_submit_errors(&err, &places);
                 Err(err)
             }
         }
@@ -278,12 +273,10 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
     }
 
     pub(crate) fn allocate_keys(&self, count: usize) -> Vec<u64> {
-        let start = *self.state.next_key.peek();
-        self.set_next_key(start + count as u64);
-        (start..start + count as u64).collect()
+        allocate_keys(self.state.next_key, count)
     }
 
-    pub(crate) fn mutate_values_at(&self, _path: FieldPath, f: impl FnOnce(&mut T)) {
+    pub(crate) fn mutate_values(&self, f: impl FnOnce(&mut T)) {
         let mut values = self.state.initial_values.peek().clone();
         f(&mut values);
         self.with_meta(|meta| {
@@ -296,19 +289,43 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         self.recompute_all_meta();
     }
 
-    pub(crate) fn refresh_value_signals_for_change(&self, path: &FieldPath) {
+    /// The present path of a node, or the last one known if the node is gone.
+    pub(crate) fn path_of(&self, id: &NodeId, last_known: &FieldPath) -> FieldPath {
+        let registry = self.state.registry.peek();
+        registry
+            .get(id)
+            .map_or(last_known, |node| &node.path)
+            .clone()
+    }
+
+    /// Give the node `id`, if `itself` is set, and everything below it the value of its parent.
+    pub(crate) fn refresh_value_signals(
+        &self,
+        id: &NodeId,
+        itself: Option<Refresh>,
+        below: Refresh,
+    ) {
         let root = self.state.values.peek().clone();
         let refreshers = {
             let registry = self.state.registry.peek();
             registry
-                .nodes
-                .iter()
-                .filter(|(node_path, _)| node_path.starts_with(path) || path.starts_with(node_path))
-                .filter_map(|(_, node)| node.value_refresher.clone())
+                .within(id)
+                .filter_map(|(node, state)| {
+                    let refresh = if node == id { itself? } else { below };
+                    Some((node.clone(), state.value_refresher.clone()?, refresh))
+                })
                 .collect::<Vec<_>>()
         };
-        for refresh in refreshers {
-            refresh(&root);
+        for (node, refresher, refresh) in refreshers {
+            // A list drops items while it takes its new value.
+            if self.state.registry.peek().get(&node).is_none() || !refresher(&root, refresh) {
+                continue;
+            }
+            self.with_registry(|registry| {
+                if let Some(state) = registry.get_mut(&node) {
+                    state.parse_errors.clear();
+                }
+            });
         }
     }
 
@@ -318,9 +335,8 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
             .state
             .registry
             .peek()
-            .nodes
-            .values()
-            .filter_map(|node| node.initial_value_refresher.clone())
+            .within(&NodeId::root())
+            .filter_map(|(_, node)| node.initial_value_refresher.clone())
             .collect::<Vec<_>>();
         for refresh in refreshers {
             refresh(&root);
@@ -330,55 +346,39 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
     pub(crate) fn recompute_all_meta(&self) {
         let previous_meta = self.state.meta.peek().clone();
         let next_meta = self.with_registry(|registry| {
+            for node in registry.values_mut() {
+                node.refresh_dirty();
+            }
             let mut next_meta = None;
-            let paths = registry.nodes.keys().cloned().collect::<Vec<_>>();
-            for path in paths.iter().rev() {
-                let descendants = registry
-                    .nodes
-                    .values()
-                    .filter(|node| node.path != *path && node.path.starts_with(path))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if let Some(node) = registry.nodes.get_mut(path) {
-                    node.touched |= descendants.iter().any(|child| child.touched);
-                    node.dirty |= descendants.iter().any(|child| child.dirty);
-                    node.empty = descendants
-                        .iter()
-                        .filter(|child| {
-                            matches!(child.kind, FormNodeKind::Field | FormNodeKind::List)
-                        })
-                        .all(|child| child.empty);
-                    node.validating |= descendants.iter().any(|child| child.validating);
-                    let mut errors = node.parse_errors.clone();
-                    errors.extend(node.errors.clone());
-                    let mut submit_errors = node.submit_errors.clone();
-                    for child in descendants {
-                        errors.extend(child.parse_errors);
-                        errors.extend(child.errors);
-                        submit_errors.extend(child.submit_errors);
+            for id in registry.ids().into_iter().rev() {
+                let mut below = Below::default();
+                let mut empty = true;
+                for (_, child) in registry.below(&id) {
+                    below.touched |= child.touched;
+                    below.dirty |= child.dirty;
+                    below.validating |= child.validating;
+                    below.invalid |= !child.parse_errors.is_empty() || !child.errors.is_empty();
+                    if matches!(child.kind, FormNodeKind::Field | FormNodeKind::List) {
+                        empty &= child.empty;
                     }
-                    let self_invalid = !node.parse_errors.is_empty()
-                        || !node.errors.is_empty()
-                        || !node.submit_errors.is_empty();
-                    node.validity = if node.validating {
-                        Validity::Validating
-                    } else if self_invalid {
-                        Validity::Invalid
-                    } else if node.validity == Validity::NotValidated {
-                        Validity::NotValidated
-                    } else {
-                        Validity::Valid
-                    };
-                    if !errors.is_empty() {
-                        node.validity = Validity::Invalid;
+                }
+                let (mut errors, mut submit_errors) = (Vec::new(), Vec::new());
+                if id.is_root() {
+                    for (_, node) in registry.by_path(&id) {
+                        errors.extend(node.parse_errors.iter().chain(&node.errors).cloned());
+                        submit_errors.extend(node.submit_errors.iter().cloned());
                     }
-                    if node.path.is_root() {
+                }
+                if let Some(node) = registry.get_mut(&id) {
+                    node.below = below;
+                    node.empty = empty;
+                    if id.is_root() {
                         next_meta = Some(FormMeta {
-                            touched: node.touched,
-                            dirty: node.dirty,
+                            touched: node.is_touched(),
+                            dirty: node.is_dirty(),
                             empty: node.empty,
-                            validating: node.validating,
-                            validity: node.validity,
+                            validating: node.is_validating(),
+                            validity: node.current_validity(),
                             errors,
                             submit_errors,
                             submitting: previous_meta.submitting,
@@ -399,27 +399,30 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         }
     }
 
-    pub(crate) async fn validate_path(
+    pub(crate) async fn validate_node(
         &self,
-        path: FieldPath,
+        id: &NodeId,
         phase: ValidationPhase,
     ) -> std::result::Result<(), Vec<FormError>> {
-        let validators = {
+        let (checked, validators) = {
             let registry = self.state.registry.peek();
-            registry
-                .nodes
-                .iter()
-                .filter(|(node_path, _)| node_path.starts_with(&path))
-                .flat_map(|(_, node)| node.validators.clone())
-                .collect::<Vec<_>>()
+            let checked = registry
+                .within(id)
+                .map(|(node, _)| node.clone())
+                .collect::<Vec<_>>();
+            let validators = registry
+                .by_path(id)
+                .into_iter()
+                .flat_map(|(node, state)| {
+                    let validators = state.validators.iter().cloned();
+                    validators.map(|validator| (node.clone(), validator))
+                })
+                .collect::<Vec<_>>();
+            (checked, validators)
         };
 
         self.with_registry(|registry| {
-            for node in registry
-                .nodes
-                .values_mut()
-                .filter(|node| node.path.starts_with(&path))
-            {
+            for node in registry.within_mut(id) {
                 node.validating = true;
                 node.validation_epoch += 1;
                 node.errors.clear();
@@ -427,18 +430,29 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         });
         self.recompute_all_meta();
 
-        let values = self.values();
-        let mut all_errors = Vec::new();
-        for validator in validators {
-            all_errors.extend(validator(phase, values.clone()).await);
+        let mut found = Vec::new();
+        let mut places = self.state.registry.peek().places();
+        for (node, validator) in validators {
+            {
+                let registry = self.state.registry.peek();
+                if registry.get(&node).is_none() {
+                    // It was removed while something else was checked.
+                    continue;
+                }
+                if !registry.is_current(&places) {
+                    places = registry.places();
+                }
+            }
+            // The paths in the result are those of now, whatever happens until it is there.
+            let errors = validator(phase, self).await;
+            found.extend(errors.into_iter().map(|error| places.locate(error)));
         }
 
-        self.with_registry(|registry| {
-            for node in registry
-                .nodes
-                .values_mut()
-                .filter(|node| node.path.starts_with(&path))
-            {
+        let mut all_errors = self.with_registry(|registry| {
+            for node in &checked {
+                let Some(node) = registry.get_mut(node) else {
+                    continue;
+                };
                 node.validating = false;
                 node.validity = if node.parse_errors.is_empty() {
                     Validity::Valid
@@ -447,23 +461,22 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
                 };
                 node.errors.clear();
             }
-            for error in &all_errors {
-                let error_path = error.path.clone().unwrap_or_else(|| path.clone());
-                let node_path = if registry.nodes.contains_key(&error_path) {
-                    error_path
-                } else {
-                    path.clone()
+            let mut errors = Vec::new();
+            for located in found {
+                let Some((node, error)) = registry.settle(located) else {
+                    continue;
                 };
-                if let Some(node) = registry.nodes.get_mut(&node_path) {
+                if let Some(node) = registry.get_mut(node.as_ref().unwrap_or(id)) {
                     node.errors.push(error.clone());
                     node.validity = Validity::Invalid;
                 }
+                errors.push(error);
             }
+            errors
         });
         self.recompute_all_meta();
 
-        let parse_errors = self.parse_errors_under(&path);
-        all_errors.extend(parse_errors);
+        all_errors.extend(self.parse_errors_under(id));
 
         if all_errors.is_empty() {
             Ok(())
@@ -472,20 +485,24 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         }
     }
 
-    pub(crate) fn apply_submit_errors(&self, err: &SubmitError) {
+    /// Show the errors of a submit whose values had the given places.
+    fn apply_submit_errors(&self, err: &SubmitError, places: &Places) {
         let errors = submit_errors(err);
         self.with_registry(|registry| {
-            for node in registry.nodes.values_mut() {
+            for node in registry.values_mut() {
                 node.submit_errors.clear();
             }
             for error in errors {
-                let path = error.path.clone().unwrap_or_else(FieldPath::root);
-                let node_path = if registry.nodes.contains_key(&path) {
-                    path
-                } else {
-                    FieldPath::root()
-                };
-                if let Some(node) = registry.nodes.get_mut(&node_path) {
+                let message = error.clone();
+                // An error about an item that is gone is still the reason why nothing was saved.
+                let (node, error) = registry.settle(places.locate(error)).unwrap_or((
+                    None,
+                    FormError {
+                        path: None,
+                        ..message
+                    },
+                ));
+                if let Some(node) = registry.get_mut(&node.unwrap_or_else(NodeId::root)) {
                     node.submit_errors.push(error);
                 }
             }
@@ -501,19 +518,20 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
             .iter()
             .cloned()
             .map(|validator| {
-                Rc::new(move |phase, values: T| {
+                Rc::new(move |phase, form: &FormRoot<T>| {
                     let validator = validator.clone();
+                    let values = form.values();
                     async move {
                         validator
                             .validate(FormValidationContext { phase, values })
                             .await
                     }
                     .boxed_local()
-                }) as crate::DynValidator<T>
+                }) as DynValidator<T>
             })
             .collect::<Vec<_>>();
         self.with_registry(|registry| {
-            if let Some(node) = registry.nodes.get_mut(&FieldPath::root()) {
+            if let Some(node) = registry.get_mut(&NodeId::root()) {
                 node.validators.extend(validators);
             }
         });
@@ -541,19 +559,13 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         set_signal_if_changed(self.state.initial_values, value);
     }
 
-    fn set_next_key(&self, value: u64) {
-        let mut next_key = self.state.next_key;
-        next_key.set(value);
-    }
-
-    fn parse_errors_under(&self, path: &FieldPath) -> Vec<FormError> {
+    fn parse_errors_under(&self, id: &NodeId) -> Vec<FormError> {
         self.state
             .registry
             .peek()
-            .nodes
-            .values()
-            .filter(|node| node.path.starts_with(path))
-            .flat_map(|node| node.parse_errors.clone())
+            .by_path(id)
+            .into_iter()
+            .flat_map(|(_, node)| node.parse_errors.clone())
             .collect()
     }
 
@@ -562,12 +574,11 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         let appliers = {
             let registry = self.state.registry.peek();
             let mut nodes = registry
-                .nodes
-                .iter()
-                .filter_map(|(path, node)| {
+                .within(&NodeId::root())
+                .filter_map(|(_, node)| {
                     node.current_value_applier
                         .clone()
-                        .map(|applier| (path.clone(), applier))
+                        .map(|applier| (node.path.clone(), applier))
                 })
                 .collect::<Vec<_>>();
             nodes.sort_by(|(left, _), (right, _)| {
@@ -584,6 +595,17 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         }
         values
     }
+}
+
+/// The next unused keys for list items.
+pub(crate) fn allocate_keys(mut next_key: Signal<u64>, count: usize) -> Vec<u64> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let start = *next_key.peek();
+    let end = start + count as u64;
+    next_key.set(end);
+    (start..end).collect()
 }
 
 fn submit_errors(err: &SubmitError) -> Vec<FormError> {

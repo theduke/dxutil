@@ -1,9 +1,17 @@
-use std::{any::Any, collections::BTreeMap, rc::Rc};
+use std::{
+    any::Any,
+    collections::BTreeMap,
+    ops::Bound::{Excluded, Included, Unbounded},
+    rc::Rc,
+};
 
 use dioxus::prelude::*;
 use futures::future::LocalBoxFuture;
 
-use crate::{FieldMeta, FieldPath, FormError, ListMeta, ScopeMeta, ValidationPhase, Validity};
+use crate::{
+    FieldMeta, FieldPath, FormError, FormRoot, ListMeta, LocatedError, NodeId, Places, ScopeMeta,
+    ValidationPhase, Validity,
+};
 
 pub type ListItemKey = u64;
 
@@ -16,12 +24,66 @@ pub enum FormNodeKind {
 }
 
 pub(crate) type DynValidator<Root> =
-    Rc<dyn Fn(ValidationPhase, Root) -> LocalBoxFuture<'static, Vec<FormError>>>;
+    Rc<dyn Fn(ValidationPhase, &FormRoot<Root>) -> LocalBoxFuture<'static, Vec<FormError>>>;
 pub(crate) type ValueApplier<Root> = Rc<dyn Fn(&mut Root)>;
-pub(crate) type ValueRefresher<Root> = Rc<dyn Fn(&Root)>;
+/// Takes the value from the parent again and says whether it was another one. What is typed but
+/// not saved yet only stays with an unchanged value, and not at all with [`Refresh::Reset`].
+pub(crate) type ValueRefresher<Root> = Rc<dyn Fn(&Root, Refresh) -> bool>;
+pub(crate) type InitialValueRefresher<Root> = Rc<dyn Fn(&Root)>;
+/// Whether a value differs from its initial one.
+pub(crate) type ChangeCheck = Rc<dyn Fn() -> bool>;
 
-pub(crate) struct FormNodeState<Root> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refresh {
+    Changed,
+    Reset,
+}
+
+/// The keys of a list's items, and those of the items it started with.
+#[derive(Clone, Copy)]
+pub(crate) struct ListKeys {
+    pub current: Signal<Vec<ListItemKey>>,
+    pub initial: Signal<Vec<ListItemKey>>,
+}
+
+/// The signals a node keeps for its handles. Their types are known to the handles only.
+#[derive(Default)]
+pub(crate) struct NodeSignals {
+    pub value: TypedSignal,
+    pub initial_value: TypedSignal,
+    pub draft: TypedSignal,
+    pub initial_draft: TypedSignal,
+}
+
+#[derive(Default)]
+pub(crate) struct TypedSignal(Option<Box<dyn Any>>);
+
+impl TypedSignal {
+    /// The signal of an earlier handle, or a new one with `value`.
+    pub fn ensure<Value: 'static>(&mut self, value: Value, owner: ScopeId) -> Signal<Value> {
+        let existing = self.0.as_ref().and_then(|signal| signal.downcast_ref());
+        if let Some(signal) = existing {
+            return *signal;
+        }
+        let signal = Signal::new_in_scope(value, owner);
+        self.0 = Some(Box::new(signal));
+        signal
+    }
+}
+
+/// What the nodes below a node add to its state. It is kept apart from the node's own state and
+/// computed anew each time, so that it goes away when the nodes below are reset.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Below {
+    pub touched: bool,
+    pub dirty: bool,
+    pub validating: bool,
+    pub invalid: bool,
+}
+
+pub(crate) struct FormNodeState<Root: Clone + PartialEq + 'static> {
     pub kind: FormNodeKind,
+    /// Where the node is now.
     pub path: FieldPath,
     pub touched: bool,
     pub focused: bool,
@@ -39,36 +101,14 @@ pub(crate) struct FormNodeState<Root> {
     pub scope_meta_signal: Signal<ScopeMeta>,
     pub list_meta_signal: Signal<ListMeta>,
     pub value_refresher: Option<ValueRefresher<Root>>,
-    pub initial_value_refresher: Option<ValueRefresher<Root>>,
+    pub initial_value_refresher: Option<InitialValueRefresher<Root>>,
+    pub signals: NodeSignals,
+    pub keys: Option<ListKeys>,
+    pub changed: Option<ChangeCheck>,
+    pub below: Below,
 }
 
-impl<Root> Clone for FormNodeState<Root> {
-    fn clone(&self) -> Self {
-        Self {
-            kind: self.kind,
-            path: self.path.clone(),
-            touched: self.touched,
-            focused: self.focused,
-            dirty: self.dirty,
-            empty: self.empty,
-            validating: self.validating,
-            validity: self.validity,
-            parse_errors: self.parse_errors.clone(),
-            errors: self.errors.clone(),
-            submit_errors: self.submit_errors.clone(),
-            validation_epoch: self.validation_epoch,
-            validators: self.validators.clone(),
-            current_value_applier: self.current_value_applier.clone(),
-            field_meta_signal: self.field_meta_signal,
-            scope_meta_signal: self.scope_meta_signal,
-            list_meta_signal: self.list_meta_signal,
-            value_refresher: self.value_refresher.clone(),
-            initial_value_refresher: self.initial_value_refresher.clone(),
-        }
-    }
-}
-
-impl<Root> FormNodeState<Root> {
+impl<Root: Clone + PartialEq + 'static> FormNodeState<Root> {
     pub fn new(kind: FormNodeKind, path: FieldPath, owner: ScopeId) -> Self {
         let state = Self {
             kind,
@@ -90,20 +130,77 @@ impl<Root> FormNodeState<Root> {
             list_meta_signal: Signal::new_in_scope(ListMeta::new(path), owner),
             value_refresher: None,
             initial_value_refresher: None,
+            signals: NodeSignals::default(),
+            keys: None,
+            changed: None,
+            below: Below::default(),
         };
         state.sync_meta_signals();
         state
     }
 
+    fn error_lists(&mut self) -> [&mut Vec<FormError>; 3] {
+        [
+            &mut self.parse_errors,
+            &mut self.errors,
+            &mut self.submit_errors,
+        ]
+    }
+
+    /// Forget what was done with the node since the form was opened, except its value.
+    pub fn clear_marks(&mut self) {
+        self.touched = false;
+        self.focused = false;
+        self.validating = false;
+        self.validity = Validity::NotValidated;
+        self.parse_errors.clear();
+        self.errors.clear();
+        self.submit_errors.clear();
+    }
+
+    /// Without what lies below: a text that is no value yet is a change, too.
+    pub fn refresh_dirty(&mut self) {
+        self.dirty =
+            !self.parse_errors.is_empty() || self.changed.as_ref().is_some_and(|changed| changed());
+    }
+
+    pub fn is_touched(&self) -> bool {
+        self.touched || self.below.touched
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty || self.below.dirty
+    }
+
+    pub fn is_validating(&self) -> bool {
+        self.validating || self.below.validating
+    }
+
+    pub fn current_validity(&self) -> Validity {
+        let invalid = self.below.invalid
+            || !self.parse_errors.is_empty()
+            || !self.errors.is_empty()
+            || !self.submit_errors.is_empty();
+        if self.is_validating() {
+            Validity::Validating
+        } else if invalid {
+            Validity::Invalid
+        } else if self.validity == Validity::NotValidated {
+            Validity::NotValidated
+        } else {
+            Validity::Valid
+        }
+    }
+
     pub fn field_meta(&self) -> FieldMeta {
         FieldMeta {
             path: self.path.clone(),
-            touched: self.touched,
+            touched: self.is_touched(),
             focused: self.focused,
-            dirty: self.dirty,
+            dirty: self.is_dirty(),
             empty: self.empty,
-            validating: self.validating,
-            validity: self.validity,
+            validating: self.is_validating(),
+            validity: self.current_validity(),
             errors: combined_errors(&self.parse_errors, &self.errors),
             submit_errors: self.submit_errors.clone(),
         }
@@ -112,11 +209,11 @@ impl<Root> FormNodeState<Root> {
     pub fn scope_meta(&self) -> ScopeMeta {
         ScopeMeta {
             path: self.path.clone(),
-            touched: self.touched,
-            dirty: self.dirty,
+            touched: self.is_touched(),
+            dirty: self.is_dirty(),
             empty: self.empty,
-            validating: self.validating,
-            validity: self.validity,
+            validating: self.is_validating(),
+            validity: self.current_validity(),
             errors: combined_errors(&self.parse_errors, &self.errors),
             submit_errors: self.submit_errors.clone(),
         }
@@ -125,11 +222,11 @@ impl<Root> FormNodeState<Root> {
     pub fn list_meta(&self) -> ListMeta {
         ListMeta {
             path: self.path.clone(),
-            touched: self.touched,
-            dirty: self.dirty,
+            touched: self.is_touched(),
+            dirty: self.is_dirty(),
             empty: self.empty,
-            validating: self.validating,
-            validity: self.validity,
+            validating: self.is_validating(),
+            validity: self.current_validity(),
             errors: combined_errors(&self.parse_errors, &self.errors),
             submit_errors: self.submit_errors.clone(),
         }
@@ -150,134 +247,204 @@ fn combined_errors(parse_errors: &[FormError], validation_errors: &[FormError]) 
         .collect()
 }
 
-pub(crate) struct FormRegistry<Root> {
-    pub nodes: BTreeMap<FieldPath, FormNodeState<Root>>,
-    pub list_keys: BTreeMap<FieldPath, Vec<ListItemKey>>,
-    value_signals: BTreeMap<FieldPath, Rc<dyn Any>>,
-    initial_value_signals: BTreeMap<FieldPath, Rc<dyn Any>>,
-    draft_signals: BTreeMap<FieldPath, Rc<dyn Any>>,
-    initial_draft_signals: BTreeMap<FieldPath, Rc<dyn Any>>,
-    list_key_signals: BTreeMap<FieldPath, Signal<Vec<ListItemKey>>>,
+/// Everything the form remembers, by the identity of what it belongs to.
+pub(crate) struct FormRegistry<Root: Clone + PartialEq + 'static> {
+    nodes: BTreeMap<NodeId, FormNodeState<Root>>,
+    /// Counts the changes that gave nodes another place.
+    version: u64,
 }
 
-impl<Root> Default for FormRegistry<Root> {
+impl<Root: Clone + PartialEq + 'static> Default for FormRegistry<Root> {
     fn default() -> Self {
         Self {
             nodes: BTreeMap::new(),
-            list_keys: BTreeMap::new(),
-            value_signals: BTreeMap::new(),
-            initial_value_signals: BTreeMap::new(),
-            draft_signals: BTreeMap::new(),
-            initial_draft_signals: BTreeMap::new(),
-            list_key_signals: BTreeMap::new(),
+            version: 0,
         }
     }
 }
 
-impl<Root> Clone for FormRegistry<Root> {
-    fn clone(&self) -> Self {
-        Self {
-            nodes: self.nodes.clone(),
-            list_keys: self.list_keys.clone(),
-            value_signals: self.value_signals.clone(),
-            initial_value_signals: self.initial_value_signals.clone(),
-            draft_signals: self.draft_signals.clone(),
-            initial_draft_signals: self.initial_draft_signals.clone(),
-            list_key_signals: self.list_key_signals.clone(),
+impl<Root: Clone + PartialEq + 'static> FormRegistry<Root> {
+    /// Let `f` set up the node `id`, which is added if it is new.
+    ///
+    /// A handle from before an item was removed gets a node of its own that nobody else sees.
+    /// Otherwise the form would check something that is no longer shown.
+    pub fn register<R>(
+        &mut self,
+        id: &NodeId,
+        kind: FormNodeKind,
+        path: &FieldPath,
+        owner: ScopeId,
+        f: impl FnOnce(&mut FormNodeState<Root>) -> R,
+    ) -> R {
+        let new = || FormNodeState::new(kind, path.clone(), owner);
+        if self.exists(id) {
+            f(self.nodes.entry(id.clone()).or_insert_with(new))
+        } else {
+            f(&mut new())
         }
     }
-}
 
-impl<Root> FormRegistry<Root> {
-    pub fn ensure_node(&mut self, kind: FormNodeKind, path: FieldPath, owner: ScopeId) {
+    /// Whether every item around `id` is still in its list.
+    fn exists(&self, id: &NodeId) -> bool {
+        id.enclosing_items().all(|(list, key)| {
+            self.nodes
+                .get(&list)
+                .and_then(|node| node.keys)
+                .is_some_and(|keys| keys.current.peek().contains(&key))
+        })
+    }
+
+    pub fn get(&self, id: &NodeId) -> Option<&FormNodeState<Root>> {
+        self.nodes.get(id)
+    }
+
+    pub fn get_mut(&mut self, id: &NodeId) -> Option<&mut FormNodeState<Root>> {
+        self.nodes.get_mut(id)
+    }
+
+    pub fn ids(&self) -> Vec<NodeId> {
+        self.nodes.keys().cloned().collect()
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut FormNodeState<Root>> {
+        self.nodes.values_mut()
+    }
+
+    /// The node `id` and everything below it, parents before their children.
+    pub fn within(&self, id: &NodeId) -> impl Iterator<Item = (&NodeId, &FormNodeState<Root>)> {
         self.nodes
-            .entry(path.clone())
-            .or_insert_with(|| FormNodeState::new(kind, path, owner));
+            .range((Included(id), Unbounded))
+            .take_while(move |(node, _)| node.is_within(id))
     }
 
-    pub fn ensure_value_signal<Value>(
-        &mut self,
-        path: &FieldPath,
-        value: Value,
-        owner: ScopeId,
-    ) -> Signal<Value>
-    where
-        Value: Clone + PartialEq + 'static,
-    {
-        ensure_typed_signal(&mut self.value_signals, path, value, owner)
-    }
-
-    pub fn ensure_initial_value_signal<Value>(
-        &mut self,
-        path: &FieldPath,
-        value: Value,
-        owner: ScopeId,
-    ) -> Signal<Value>
-    where
-        Value: Clone + PartialEq + 'static,
-    {
-        ensure_typed_signal(&mut self.initial_value_signals, path, value, owner)
-    }
-
-    pub fn ensure_draft_signal<Draft>(
-        &mut self,
-        path: &FieldPath,
-        value: Draft,
-        owner: ScopeId,
-    ) -> Signal<Draft>
-    where
-        Draft: Clone + PartialEq + 'static,
-    {
-        ensure_typed_signal(&mut self.draft_signals, path, value, owner)
-    }
-
-    pub fn ensure_initial_draft_signal<Draft>(
-        &mut self,
-        path: &FieldPath,
-        value: Draft,
-        owner: ScopeId,
-    ) -> Signal<Draft>
-    where
-        Draft: Clone + PartialEq + 'static,
-    {
-        ensure_typed_signal(&mut self.initial_draft_signals, path, value, owner)
-    }
-
-    pub fn ensure_list_key_signal(
-        &mut self,
-        path: &FieldPath,
-        keys: Vec<ListItemKey>,
-        owner: ScopeId,
-    ) -> Signal<Vec<ListItemKey>> {
-        *self
-            .list_key_signals
-            .entry(path.clone())
-            .or_insert_with(|| Signal::new_in_scope(keys, owner))
-    }
-
-    pub fn remove_descendants(&mut self, path: &FieldPath) {
+    pub fn within_mut(&mut self, id: &NodeId) -> impl Iterator<Item = &mut FormNodeState<Root>> {
         self.nodes
-            .retain(|node_path, _| !node_path.starts_with(path));
-        self.list_keys
-            .retain(|list_path, _| !list_path.starts_with(path));
-        self.value_signals
-            .retain(|node_path, _| !node_path.starts_with(path));
-        self.initial_value_signals
-            .retain(|node_path, _| !node_path.starts_with(path));
-        self.draft_signals
-            .retain(|node_path, _| !node_path.starts_with(path));
-        self.initial_draft_signals
-            .retain(|node_path, _| !node_path.starts_with(path));
-        self.list_key_signals
-            .retain(|list_path, _| !list_path.starts_with(path));
+            .range_mut((Included(id), Unbounded))
+            .take_while(move |(node, _)| node.is_within(id))
+            .map(|(_, node)| node)
     }
 
-    pub fn clear_errors_under(&mut self, path: &FieldPath, submit: bool) {
-        for node in self
+    /// Everything below the node `id`, parents before their children.
+    pub fn below(&self, id: &NodeId) -> impl Iterator<Item = (&NodeId, &FormNodeState<Root>)> {
+        self.nodes
+            .range((Excluded(id), Unbounded))
+            .take_while(move |(node, _)| node.is_within(id))
+    }
+
+    /// The node `id` and everything below it, sorted by where it is now.
+    pub fn by_path(&self, id: &NodeId) -> Vec<(&NodeId, &FormNodeState<Root>)> {
+        let mut nodes = self.within(id).collect::<Vec<_>>();
+        nodes.sort_by(|(_, left), (_, right)| left.path.cmp(&right.path));
+        nodes
+    }
+
+    /// Forget everything registered at `id` and below.
+    pub fn remove(&mut self, id: &NodeId) {
+        self.nodes.retain(|node, _| !node.is_within(id));
+    }
+
+    pub fn places(&self) -> Places {
+        let nodes = self.nodes.iter().map(|(id, node)| (&node.path, id));
+        Places::new(nodes, self.version)
+    }
+
+    pub fn is_current(&self, places: &Places) -> bool {
+        places.version == self.version
+    }
+
+    /// The error with the present path of its node, and the node if the path names one exactly.
+    /// `None` if the node is gone.
+    pub fn settle(&self, located: LocatedError) -> Option<(Option<NodeId>, FormError)> {
+        let LocatedError { mut error, node } = located;
+        let Some((id, rest)) = node else {
+            return Some((None, error));
+        };
+        let path = &self.nodes.get(&id)?.path;
+        error.path = Some(FieldPath::new(format!("{path}{rest}")));
+        Some((rest.is_empty().then_some(id), error))
+    }
+
+    /// Give the list `id` the items `keys`. An item that was there before keeps everything that
+    /// belongs to it in its new place, and an item that is gone takes it along.
+    pub fn set_items(&mut self, id: &NodeId, keys: &[ListItemKey], owner: ScopeId) {
+        let Some((list_keys, list_path)) = self
             .nodes
-            .values_mut()
-            .filter(|node| node.path.starts_with(path))
-        {
+            .get(id)
+            .and_then(|node| Some((node.keys?, node.path.clone())))
+        else {
+            return;
+        };
+        let mut current = list_keys.current;
+        if *current.peek() == keys {
+            return;
+        }
+        let before = self.places();
+        let previous = std::mem::replace(&mut *current.write(), keys.to_vec());
+        let previous = previous
+            .into_iter()
+            .enumerate()
+            .map(|(index, key)| (key, list_path.index(index)))
+            .collect::<BTreeMap<_, _>>();
+        let now = keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (*key, list_path.index(index)))
+            .collect::<BTreeMap<_, _>>();
+        self.nodes
+            .retain(|node, _| node.item_of(id).is_none_or(|item| now.contains_key(&item)));
+        self.version += 1;
+        for (node, state) in &mut self.nodes {
+            let Some(item) = node.item_of(id) else {
+                continue;
+            };
+            if let (Some(previous), Some(now)) = (previous.get(&item), now.get(&item)) {
+                let rest = &state.path.as_str()[previous.as_str().len()..];
+                state.path = FieldPath::new(format!("{now}{rest}"));
+            }
+        }
+        self.add_item_nodes(id, owner);
+        self.update_error_paths(&before);
+    }
+
+    /// Items are known before they are drawn, so that errors can be about them.
+    pub fn add_item_nodes(&mut self, id: &NodeId, owner: ScopeId) {
+        let Some((keys, path)) = self
+            .nodes
+            .get(id)
+            .and_then(|node| Some((node.keys?.current.peek().clone(), node.path.clone())))
+        else {
+            return;
+        };
+        for (index, key) in keys.into_iter().enumerate() {
+            self.nodes.entry(id.item(key)).or_insert_with(|| {
+                FormNodeState::new(FormNodeKind::ListItem, path.index(index), owner)
+            });
+        }
+    }
+
+    /// Errors also name the place of what they are about.
+    fn update_error_paths(&mut self, before: &Places) {
+        for id in self.ids() {
+            let Some(node) = self.nodes.get_mut(&id) else {
+                continue;
+            };
+            let current = node.error_lists().map(std::mem::take).map(|errors| {
+                errors
+                    .into_iter()
+                    .filter_map(|error| self.settle(before.locate(error)))
+                    .map(|(_, error)| error)
+                    .collect::<Vec<_>>()
+            });
+            if let Some(node) = self.nodes.get_mut(&id) {
+                for (errors, current) in node.error_lists().into_iter().zip(current) {
+                    *errors = current;
+                }
+            }
+        }
+    }
+
+    pub fn clear_errors_under(&mut self, id: &NodeId, submit: bool) {
+        for node in self.within_mut(id) {
             if submit {
                 node.submit_errors.clear();
             } else {
@@ -291,12 +458,8 @@ impl<Root> FormRegistry<Root> {
         }
     }
 
-    pub fn touch_under(&mut self, path: &FieldPath) {
-        for node in self
-            .nodes
-            .values_mut()
-            .filter(|node| node.path.starts_with(path))
-        {
+    pub fn touch_under(&mut self, id: &NodeId) {
+        for node in self.within_mut(id) {
             node.touched = true;
             node.sync_meta_signals();
         }
@@ -311,24 +474,4 @@ where
         let mut signal = signal;
         signal.set(value);
     }
-}
-
-fn ensure_typed_signal<Value>(
-    signals: &mut BTreeMap<FieldPath, Rc<dyn Any>>,
-    path: &FieldPath,
-    value: Value,
-    owner: ScopeId,
-) -> Signal<Value>
-where
-    Value: Clone + PartialEq + 'static,
-{
-    if let Some(existing) = signals.get(path)
-        && let Ok(signal) = existing.clone().downcast::<Signal<Value>>()
-    {
-        return *signal;
-    }
-
-    let signal = Signal::new_in_scope(value, owner);
-    signals.insert(path.clone(), Rc::new(signal));
-    signal
 }

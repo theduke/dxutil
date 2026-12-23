@@ -82,12 +82,8 @@ where
             move |event: FormEvent| match Value::from_input_value(&event.value()) {
                 Ok(value) => field.set_value(value),
                 Err(error) => {
-                    field.root.with_registry(|registry| {
-                        if let Some(node) = registry.nodes.get_mut(&field.path) {
-                            node.errors = vec![error.at_path(&field.path)];
-                        }
-                    });
-                    field.root.recompute_all_meta();
+                    field.edit_node(|node| node.errors = vec![error.at_path(&node.path)]);
+                    field.form().recompute_all_meta();
                 }
             },
         )

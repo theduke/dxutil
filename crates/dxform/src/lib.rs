@@ -4,6 +4,7 @@ pub mod error;
 pub mod field;
 pub mod form;
 pub mod html;
+mod identity;
 pub mod list;
 pub mod path;
 pub mod prelude;
@@ -24,4 +25,5 @@ pub use state::*;
 pub use submission::*;
 pub use validation::*;
 
+pub(crate) use identity::*;
 pub(crate) use tree::*;

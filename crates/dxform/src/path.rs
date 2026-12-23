@@ -47,6 +47,14 @@ impl FieldPath {
                 .strip_prefix(prefix.as_str())
                 .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
     }
+
+    /// This path and those of everything around it, from the inside out.
+    pub(crate) fn and_above(&self) -> impl Iterator<Item = FieldPath> {
+        std::iter::successors(Some(self.0.as_str()), |path| {
+            (!path.is_empty()).then(|| &path[..path.rfind(['.', '[']).unwrap_or(0)])
+        })
+        .map(Self::new)
+    }
 }
 
 impl fmt::Display for FieldPath {
@@ -88,5 +96,22 @@ mod tests {
         assert!(FieldPath::new("person.hobbies[0].name").starts_with(&prefix));
         assert!(FieldPath::new("person.hobbies.title").starts_with(&prefix));
         assert!(!FieldPath::new("person.hobbies_extra").starts_with(&prefix));
+    }
+
+    #[test]
+    fn a_path_lies_in_everything_around_it() {
+        for (path, expected) in [
+            (
+                "a.list[12].name",
+                vec!["a.list[12].name", "a.list[12]", "a.list", "a", ""],
+            ),
+            ("", vec![""]),
+        ] {
+            let around = FieldPath::new(path)
+                .and_above()
+                .map(|path| path.to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(around, expected);
+        }
     }
 }

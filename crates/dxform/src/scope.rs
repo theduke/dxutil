@@ -4,8 +4,8 @@ use dioxus::prelude::*;
 use futures::FutureExt;
 
 use crate::{
-    DynValidator, FieldHandle, FieldPath, FieldSpec, FormNodeKind, FormNodeState, FormRoot,
-    ListHandle, ListSpec, ScopeMeta, ScopeValidationContext, ScopeValidator, ValidationPhase,
+    DynValidator, FieldHandle, FieldPath, FieldSpec, FormNodeKind, FormRoot, ListHandle, ListSpec,
+    NodeId, Refresh, ScopeMeta, ScopeValidationContext, ScopeValidator, ValidationPhase,
     ValidationStrategy, set_signal_if_changed,
 };
 
@@ -74,6 +74,8 @@ where
     T: Clone + PartialEq + 'static,
 {
     pub(crate) root: FormRoot<Root>,
+    pub(crate) id: NodeId,
+    /// Where the scope was when the handle was made.
     pub(crate) path: FieldPath,
     pub(crate) get: Getter<Root, T>,
     pub(crate) set: Setter<Root, T>,
@@ -93,6 +95,7 @@ where
     fn clone(&self) -> Self {
         Self {
             root: self.root.clone(),
+            id: self.id.clone(),
             path: self.path.clone(),
             get: self.get.clone(),
             set: self.set.clone(),
@@ -112,7 +115,11 @@ where
     T: Clone + PartialEq + 'static,
 {
     fn eq(&self, other: &Self) -> bool {
-        self.root == other.root && self.path == other.path
+        // Components are drawn again if the scope has another place, or was registered anew.
+        self.root == other.root
+            && self.id == other.id
+            && self.path == other.path
+            && self.value_signal == other.value_signal
     }
 }
 
@@ -123,6 +130,7 @@ where
 {
     pub(crate) fn new(
         root: FormRoot<Root>,
+        id: NodeId,
         path: FieldPath,
         get: Getter<Root, T>,
         set: Setter<Root, T>,
@@ -133,6 +141,7 @@ where
         let pure_set = set.clone();
         Self::new_with_accessors(
             root,
+            id,
             path,
             FormAccessors {
                 get,
@@ -147,6 +156,7 @@ where
 
     pub(crate) fn new_with_accessors(
         root: FormRoot<Root>,
+        id: NodeId,
         path: FieldPath,
         params: FormAccessors<Root, T>,
     ) -> Self {
@@ -163,35 +173,39 @@ where
         let initial = initial_get(&root.state.initial_values.peek());
         let owner = root.state.owner;
         let (value_signal, initial_value_signal, meta_signal) = root.with_registry(|registry| {
-            let value_signal = registry.ensure_value_signal(&path, current.clone(), owner);
-            let initial_value_signal =
-                registry.ensure_initial_value_signal(&path, initial.clone(), owner);
-            let node = registry
-                .nodes
-                .entry(path.clone())
-                .or_insert_with(|| FormNodeState::new(FormNodeKind::Scope, path.clone(), owner));
-            node.current_value_applier = Some({
-                let pure_set = pure_set.clone();
-                Rc::new(move |root: &mut Root| {
-                    pure_set(root, value_signal.peek().clone());
-                })
-            });
-            node.value_refresher = Some({
-                let get = get.clone();
-                Rc::new(move |root: &Root| {
-                    set_signal_if_changed(value_signal, get(root));
-                })
-            });
-            node.initial_value_refresher = Some({
-                let initial_get = initial_get.clone();
-                Rc::new(move |root: &Root| {
-                    set_signal_if_changed(initial_value_signal, initial_get(root));
-                })
-            });
-            (value_signal, initial_value_signal, node.scope_meta_signal)
+            registry.register(&id, FormNodeKind::Scope, &path, owner, |node| {
+                let value_signal = node.signals.value.ensure(current, owner);
+                let initial_value_signal = node.signals.initial_value.ensure(initial, owner);
+                node.current_value_applier = Some({
+                    let pure_set = pure_set.clone();
+                    Rc::new(move |root: &mut Root| {
+                        pure_set(root, value_signal.peek().clone());
+                    })
+                });
+                node.value_refresher = Some({
+                    let get = get.clone();
+                    Rc::new(move |root: &Root, _| {
+                        let value = get(root);
+                        let replaced = *value_signal.peek() != value;
+                        set_signal_if_changed(value_signal, value);
+                        replaced
+                    })
+                });
+                node.changed = Some(Rc::new(move || {
+                    *value_signal.peek() != *initial_value_signal.peek()
+                }));
+                node.initial_value_refresher = Some({
+                    let initial_get = initial_get.clone();
+                    Rc::new(move |root: &Root| {
+                        set_signal_if_changed(initial_value_signal, initial_get(root));
+                    })
+                });
+                (value_signal, initial_value_signal, node.scope_meta_signal)
+            })
         });
         let scope = Self {
             root,
+            id,
             path,
             get,
             set,
@@ -206,8 +220,9 @@ where
         scope
     }
 
+    /// Where the scope is now.
     pub fn path(&self) -> FieldPath {
-        self.path.clone()
+        self.root.path_of(&self.id, &self.path)
     }
 
     pub fn value(&self) -> T {
@@ -224,9 +239,8 @@ where
     /// Unregister a dynamic child and its descendants before removing its value.
     /// This also removes stale validation errors and submit-time value appliers.
     pub fn unregister_field(&self, name: &str) {
-        let path = self.path.child(name);
-        self.root
-            .with_registry(|registry| registry.remove_descendants(&path));
+        let id = self.id.child(name);
+        self.root.with_registry(|registry| registry.remove(&id));
         self.root.recompute_all_meta();
     }
 
@@ -248,19 +262,10 @@ where
 
     pub fn reset(&self) {
         let initial = self.initial_value_signal.peek().clone();
-        self.set_value(initial);
+        self.replace_value(initial, Refresh::Reset);
         self.root.with_registry(|registry| {
-            for node in registry
-                .nodes
-                .values_mut()
-                .filter(|node| node.path.starts_with(&self.path))
-            {
-                node.touched = false;
-                node.focused = false;
-                node.validating = false;
-                node.parse_errors.clear();
-                node.errors.clear();
-                node.submit_errors.clear();
+            for node in registry.within_mut(&self.id) {
+                node.clear_marks();
             }
         });
         self.root.recompute_all_meta();
@@ -268,25 +273,25 @@ where
 
     pub fn touch_all(&self) {
         self.root
-            .with_registry(|registry| registry.touch_under(&self.path));
+            .with_registry(|registry| registry.touch_under(&self.id));
         self.root.recompute_all_meta();
     }
 
     pub fn clear_errors(&self) {
         self.root
-            .with_registry(|registry| registry.clear_errors_under(&self.path, false));
+            .with_registry(|registry| registry.clear_errors_under(&self.id, false));
         self.root.recompute_all_meta();
     }
 
     pub fn clear_submit_errors(&self) {
         self.root
-            .with_registry(|registry| registry.clear_errors_under(&self.path, true));
+            .with_registry(|registry| registry.clear_errors_under(&self.id, true));
         self.root.recompute_all_meta();
     }
 
     pub async fn validate(&self) -> std::result::Result<(), Vec<crate::FormError>> {
         self.root
-            .validate_path(self.path.clone(), ValidationPhase::Manual)
+            .validate_node(&self.id, ValidationPhase::Manual)
             .await
     }
 
@@ -294,7 +299,8 @@ where
     where
         Child: Clone + PartialEq + 'static,
     {
-        let path = self.path.child(&spec.name);
+        let id = self.id.child(&spec.name);
+        let path = self.path().child(&spec.name);
         let parent_value_signal_for_child = self.value_signal;
         let parent_initial_value_signal_for_child = self.initial_value_signal;
         let parent_value_signal_for_set = self.value_signal;
@@ -335,11 +341,11 @@ where
             .into_iter()
             .map(|validator| {
                 let get = get.clone();
-                let path = path.clone();
-                Rc::new(move |phase, root: Root| {
+                let (id, path) = (id.clone(), path.clone());
+                Rc::new(move |phase, form: &FormRoot<Root>| {
                     let validator = validator.clone();
-                    let path = path.clone();
-                    let value = get(&root);
+                    let path = form.path_of(&id, &path);
+                    let value = get(&form.state.values.peek());
                     async move {
                         validator
                             .validate(ScopeValidationContext { phase, path, value })
@@ -350,13 +356,14 @@ where
             })
             .collect::<Vec<_>>();
         self.root.with_registry(|registry| {
-            let node = registry.nodes.entry(path.clone()).or_insert_with(|| {
-                FormNodeState::new(FormNodeKind::Scope, path.clone(), self.root.state.owner)
+            let owner = self.root.state.owner;
+            registry.register(&id, FormNodeKind::Scope, &path, owner, |node| {
+                node.validators = validators;
             });
-            node.validators = validators;
         });
         FormScope::new_with_accessors(
             self.root.clone(),
+            id,
             path,
             FormAccessors {
                 get,
@@ -388,33 +395,37 @@ where
     }
 
     pub(crate) fn set_value(&self, value: T) {
-        let set = self.set.clone();
-        set_signal_if_changed(self.value_signal, value.clone());
-        self.root
-            .mutate_values_at(self.path.clone(), move |root| set(root, value));
+        self.replace_value(value, Refresh::Changed);
         self.refresh_node_state();
     }
 
-    pub(crate) fn refresh_node_state(&self) {
+    /// Make `value` the scope's value in the form and in what is registered in the scope. What is
+    /// inside would otherwise write its old value back when the values are collected.
+    fn replace_value(&self, value: T, refresh: Refresh) {
+        let changed = *self.value_signal.peek() != value;
+        let set = self.set.clone();
+        set_signal_if_changed(self.value_signal, value.clone());
+        self.root.mutate_values(move |root| set(root, value));
+        // This may be the scope of a field, which also has a text. The root has no parent to
+        // take its value from.
+        let itself = (changed || refresh == Refresh::Reset) && !self.id.is_root();
+        self.root
+            .refresh_value_signals(&self.id, itself.then_some(Refresh::Reset), refresh);
+    }
+
+    fn refresh_node_state(&self) {
         self.refresh_node_state_local();
         self.root.recompute_all_meta();
     }
 
     fn refresh_node_state_local(&self) {
-        let current = self.value_signal.peek().clone();
-        let initial = self.initial_value_signal.peek().clone();
-        let empty = (self.is_empty)(&current);
+        let empty = (self.is_empty)(&self.value_signal.peek());
         self.root.with_registry(|registry| {
-            let node = registry.nodes.entry(self.path.clone()).or_insert_with(|| {
-                FormNodeState::new(
-                    FormNodeKind::Scope,
-                    self.path.clone(),
-                    self.root.state.owner,
-                )
-            });
-            node.dirty = current != initial;
-            node.empty = empty;
-            node.sync_meta_signals();
+            if let Some(node) = registry.get_mut(&self.id) {
+                node.refresh_dirty();
+                node.empty = empty;
+                node.sync_meta_signals();
+            }
         });
     }
 }
