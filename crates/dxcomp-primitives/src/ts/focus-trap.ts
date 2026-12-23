@@ -42,7 +42,13 @@ class FocusTrap {
     );
     this.focusNext();
     this.container.addEventListener("keydown", (event) => {
-      if (event.key === "Tab") {
+      // An editor inside may have used the key, for example to indent.
+      if (event.key === "Tab" && !event.defaultPrevented) {
+        // The focus may have moved by pointer or by script since the last Tab.
+        const focused = document.activeElement;
+        if (focused && this.container.contains(focused)) {
+          this.nodeWalker.currentNode = focused;
+        }
         if (event.shiftKey) {
           this.focusPrevious();
         } else {
