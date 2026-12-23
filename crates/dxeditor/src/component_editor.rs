@@ -609,6 +609,13 @@ pub fn ComponentEditor(
             }
         },
     ));
+    // Applications learn of blocks they can offer while the editor is open.
+    let inserts_handle = handle.clone();
+    use_effect(use_reactive((&catalog,), move |(catalog,)| {
+        if let Some(engine) = inserts_handle.engine() {
+            engine.borrow_mut().set_inserts(&catalog);
+        }
+    }));
     let options_handle = handle.clone();
     let has_entity_links = entity_links.is_some() || host_entity_picker;
     use_effect(use_reactive(

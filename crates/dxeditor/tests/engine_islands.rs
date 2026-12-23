@@ -690,3 +690,32 @@ fn entries_that_would_insert_an_invalid_block_are_refused() {
     assert!(catalog.update_block("widget", with_entry(true)).is_err());
     catalog.update_block("widget", with_entry(false)).unwrap();
 }
+
+#[test]
+fn an_open_editor_follows_the_entries_of_its_kinds() {
+    let offered = |e: &EditorEngine| {
+        let items = e.slash_items("chart");
+        let ids = items.into_iter().map(|item| item.id);
+        ids.filter(|id| id.starts_with("widget/"))
+            .collect::<Vec<_>>()
+    };
+    let mut e = engine(&catalog(), vec![model::paragraph()]);
+    assert_eq!(offered(&e), ["widget/chart"]);
+
+    let mut more = catalog();
+    let line = entry("line", "Line chart", json!({"summary": "line"}));
+    more.update_block("widget", |spec| spec.inserts.push(line))
+        .unwrap();
+    e.set_inserts(&more);
+    assert_eq!(offered(&e), ["widget/chart", "widget/line"]);
+    e.handle(EngineInput::InsertText {
+        text: "/line".into(),
+    });
+    e.run(Command::AcceptSuggestion);
+    let added = &islands(&e, "widget")[0].content[0];
+    assert_eq!(added.attrs["summary"], "line");
+
+    // Without the kind, the block above would not be valid any more.
+    e.set_inserts(&EditorCatalog::block_document());
+    assert_eq!(offered(&e), ["widget/chart", "widget/line"]);
+}

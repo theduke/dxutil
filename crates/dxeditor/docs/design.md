@@ -137,7 +137,8 @@ catalog.register_block(spec)?;
 - `ComponentSpec::inserts` are slash menu entries with initial attributes, so one
   kind can offer several. Kinds that take children can also start with some. An
   entry that would insert an invalid block is refused when it is registered.
-  Icons are built-in names or `path:` followed by SVG path data.
+  Icons are built-in names or `path:` followed by SVG path data. An open editor
+  follows the entries of its `catalog` as long as the kinds stay the same.
 - `ClipboardPolicy::TextOnly` copies an island as text. Otherwise editors whose
   catalogs admit the same documents exchange it unchanged; labels and insert
   entries may differ. `plain_text` is what other applications get.

@@ -369,6 +369,23 @@ impl EditorEngine {
         self.options.read_only = read_only;
         self.finish_outputs(Vec::new())
     }
+    /// Takes over what the slash menu offers from a catalog that admits the
+    /// same documents. Another catalog changes nothing, as the document may not
+    /// fit it.
+    pub fn set_inserts(&mut self, catalog: &EditorCatalog) {
+        let mut specs = catalog.component_specs().specs();
+        let unchanged = specs.all(|spec| {
+            let own = self.schema.kinds.get(&spec.id.0);
+            own.is_some_and(|own| own.insert == spec.insert && own.inserts == spec.inserts)
+        });
+        if unchanged {
+            return;
+        }
+        let schema = EditingSchema::new(catalog);
+        if schema.fingerprint == self.schema.fingerprint {
+            self.schema = schema;
+        }
+    }
     pub fn ui_state(&self) -> EditorUiState {
         EditorUiState::derive(self)
     }
