@@ -405,6 +405,11 @@ fn suggestions_match_corpus_and_dismiss_until_query_changes() {
     e.run(Command::DismissSuggestion);
     e.handle(EngineInput::SelectionChanged(e.selection().clone()));
     assert!(e.suggestion().active.is_none());
+    let caret = e.selection().clone();
+    e.run(Command::SelectBlocks);
+    assert!(e.selection().text_range().is_none());
+    e.run(Command::SetSelection(caret));
+    assert!(e.suggestion().active.is_none());
     type_text(&mut e, "h");
     assert!(e.suggestion().active.is_some());
 }

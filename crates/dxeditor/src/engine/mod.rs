@@ -1452,9 +1452,16 @@ impl EditorEngine {
         } else {
             None
         };
-        if self.suggestion.update(next)
-            && let Some(matched) = self.suggestion.active.clone()
-        {
+        // While whole blocks are selected, a menu that was dismissed is not forgotten.
+        let opened = if next.is_none() && self.selection.text_range().is_none() {
+            if self.suggestion.active.is_some() {
+                self.suggestion.close();
+            }
+            false
+        } else {
+            self.suggestion.update(next)
+        };
+        if opened && let Some(matched) = self.suggestion.active.clone() {
             if matched.trigger == "/" && self.profile != Profile::Composer {
                 let items = self.slash_items(&matched.query);
                 // "No results" shows for a couple of characters past the last
