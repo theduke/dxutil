@@ -92,13 +92,22 @@ pub(crate) fn column_after(
         return Some(column + new.len() - old.len());
     }
     let changed = start..new.len() - kept;
-    // The one it has most cells in common with, else the one in its place.
-    let alike = |index: &usize| {
-        let cells = old[column].iter().zip(&new[*index]);
+    // Columns with most cells in common belong together, others by their place.
+    let mut pairs: Vec<_> = (start..old.len() - kept)
+        .flat_map(|before| changed.clone().map(move |now| (before, now)))
+        .collect();
+    pairs.sort_by_key(|(before, now)| {
+        let cells = old[*before].iter().zip(&new[*now]);
         let same = cells.filter(|(old, new)| old == new && !old.is_empty());
-        (same.count(), std::cmp::Reverse(index.abs_diff(column)))
-    };
-    changed.max_by_key(alike)
+        (std::cmp::Reverse(same.count()), before.abs_diff(*now))
+    });
+    while let Some(&(before, now)) = pairs.first() {
+        if before == column {
+            return Some(now);
+        }
+        pairs.retain(|pair| pair.0 != before && pair.1 != now);
+    }
+    None
 }
 
 fn header(table: &ComponentNode, row: usize, column: usize) -> bool {

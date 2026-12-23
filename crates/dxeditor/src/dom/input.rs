@@ -219,6 +219,11 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                 return;
             }
             host.borrow_mut().last_composition = dxutil::time::now_ms();
+            // Drawn anew below, also when the text and the caret went elsewhere.
+            let composed = host.borrow().composing.as_ref().and_then(|container| {
+                let host = host.borrow();
+                crate::engine::commands::blocks::owner(&host.engine.borrow(), container)
+            });
             let taken_over = read_back(host);
             host.borrow_mut().composing = None;
             if !taken_over {
@@ -239,14 +244,17 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                         &r.head.container,
                     )
                 });
-            if let Some(uid) = uid {
-                host.borrow_mut().renderer.invalidate(&uid);
+            let dirty: std::collections::BTreeSet<_> = composed.into_iter().chain(uid).collect();
+            if !dirty.is_empty() {
+                for uid in &dirty {
+                    host.borrow_mut().renderer.invalidate(uid);
+                }
                 let selection = host.borrow().engine.borrow().selection().clone();
                 DomHost::publish(
                     host,
                     vec![
                         EngineOutput::Render(RenderPlan {
-                            dirty: vec![uid],
+                            dirty: dirty.into_iter().collect(),
                             structure_changed: false,
                             full: false,
                         }),

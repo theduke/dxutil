@@ -37,3 +37,19 @@ test('a word being composed survives a document that arrives meanwhile', async (
   await expect.poll(async () => JSON.stringify((await state(page)).document)).toContain('Elsewhere Before日本!');
   await session.detach();
 });
+
+test('a word composed in a column that others remove leaves the screen with it', async ({page,browserName}) => {
+  test.skip(browserName !== 'chromium', 'Composition is driven through CDP');
+  await open(page,'/blocks?fixture=table');
+  const row=editor(page).locator('tr').first(); const width=await row.locator('td,th').count();
+  await caret(page,row.locator('td,th').last());
+  const session=await page.context().newCDPSession(page);
+  await session.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+  await page.getByRole('button',{name:'Remove last table column elsewhere'}).evaluate(button => (button as HTMLElement).click());
+  await expect(editor(page)).toContainText('に');
+  await session.send('Input.insertText',{text:'日本'});
+  await expect(row.locator('td,th')).toHaveCount(width-1);
+  await expect(editor(page)).not.toContainText('日');
+  expect(JSON.stringify((await state(page)).document)).not.toContain('日');
+  await session.detach();
+});

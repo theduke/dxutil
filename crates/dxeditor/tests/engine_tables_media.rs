@@ -416,7 +416,7 @@ fn composed_text_stays_in_its_column_when_others_change_the_table() {
     let empty = ComponentNode::new("table_cell");
     // Applied to the cells of every row. The text is composed in the second.
     type Edit = fn(&mut Vec<ComponentNode>, ComponentNode);
-    let edits: [(&str, Edit, Option<usize>); 6] = [
+    let edits: [(&str, Edit, Option<usize>); 7] = [
         ("nothing", |_, _| {}, Some(1)),
         ("added before", |row, new| row.insert(0, new), Some(2)),
         ("added behind", |row, new| row.push(new), Some(1)),
@@ -432,6 +432,16 @@ fn composed_text_stays_in_its_column_when_others_change_the_table() {
             "removed itself",
             |row, _| {
                 row.remove(1);
+            },
+            None,
+        ),
+        (
+            "removed itself, its neighbour edited",
+            |row, new| {
+                let removed = row.remove(1);
+                if removed.content[0].text.as_deref() == Some("0:1") {
+                    row[1] = new;
+                }
             },
             None,
         ),

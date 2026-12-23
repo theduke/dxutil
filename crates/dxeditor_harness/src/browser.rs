@@ -409,6 +409,14 @@ pub fn App() -> Element {
                     if let Some(text) = text { text.insert_str(0, "Elsewhere "); }
                     handle.replace_document(changed, dxeditor::HistoryPolicy::Preserve);
                 }, "Change first block elsewhere" }
+                button { onclick:move |_| if let Some(handle)=handle.read().clone(){
+                    let mut changed = current.peek().clone();
+                    let blocks = changed.root.content[0].content.iter_mut().filter_map(|block| block.content.first_mut());
+                    for table in blocks.filter(|content| content.kind.0 == "table") {
+                        for row in &mut table.content { row.content.pop(); }
+                    }
+                    handle.replace_document(changed, dxeditor::HistoryPolicy::Preserve);
+                }, "Remove last table column elsewhere" }
                 button { onclick:move |_| if let Some(handle)=handle.read().clone(){handle.insert_text("host text".into());}, "Insert host text" }
                 button { onclick:move |_| {
                     let request = events.peek().iter().rev().find(|event| event["kind"] == "entityCreateRequest").and_then(|event| event["request_id"].as_u64());
