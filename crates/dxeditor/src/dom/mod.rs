@@ -44,6 +44,8 @@ pub struct DomHost {
     pub engine: Rc<RefCell<EditorEngine>>,
     pub(crate) renderer: render::Renderer,
     pub(crate) composing: Option<InlineContainerRef>,
+    /// Escape was the last key, so Tab leaves the editor instead of indenting.
+    pub(crate) leaving: bool,
     pub(crate) shift: bool,
     pub(crate) last_composition: f64,
     pub(crate) safari: bool,
@@ -146,6 +148,9 @@ impl DomHost {
             .closest("[data-dxeditor-session]")?
             .and_then(|e| e.get_attribute("data-dxeditor-session"))
             .unwrap_or_default();
+        if !composer {
+            root.set_attribute("aria-describedby", &format!("{session}-keys"))?;
+        }
         let native_file_drop =
             host.get_attribute("data-native-file-drop").as_deref() == Some("true");
         host.set_text_content(None);
@@ -156,6 +161,7 @@ impl DomHost {
             renderer: render::Renderer::default(),
             composing: None,
             shift: false,
+            leaving: false,
             last_composition: -1000.,
             safari: web_sys::window()
                 .and_then(|w| w.navigator().user_agent().ok())

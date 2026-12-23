@@ -239,6 +239,11 @@ use listbox/option roles and `aria-activedescendant`, retaining editor focus.
 Checkboxes and disclosure buttons keep native semantics. Controls have accessible
 names, visible focus and touch-sized targets. Status/errors use a polite live
 region. Read-only mode disables mutations.
+Tab indents in a document of blocks. To leave the editor, press Escape and then
+Tab or Shift+Tab; the description of the editable root says so. The focus goes to
+an empty element at that edge of the editor, and the browser moves on from there.
+An Escape that closes a menu does not count, and any other key or a click takes it
+back.
 Toolbars use roving tabindex and arrow-key navigation. Focus in the editor's own
 contextual surfaces retains its selection; adopted islands keep independent focus.
 Dynamic search and URL fields receive explicit focus when mounted.

@@ -23,6 +23,27 @@ fn follows_native_selection(host: &DomHost) -> bool {
                 EditorSelection::Blocks { .. }
             )
 }
+/// Focus the edge of the editor, from where the browser moves on to what comes next. The controls
+/// and toolbars in between are skipped, so that one step is enough in any document.
+fn focus_edge(root: &Element, backwards: bool) {
+    let side = if backwards { "start" } else { "end" };
+    let edge = root
+        .closest(".dxeditor")
+        .ok()
+        .flatten()
+        .and_then(|editor| {
+            editor
+                .query_selector(&format!(":scope > [data-dxeditor-edge='{side}']"))
+                .ok()
+                .flatten()
+        })
+        .and_then(|edge| edge.dyn_into::<web_sys::HtmlElement>().ok());
+    if let Some(edge) = edge {
+        let options = web_sys::FocusOptions::new();
+        options.set_prevent_scroll(true);
+        let _ = edge.focus_with_options(&options);
+    }
+}
 /// From here on a selection of blocks stays one.
 fn stop_following(host: &Host) {
     let following = std::mem::replace(&mut host.borrow_mut().following, Following::No);
@@ -289,11 +310,19 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                     event.stop_propagation();
                     DomHost::run(host, Command::SelectNode(uid));
                     DomHost::run(host, Command::Focus);
+                    host.borrow_mut().leaving = true;
                 }
             }
             return;
         }
         host.borrow_mut().shift = key.shift_key();
+        if key.key() != "Shift" && std::mem::take(&mut host.borrow_mut().leaving) {
+            let modified = key.ctrl_key() || key.meta_key() || key.alt_key();
+            if key.key() == "Tab" && !modified {
+                focus_edge(&root, key.shift_key());
+                return;
+            }
+        }
         if host.borrow().following == Following::Handles {
             stop_following(host);
         }
@@ -351,6 +380,12 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             composing: false,
         };
         let action = keymap::resolve(&host.borrow().engine.borrow(), &chord);
+        // An Escape that closed a menu was meant for the menu.
+        let leaving = key.key() == "Escape"
+            && matches!(
+                action,
+                None | Some(keymap::KeyAction::Command(Command::SelectBlocks))
+            );
         if action.is_some() {
             event.prevent_default();
             if host.borrow().engine.borrow().suggestion().active.is_some() {
@@ -360,6 +395,10 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                 host.borrow_mut().plain_paste = true;
             }
             DomHost::dispatch(host, EngineInput::Key(chord));
+        }
+        // Shift is a key of its own that comes before the Tab of Shift+Tab.
+        if key.key() != "Shift" {
+            host.borrow_mut().leaving = leaving;
         }
     })?;
     DomHost::listen(host, root.as_ref(), "keyup", false, |host, event| {
@@ -392,6 +431,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                     if moving_inside {
                         return;
                     }
+                    host.borrow_mut().leaving = false;
                 }
                 let output = host.borrow().engine.borrow_mut().set_focused(focused);
                 DomHost::publish(host, output);
@@ -601,6 +641,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
     })?;
     DomHost::listen(host, root.as_ref(), "pointerdown", false, |host, event| {
         host.borrow_mut().following = Following::No;
+        host.borrow_mut().leaving = false;
         if inside_island(&event, &host.borrow().root) {
             return;
         }

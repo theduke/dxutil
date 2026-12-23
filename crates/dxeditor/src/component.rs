@@ -184,6 +184,11 @@ pub(crate) const DXEDITOR_STYLE: &str = r#"
   font-size: 12px;
 }
 
+.dxeditor__edge {
+  position: absolute;
+  outline: none;
+}
+
 .dxeditor__live-status {
   position: absolute;
   width: 1px;

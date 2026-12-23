@@ -673,6 +673,8 @@ pub fn ComponentEditor(
                 }
             },
             ondrop: move |event| { if !read_only && let Some(callback) = ondrop { callback.call(event); } },
+            // The keyboard leaves the editor from its edges: Escape, then Tab or Shift+Tab.
+            span { class: "dxeditor__edge", "data-dxeditor-edge": "start", tabindex: "-1" }
             div { class: "dxeditor__document", "data-dxeditor-host": "{session}", "data-native-file-drop": ondrop.is_some().to_string(),
                 onfocus: move |event| { if let Some(callback) = onfocus { callback.call(event); } },
                 onblur: move |event| { if let Some(callback) = onblur { callback.call(event); } },
@@ -711,6 +713,10 @@ pub fn ComponentEditor(
             }
             crate::islands::IslandParking { session_id: session.clone(), states: handle.island_states, registry: islands, read_only, handle }
             span { class: "dxeditor__live-status", role: "status", aria_live: "polite", "{error}" }
+            span { id: "{session}-keys", hidden: true,
+                if !read_only { "Press Escape, then Tab to leave the editor." }
+            }
+            span { class: "dxeditor__edge", "data-dxeditor-edge": "end", tabindex: "-1" }
         }
     }
 }
