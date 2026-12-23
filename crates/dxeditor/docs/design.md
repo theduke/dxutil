@@ -138,7 +138,8 @@ catalog.register_block(spec)?;
   kind can offer several. Kinds that take children can also start with some. An
   entry that would insert an invalid block is refused when it is registered.
   Icons are built-in names or `path:` followed by SVG path data. An open editor
-  follows the entries of its `catalog` as long as the kinds stay the same.
+  follows the entries of its `catalog` as long as the kinds stay the same; new
+  names of kinds wait for the next editor.
 - `ClipboardPolicy::TextOnly` copies an island as text. Otherwise editors whose
   catalogs admit the same documents exchange it unchanged; labels and insert
   entries may differ. `plain_text` is what other applications get.

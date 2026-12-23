@@ -372,19 +372,27 @@ impl EditorEngine {
     /// Takes over what the slash menu offers from a catalog that admits the
     /// same documents. Another catalog changes nothing, as the document may not
     /// fit it.
-    pub fn set_inserts(&mut self, catalog: &EditorCatalog) {
+    pub fn set_inserts(&mut self, catalog: &EditorCatalog) -> Vec<EngineOutput> {
         let mut specs = catalog.component_specs().specs();
         let unchanged = specs.all(|spec| {
             let own = self.schema.kinds.get(&spec.id.0);
             own.is_some_and(|own| own.insert == spec.insert && own.inserts == spec.inserts)
         });
         if unchanged {
-            return;
+            return Vec::new();
         }
         let schema = EditingSchema::new(catalog);
-        if schema.fingerprint == self.schema.fingerprint {
-            self.schema = schema;
+        if schema.fingerprint != self.schema.fingerprint {
+            return Vec::new();
         }
+        self.schema = schema;
+        // An open menu would still offer what is gone.
+        let query = self.suggestion.active.as_ref();
+        if let Some(open) = query.filter(|open| open.trigger == "/") {
+            let items = self.slash_items(&open.query);
+            self.suggestion.set_items(self.suggestion.generation, items);
+        }
+        self.publish_ui(Vec::new())
     }
     pub fn ui_state(&self) -> EditorUiState {
         EditorUiState::derive(self)

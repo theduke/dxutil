@@ -715,6 +715,25 @@ fn an_open_editor_follows_the_entries_of_its_kinds() {
     let added = &islands(&e, "widget")[0].content[0];
     assert_eq!(added.attrs["summary"], "line");
 
+    // An open menu loses what is no longer offered.
+    e.handle(EngineInput::InsertText {
+        text: "/line".into(),
+    });
+    assert!(
+        e.suggestion()
+            .items
+            .iter()
+            .any(|item| item.id == "widget/line")
+    );
+    e.set_inserts(&catalog());
+    assert!(
+        !e.suggestion()
+            .items
+            .iter()
+            .any(|item| item.id == "widget/line")
+    );
+    e.set_inserts(&more);
+
     // Without the kind, the block above would not be valid any more.
     e.set_inserts(&EditorCatalog::block_document());
     assert_eq!(offered(&e), ["widget/chart", "widget/line"]);

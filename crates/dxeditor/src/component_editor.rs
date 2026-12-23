@@ -613,7 +613,8 @@ pub fn ComponentEditor(
     let inserts_handle = handle.clone();
     use_effect(use_reactive((&catalog,), move |(catalog,)| {
         if let Some(engine) = inserts_handle.engine() {
-            engine.borrow_mut().set_inserts(&catalog);
+            let outputs = engine.borrow_mut().set_inserts(&catalog);
+            inserts_handle.publish(outputs);
         }
     }));
     let options_handle = handle.clone();
