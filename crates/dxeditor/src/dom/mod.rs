@@ -330,12 +330,6 @@ impl DomHost {
             if h.destroyed {
                 return;
             }
-            if output
-                .iter()
-                .any(|output| matches!(output, EngineOutput::Render(_)))
-            {
-                h.leaving = None;
-            }
             if let Err(err) = h.refresh(&output) {
                 output.push(EngineOutput::Request(crate::EngineEvent::Error {
                     code: "dom".into(),
@@ -484,6 +478,13 @@ impl DomHost {
     pub fn refresh(&mut self, output: &[EngineOutput]) -> Result<(), JsValue> {
         if self.destroyed {
             return Ok(());
+        }
+        // Where writing would continue may be gone, also when the document came from outside.
+        if output
+            .iter()
+            .any(|output| matches!(output, EngineOutput::Render(_)))
+        {
+            self.leaving = None;
         }
         let editable = if self.engine.borrow().read_only() {
             "false"
