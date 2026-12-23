@@ -181,10 +181,13 @@ impl<Root: Clone + PartialEq + 'static> FormNodeState<Root> {
             || !self.parse_errors.is_empty()
             || !self.errors.is_empty()
             || !self.submit_errors.is_empty();
-        if self.is_validating() {
+        // What is wrong elsewhere stays so while one part is checked.
+        if self.validating {
             Validity::Validating
         } else if invalid {
             Validity::Invalid
+        } else if self.below.validating {
+            Validity::Validating
         } else if self.validity == Validity::NotValidated {
             Validity::NotValidated
         } else {
@@ -352,16 +355,36 @@ impl<Root: Clone + PartialEq + 'static> FormRegistry<Root> {
         places.version == self.version
     }
 
-    /// The error with the present path of its node, and the node if the path names one exactly.
-    /// `None` if the node is gone.
+    /// The error with the present path of what it is about, and the node with exactly that path,
+    /// which may have been added since. `None` if the node it was located at is gone.
     pub fn settle(&self, located: LocatedError) -> Option<(Option<NodeId>, FormError)> {
-        let LocatedError { mut error, node } = located;
-        let Some((id, rest)) = node else {
+        let LocatedError {
+            mut error,
+            node,
+            version,
+        } = located;
+        let Some((around, mut rest)) = node else {
             return Some((None, error));
         };
-        let path = &self.nodes.get(&id)?.path;
-        error.path = Some(FieldPath::new(format!("{path}{rest}")));
-        Some((rest.is_empty().then_some(id), error))
+        let path = &self.nodes.get(&around)?.path;
+        let at = |rest: &str| {
+            let path = FieldPath::new(format!("{path}{rest}"));
+            let id = self
+                .within(&around)
+                .find(|(_, node)| node.path == path)
+                .map(|(id, _)| id.clone());
+            (path, id)
+        };
+        // The items of a list that was added since may not be in the places they had.
+        if version != self.version
+            && let Some(list) = rest.find('[')
+            && at(&rest[..list]).1.is_some()
+        {
+            rest.truncate(list);
+        }
+        let (path, id) = at(&rest);
+        error.path = Some(path);
+        Some((id, error))
     }
 
     /// Give the list `id` the items `keys`. An item that was there before keeps everything that

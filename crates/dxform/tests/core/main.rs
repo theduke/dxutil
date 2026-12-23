@@ -463,15 +463,34 @@ fn field_validation_updates_root_validity() {
     });
 }
 
+/// A page draws its fields before the form is saved, or some of them only meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DrawnBefore {
+    Everything,
+    Items,
+    Nothing,
+}
+
 #[test]
 fn submit_error_maps_to_the_item_it_is_about() {
     type Change = fn(&ListHandle<Hobby, Person>);
-    let cases: [(&str, Change, [usize; 2]); 3] = [
-        ("unchanged", |_| {}, [0, 1]),
-        ("moved meanwhile", |list| list.move_item(1, 0), [1, 0]),
-        ("removed meanwhile", |list| drop(list.remove(1)), [0, 0]),
+    use DrawnBefore::*;
+    let unchanged: Change = |_| {};
+    let moved: Change = |list| list.move_item(1, 0);
+    let removed: Change = |list| drop(list.remove(1));
+    let cases: [(DrawnBefore, Change, &[usize], &str); 9] = [
+        (Everything, unchanged, &[0, 1], "hobbies[1].name"),
+        (Everything, moved, &[1, 0], "hobbies[0].name"),
+        (Everything, removed, &[0], ""),
+        (Items, unchanged, &[0, 1], "hobbies[1].name"),
+        (Items, moved, &[1, 0], "hobbies[0].name"),
+        (Items, removed, &[0], ""),
+        // Nobody knows which item it is about.
+        (Nothing, unchanged, &[0, 1], "hobbies[1].name"),
+        (Nothing, moved, &[0, 0], "hobbies"),
+        (Nothing, removed, &[0], "hobbies"),
     ];
-    for (case, change, errors) in cases {
+    for (place, (drawn, change, errors, path)) in cases.into_iter().enumerate() {
         run_in_runtime(move || {
             let (answer, answered) = futures::channel::oneshot::channel::<()>();
             let answered = answered.shared();
@@ -492,22 +511,29 @@ fn submit_error_maps_to_the_item_it_is_about() {
                     .boxed_local()
                 })),
             );
-            let hobbies = form.scope().list(ListSpec::new(
-                "hobbies",
-                |person: &Person| person.hobbies.clone(),
-                |person, value| person.hobbies = value,
-            ));
+            let hobbies = || {
+                form.scope().list(ListSpec::new(
+                    "hobbies",
+                    |person: &Person| person.hobbies.clone(),
+                    |person, value| person.hobbies = value,
+                ))
+            };
             let names = || {
-                let items = hobbies.items().into_iter();
+                let items = hobbies().items().into_iter();
                 items
                     .map(|item| hobby_name_field(&item.scope()))
                     .collect::<Vec<_>>()
             };
-            names();
+            match drawn {
+                Everything => drop(names()),
+                Items => drop(hobbies()),
+                Nothing => {}
+            }
             let mut submit = Box::pin(form.submit());
             let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
             assert!(submit.as_mut().poll(&mut context).is_pending());
-            change(&hobbies);
+            change(&hobbies());
+            names();
             answer.send(()).unwrap();
             assert!(futures::executor::block_on(submit).is_err());
 
@@ -515,12 +541,47 @@ fn submit_error_maps_to_the_item_it_is_about() {
                 .iter()
                 .map(|name| name.meta().submit_errors.len())
                 .collect::<Vec<_>>();
-            assert_eq!(shown, errors[..shown.len()], "{case}");
+            assert_eq!(shown, errors, "case {place}");
             assert!(form.meta().submit_failed);
             let reasons = form.meta().submit_errors;
-            assert_eq!(reasons.len(), 1, "{case}: the reason is known anyway");
+            let paths = reasons
+                .iter()
+                .map(|error| error.path.clone().unwrap_or_default().to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(paths, [path], "case {place}: the reason is known anyway");
         });
     }
+}
+
+#[test]
+fn a_form_with_errors_stays_invalid_while_another_field_is_checked() {
+    run_in_runtime(|| {
+        let form = FormRoot::new(Appointment::default());
+        let day = |name: &str| {
+            FieldSpec::new(
+                name,
+                |appointment: &Appointment| appointment.day,
+                |appointment, day| appointment.day = day,
+            )
+            .input_draft()
+        };
+        let checked = form
+            .scope()
+            .field(day("checked").validator(FieldValidator::async_(|_| {
+                futures::future::pending().boxed_local()
+            })));
+        let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
+        let mut check = Box::pin(checked.validate());
+        assert!(check.as_mut().poll(&mut context).is_pending());
+        assert_eq!(form.meta().validity, Validity::Validating);
+
+        let other = form.scope().field(day("other"));
+        other.set_draft("7x".to_string());
+        let meta = form.meta();
+        assert_eq!(meta.validity, Validity::Invalid);
+        assert!(meta.validating);
+        assert_eq!(checked.meta().validity, Validity::Validating);
+    });
 }
 
 #[test]

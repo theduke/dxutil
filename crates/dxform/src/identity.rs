@@ -77,6 +77,8 @@ pub(crate) struct LocatedError {
     pub error: FormError,
     /// The nearest node and what the path of the error adds to the node's path.
     pub node: Option<(NodeId, String)>,
+    /// The state of the form's lists when it was located.
+    pub version: u64,
 }
 
 impl Places {
@@ -100,6 +102,10 @@ impl Places {
                 Some((id.clone(), rest))
             })
         });
-        LocatedError { error, node }
+        LocatedError {
+            error,
+            node,
+            version: self.version,
+        }
     }
 }

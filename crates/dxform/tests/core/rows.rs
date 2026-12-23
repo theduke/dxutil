@@ -1,6 +1,8 @@
 //! Lists as a browser shows them: every row is a component that is only drawn again when its
 //! handles change, and what a person does goes to the handles of the last drawing.
 
+mod random;
+
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use dioxus::core::NoOpMutations;
@@ -115,13 +117,8 @@ fn Fields(scope: FormScope<Item, Data>) -> Element {
 
 #[component]
 fn Tags(scope: FormScope<Item, Data>) -> Element {
-    let tags = scope.list(ListSpec::new(
-        "tags",
-        |item: &Item| item.tags.clone(),
-        |item, tags| item.tags = tags,
-    ));
     rsx! {
-        for tag in tags.items() {
+        for tag in tags_of(&scope).items() {
             Tag { key: "{tag.key()}", tag }
         }
     }
@@ -188,6 +185,10 @@ impl Screen {
 
     fn name(&self, index: usize) -> Text<String> {
         self.text(&format!("items[{index}].name"))
+    }
+
+    fn tag(&self, index: usize, place: usize) -> Text<String> {
+        self.text(&format!("items[{index}].tags[{place}].text"))
     }
 
     fn count(&self, index: usize) -> Text<u32> {
@@ -355,13 +356,16 @@ fn an_item_keeps_what_was_typed_and_found_when_the_list_changes() {
     }
 }
 
-fn tag_keys(list: &ListHandle<Item, Data>, index: usize) -> Vec<u64> {
-    let scope = list.items()[index].scope();
-    let tags = scope.list(ListSpec::new(
+fn tags_of(scope: &FormScope<Item, Data>) -> ListHandle<String, Data> {
+    scope.list(ListSpec::new(
         "tags",
         |item: &Item| item.tags.clone(),
         |item, tags| item.tags = tags,
-    ));
+    ))
+}
+
+fn tag_keys(list: &ListHandle<Item, Data>, index: usize) -> Vec<u64> {
+    let tags = tags_of(&list.items()[index].scope());
     tags.items().iter().map(ListItemHandle::key).collect()
 }
 

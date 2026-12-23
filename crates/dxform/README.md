@@ -81,7 +81,12 @@ getter/setter functions; its `FieldHandle` exposes values, drafts, and metadata.
   current one. A removed item takes its state along, and its handles no longer
   change the form.
 - When `update_value` or a reset replaces a whole list, items that are equal at
-  its start and end keep their keys, and those between keep them by position.
+  its start and end keep their keys, and those between keep them by position. Reorder
+  a list with `move_item` or `swap`: `update_value` cannot say that items moved, so what
+  was typed but not saved stays at its old position.
+- Getters run whenever the form takes its values anew, also those of fields that are no
+  longer shown and more often than fields are drawn. Keep them cheap and free of side
+  effects, and use `unregister_field` for a field whose value is gone.
 - Use `InputValue` for text conversion and checkbox helpers for booleans.
   `FieldSpec::with_draft` preserves intermediate input through explicit format
   and parse functions.
