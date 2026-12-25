@@ -7,7 +7,7 @@ use dioxus::prelude::*;
 use dioxus::router::try_router;
 
 /// The address for `href`, so that the browser's own ways to open a link work.
-pub(crate) fn href(to: &NavigationTarget) -> String {
+pub fn href(to: &NavigationTarget) -> String {
     match to {
         NavigationTarget::Internal(path) => {
             let prefix = try_router().and_then(|router| router.prefix());
@@ -20,7 +20,7 @@ pub(crate) fn href(to: &NavigationTarget) -> String {
 /// Handles a click on a link: first the caller, who may call `prevent_default`, then the
 /// router for a plain click on an internal target. Everything else is left to the browser, also
 /// a link that opens a tab of its own.
-pub(crate) fn follow(
+pub fn follow(
     event: MouseEvent,
     to: &NavigationTarget,
     new_tab: bool,

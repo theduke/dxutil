@@ -156,10 +156,17 @@ pub(crate) fn TipText(
 
 /// Shows a short text about its content after 400 ms, or at once with the keyboard focus.
 ///
-/// It never shows on touch and assistive technology may skip it, so it must not be the only
-/// place for something important. [`super::IconButton`] has one already.
+/// It shows on touch only with `on_tap`, and assistive technology may skip it, so it must not be
+/// the only place for something important. [`super::IconButton`] has one already.
 #[component]
-pub fn Tooltip(text: String, #[props(default)] side: Side, children: Element) -> Element {
+pub fn Tooltip(
+    text: String,
+    #[props(default)] side: Side,
+    /// A tap shows it for some seconds. For content that does nothing else on a tap.
+    #[props(default)]
+    on_tap: bool,
+    children: Element,
+) -> Element {
     let tip = use_tip();
     let anchor = use_node_ref();
     rsx! {
@@ -169,6 +176,11 @@ pub fn Tooltip(text: String, #[props(default)] side: Side, children: Element) ->
             onpointerenter: move |event| tip.enter(&event),
             onpointerleave: move |_| tip.leave(),
             onpointerdown: move |_| tip.press(),
+            onpointerup: move |event| {
+                if on_tap && event.pointer_type() == "touch" {
+                    tip.tell();
+                }
+            },
             onkeydown: move |_| tip.hide(),
             onfocusin: move |_| tip.focus(),
             onfocusout: move |_| tip.hide(),

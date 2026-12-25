@@ -4,7 +4,7 @@ macro_rules! names {
     ($type:ident { $($variant:ident => $name:literal),+ $(,)? }) => {
         impl $type {
             /// The value of the data attribute that the styles select.
-            pub(crate) const fn name(self) -> &'static str {
+            pub const fn name(self) -> &'static str {
                 match self { $(Self::$variant => $name),+ }
             }
         }
@@ -107,9 +107,9 @@ impl PartialEq for Icon {
     }
 }
 
-/// The slot that every part uses for an [`Icon`].
+/// The slot that every part uses for an [`Icon`]: 16 px, unless the styles around it say more.
 #[component]
-pub(crate) fn IconSlot(icon: Icon) -> Element {
+pub fn IconSlot(icon: Icon) -> Element {
     rsx! {
         span { class: "dxc-icon", aria_hidden: "true", {(icon.0)()} }
     }

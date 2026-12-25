@@ -16,7 +16,8 @@ mod dialog;
 mod drop_zone;
 mod field;
 mod floating;
-mod link;
+/// For the links that an application draws itself.
+pub mod link;
 mod menu;
 mod pager;
 mod popover;
