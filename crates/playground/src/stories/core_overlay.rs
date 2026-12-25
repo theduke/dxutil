@@ -7,7 +7,7 @@ use dioxus_icons::lucide::{
 use dxcomp::dom::use_node_ref;
 use dxcomp::parts::{
     Align, Anchor, Badge, Button, ContextMenu, Floating, Icon, IconButton, Look, Menu, MenuAction,
-    MenuButton, MenuItem, Popover, Popup, Side, Size, Tooltip, use_menu_keys,
+    MenuButton, MenuItem, Popover, Popup, Side, Size, Submenu, Tooltip, use_menu_keys,
 };
 
 use super::core::{Block, Ground};
@@ -173,23 +173,29 @@ pub fn Menus() -> Element {
                 .icon(COPY)
                 .shortcut("Ctrl D")
                 .into(),
-            MenuItem::Submenu {
-                label: "Move to".into(),
-                icon: Some(MOVE),
-                items: vec![
+            Submenu::new(
+                "Move to",
+                vec![
                     MenuAction::new("Inbox", run("Inbox")).into(),
                     MenuAction::new("Reading list", run("Reading list")).into(),
-                    MenuItem::Submenu {
-                        label: "Projects".into(),
-                        icon: None,
-                        items: vec![
+                    Submenu::new(
+                        "Projects",
+                        vec![
                             MenuAction::new("Garden", run("Garden")).into(),
                             MenuAction::new("Kitchen", run("Kitchen")).into(),
                         ],
-                    },
+                    )
+                    .into(),
                 ],
-            },
-            MenuAction::link("Open the badges", "/?story=core-badge").into(),
+            )
+            .icon(MOVE)
+            .into(),
+            Submenu::new("Share with", Vec::new())
+                .disabled(Some("Only owners can share.".into()))
+                .into(),
+            MenuAction::link("Open the badges", "/?story=core-badge")
+                .beside(run("Badges beside"))
+                .into(),
             MenuItem::Separator,
             MenuItem::Group("View".into()),
             MenuAction::new("Pinned", Callback::new(move |()| pinned.toggle()))
@@ -234,6 +240,13 @@ pub fn Menus() -> Element {
             MenuAction::new("Apply", run("Apply")).into(),
         ]
     });
+    // Which row it is about. Nothing has to be drawn for that, so it is no signal.
+    let mut asked = use_hook(|| CopyValue::new(1));
+    let of_row = use_callback(move |()| -> Vec<MenuItem> {
+        let mut items = vec![MenuItem::Group(format!("Row {}", asked.peek()))];
+        items.extend(short.call(()));
+        items
+    });
     rsx! {
         Ground {
             Block { title: "From a button: groups, checks, a submenu, a reason",
@@ -250,10 +263,11 @@ pub fn Menus() -> Element {
                 }
             }
             Block { title: "In a pane that clips and scrolls. Right click, Shift+F10 or a long press opens it on a row.",
-                ContextMenu { label: "Row", items: short,
+                ContextMenu { label: "Row", items: of_row,
                     div { class: "core-clip",
                         for row in 0..8 {
                             div { key: "{row}", class: "core-clip-row", tabindex: "0", onclick: move |_| outside += 1,
+                                oncontextmenu: move |_| asked.set(row + 1),
                                 span { "Row {row + 1}" }
                                 MenuButton { label: "Actions of row {row + 1}", items: short, icon: MORE, size: Size::Small, align: Align::End }
                             }
@@ -290,7 +304,7 @@ fn Slash() -> Element {
     rsx! {
         div {
             class: "core-editor", role: "textbox", aria_label: "Text with a slash menu", contenteditable: "true", spellcheck: "false",
-            aria_activedescendant: keys.active(),
+            aria_activedescendant: keys.active(), aria_controls: keys.menu(), aria_expanded: keys.menu().is_some().to_string(), aria_haspopup: "menu",
             onkeydown: move |event| {
                 if open() && keys.handle(event.key()) {
                     event.prevent_default();

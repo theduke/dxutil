@@ -125,6 +125,12 @@ html[data-theme="dark"] .field-errors { color:#ffa1a6; }
 .core-editor { flex:1 1 320px; min-width:0; max-width:480px; padding:10px 12px; border:1px solid var(--dx-border-strong); border-radius:8px; white-space:pre-wrap; }
 .core-bar { display:flex; gap:2px; padding:4px; }
 .core-input { box-sizing:border-box; width:100%; padding:6px 8px; border:1px solid var(--dx-border-control); border-radius:7px; background:var(--dx-surface); color:inherit; }
+.core-fields { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr)); align-items:start; gap:18px 24px; width:100%; }
+.core-stack { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; width:100%; max-width:760px; }
+.core-stack > .dxc-toggle { justify-self:start; }
+.core-short { width:180px; }
+.core-indent { width:100%; padding-left:26px; }
+.core-tall { height:130px; gap:40px; }
 .core-line { padding:9px 0; border-bottom:1px solid var(--dx-border); }
 .core-list { display:grid; gap:4px; justify-items:start; }
 .core-split { width:100%; height:320px; border:1px solid var(--dx-border); border-radius:10px; overflow:hidden; }

@@ -12,7 +12,7 @@ mod model;
 
 pub use level::MenuKeys;
 pub use level::use_menu_keys;
-pub use model::{MenuAction, MenuItem};
+pub use model::{MenuAction, MenuItem, Submenu};
 
 use super::{Align, Anchor, Button, Icon, IconButton, Look, Popup, Side, Size};
 use crate::dom::{self, use_node_ref};
@@ -20,7 +20,9 @@ use level::{Level, Start};
 
 /// A menu at an anchor, drawn while `open` is set.
 ///
-/// `items` runs when it opens, and again when a signal changes that it reads. Arrow keys,
+/// `items` runs when it opens, and again when a signal changes that it reads. A `Callback::new`
+/// in it lives as long as the component that made `items`, so for a menu that opens often take
+/// callbacks from `use_callback`. Arrow keys,
 /// Home, End, Enter and the first letters of a label pick a row. The focus stays on the menu
 /// itself; with `keep_selection` it stays where it was, and its owner passes the keys on with
 /// `keys`.
@@ -162,6 +164,9 @@ pub fn ContextMenu(
     let mut open = use_signal(|| false);
     let mut at = use_signal(|| Anchor::point(0.0, 0.0));
     let mut by_key = use_signal(|| false);
+    let mut turn = use_signal(|| 0_u32);
+    let keys = use_menu_keys();
+    let close = use_callback(move |()| open.set(false));
     let mut waiting = use_hook(|| CopyValue::new(None::<(Task, f64, f64)>));
     let mut pressed = use_hook(|| CopyValue::new(false));
     let mut stop_waiting = move || {
@@ -194,6 +199,7 @@ pub fn ContextMenu(
                 let focused = key.then(dom::focused_rect).flatten();
                 at.set(focused.map_or(Anchor::point(place.x, place.y), Anchor::Rect));
                 by_key.set(key);
+                turn += 1;
                 open.set(true);
             },
             ontouchstart: move |event| {
@@ -212,7 +218,8 @@ pub fn ContextMenu(
                     pressed.set(true);
                     at.set(Anchor::point(place.x, place.y));
                     by_key.set(false);
-                    open.set(true);
+                    turn += 1;
+                open.set(true);
                 });
                 waiting.set(Some((task, place.x, place.y)));
             },
@@ -235,6 +242,15 @@ pub fn ContextMenu(
             ontouchcancel: move |_| stop_waiting(),
             {children}
         }
-        Menu { label, open, anchor: at(), items, preselect: by_key() }
+        // A right click on another row closes the menu and opens it again in one step. As an
+        // entry of a list with a new key it still starts afresh, with the items of that row.
+        for turn in open().then_some(turn()) {
+            OpenMenu {
+                key: "{turn}",
+                label: label.clone(), anchor: at(), items, side: Side::default(), align: Align::default(),
+                fit_anchor: false, start: if by_key() { Start::First } else { Start::None },
+                keep_selection: false, keys, on_close: close,
+            }
+        }
     }
 }

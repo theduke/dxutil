@@ -18,10 +18,12 @@ pub(crate) fn href(to: &NavigationTarget) -> String {
 }
 
 /// Handles a click on a link: first the caller, who may call `prevent_default`, then the
-/// router for a plain click on an internal target. Everything else is left to the browser.
+/// router for a plain click on an internal target. Everything else is left to the browser, also
+/// a link that opens a tab of its own.
 pub(crate) fn follow(
     event: MouseEvent,
     to: &NavigationTarget,
+    new_tab: bool,
     onclick: Option<EventHandler<MouseEvent>>,
 ) {
     if let Some(onclick) = onclick {
@@ -29,7 +31,7 @@ pub(crate) fn follow(
     }
     let plain =
         event.modifiers().is_empty() && event.trigger_button() == Some(MouseButton::Primary);
-    if !event.default_action_enabled() || !plain {
+    if !event.default_action_enabled() || !plain || new_tab {
         return;
     }
     if let (NavigationTarget::Internal(_), Some(router)) = (to, try_router()) {

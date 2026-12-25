@@ -180,6 +180,49 @@ in an element with the class `parts::THEME_SCOPE`, or define the token yourself.
 
 `dxcomp::dom` has the handle `NodeRef` to focus, measure or reveal an element without script.
 
+### Fields
+
+```rust
+use dioxus::prelude::*;
+use dxcomp::parts::{Field, Input, NumberInput};
+
+#[component]
+fn Limits() -> Element {
+    let mut name = use_signal(String::new);
+    let mut size = use_signal(|| Some(20.0));
+    let error = name().is_empty().then(|| "Give it a name.".to_string());
+    rsx! {
+        Field { label: "Name", hint: "Everyone sees it.", required: true, error,
+            Input { value: name(), on_input: move |text| name.set(text) }
+        }
+        Field { label: "Largest file",
+            NumberInput { value: size(), on_change: move |next| size.set(next), min: 1.0, max: 500.0, unit: "MB" }
+        }
+    }
+}
+```
+
+- A `Field` has one control and wires label, hint and error to it. Outside of a `Field` give the
+  control a `label`.
+- **What is typed is never written back.** Dioxus writes the `value` of an `input` with each draw.
+  Where the renderer is apart from the page (desktop, Android) that comes late and undoes the
+  letters typed since. The fields here only write a value that comes from elsewhere. A plain
+  `input { value, oninput }` still loses letters there, so use these. To refuse a letter, set
+  another value than the one typed; leaving the value as it is does not take the letter back.
+- `Input` has `kind` for the keyboard of a touch device, for search, and for code. `PasswordInput`
+  and `TextArea { secret: true }` hide their text; `Autofill::Off` keeps password managers away.
+- `NumberInput` tells each allowed number while it is typed, and moves a number into the range
+  when the user leaves. `Stepper` is one with two buttons. `TimeInput` uses the browser's.
+- `Checkbox`, `Switch` and `RadioGroup` show what the value says, so an owner may refuse or take
+  time (`pending`).
+- `Slider`: `on_input` while it moves, `on_change` at the end; `buffered`, `bubble`, `text`,
+  vertical, and tracks with colours.
+- `Tabs` belong to the `TabPanel` with the same `id`. `TabLook::Icons` names only the open one.
+- `DropZone` and `FileButton` check `FileRules` also for dropped files. `ColorField`, `Pager` and
+  `Progress` complete the set.
+- On desktop and Android an overlay gives the focus back to the part that had it. An element of
+  your own takes part with `NodeRef::note_focus` in `onfocus` and `note_blur` in `onblur`.
+
 ## Features
 
 No features are enabled by default. Choose the feature matching your renderer:

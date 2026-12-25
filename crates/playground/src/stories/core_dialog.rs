@@ -4,8 +4,9 @@ use std::time::Duration;
 use dioxus::prelude::*;
 use dxcomp::dom::Axis;
 use dxcomp::parts::{
-    AlertDialog, Badge, Button, Dialog, DialogSize, Look, MenuAction, MenuButton, MenuItem, Sheet,
-    SheetLimit, SheetSide, Size, SplitPane, SplitSide, Toast, ToastProvider, use_toasts,
+    AlertDialog, Badge, Button, Dialog, DialogSize, Field, Input, Look, MenuAction, MenuButton,
+    MenuItem, Sheet, SheetLimit, SheetSide, Size, SplitPane, SplitSide, Toast, ToastProvider,
+    use_toasts,
 };
 
 use super::core::{Block, Ground};
@@ -74,10 +75,8 @@ fn Form() -> Element {
                 }
             },
             div { class: "core-form",
-                label { "Name" }
-                input {
-                    class: "core-input", aria_label: "Name", autofocus: true, value: "{name}",
-                    oninput: move |event| name.set(event.value()),
+                Field { label: "Name",
+                    Input { autofocus: true, value: name(), on_input: move |text| name.set(text) }
                 }
                 MenuButton { label: "Kind", items: kinds, look: Look::Outline, "Kind: {kind}" }
                 Button {

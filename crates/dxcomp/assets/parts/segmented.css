@@ -21,6 +21,13 @@
     &[data-size="small"] { --s-height: var(--dx-height-small); }
     &[data-size="field"] { --s-height: var(--dx-height-field); }
     &[data-wide] { display: block; width: 100%; }
+    &:is([data-before], [data-after]) {
+      --s-before: 0px;
+      --s-after: 0px;
+      mask-image: linear-gradient(to right, transparent, #000 var(--s-before), #000 calc(100% - var(--s-after)), transparent);
+    }
+    &[data-before] { --s-before: 28px; }
+    &[data-after] { --s-after: 28px; }
 
     @media (pointer: coarse) { --s-room: max(4px, calc((var(--dx-touch) - var(--s-height)) / 2)); }
   }
@@ -68,7 +75,7 @@
     transition: background-color var(--dx-fast), color var(--dx-fast);
 
     [data-size="small"] & { padding: 0 8px; font: 530 var(--dx-type-caption) var(--dx-font); }
-    &[aria-label] { padding: 0 6px; }
+    &[data-bare] { padding: 0 6px; }
     [data-wide] & { flex: 1 1 0; }
 
     @media (hover: hover) { &:hover { color: var(--dx-text); } }
@@ -86,6 +93,25 @@
     @media (forced-colors: active) {
       &[data-picked] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
     }
+  }
+
+  /* Options with a second line or a picture give the height. */
+  .dxc-segmented:has(> .dxc-segmented-track > [data-tall]) > .dxc-segmented-track { height: auto; }
+  .dxc-segment[data-tall] {
+    flex-direction: column;
+    gap: 5px;
+    height: auto;
+    padding: 6px 12px;
+    text-align: center;
+    @media (pointer: coarse) { min-height: 40px; }
+  }
+  .dxc-segment-text { display: grid; }
+  .dxc-segment-detail { color: var(--dx-text-muted); font: 450 var(--dx-type-caption) var(--dx-font); }
+  .dxc-segment-picture {
+    width: 64px;
+    color: var(--dx-text-muted);
+    & > svg { display: block; width: 100%; height: auto; }
+    [data-picked] > & { color: var(--dx-accent); }
   }
 
   .dxc-segment-count {

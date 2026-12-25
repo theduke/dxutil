@@ -194,9 +194,17 @@ pub fn Floating(
     }
 }
 
-/// A text next to an element that cannot be pointed at. It closes only by its owner.
+/// A text next to an element. The pointer may go to it, for example to read it with a
+/// magnifier; it closes when the pointer leaves it, and with Escape.
 #[component]
-pub(crate) fn FloatingText(anchor: NodeRef, side: Side, text: String) -> Element {
+pub(crate) fn FloatingText(
+    anchor: NodeRef,
+    side: Side,
+    text: String,
+    on_enter: Callback<()>,
+    on_close: Callback<()>,
+) -> Element {
+    dom::use_escape(on_close);
     let panel = use_node_ref();
     let (layer, placement, update) =
         use_placement(Anchor::Node(anchor), panel, side, Align::Center, 6.0);
@@ -223,6 +231,8 @@ pub(crate) fn FloatingText(anchor: NodeRef, side: Side, text: String) -> Element
                 "data-placing": placement().is_none().then_some("true"),
                 style: style(placement(), None, None),
                 onmounted: move |event| panel.set(event),
+                onpointerenter: move |_| on_enter.call(()),
+                onpointerleave: move |_| on_close.call(()),
                 "{text}"
             }
         }

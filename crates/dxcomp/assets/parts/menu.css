@@ -81,4 +81,7 @@
   @media (forced-colors: active) {
     .dxc-menu-row[data-active] { outline: 2px solid Highlight; outline-offset: -2px; }
   }
+
+  /* A list of suggestions without a match. It stays, so that Escape still ends it. */
+  .dxc-floating[role="menu"]:not(:has(.dxc-menu-row, .dxc-menu-custom)) { visibility: hidden; }
 }

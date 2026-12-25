@@ -17,13 +17,27 @@ thread_local! {
     /// The open overlays, innermost last.
     static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
     static NEXT: Cell<u64> = const { Cell::new(0) };
+    /// The part with the focus, where the renderer cannot be asked.
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    static FOCUSED: Cell<Option<NodeRef>> = const { Cell::new(None) };
+}
+
+/// Remembers which element has the focus. See [`NodeRef::note_focus`].
+#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+pub(super) fn set_focused(node: Option<NodeRef>, unless: Option<NodeRef>) {
+    FOCUSED.with(|focused| {
+        if unless.is_none() || focused.get() == unless {
+            focused.set(node);
+        }
+    });
 }
 
 struct Open {
     id: u64,
     close: Callback<()>,
-    /// Takes the focus when what was opened later has gone. The browser knows the very control
-    /// that had it.
+    /// Where the focus goes when this closes.
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    opener: Option<NodeRef>,
     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
     surface: Option<NodeRef>,
 }
@@ -70,6 +84,15 @@ pub fn use_dismiss(active: ReadSignal<bool>, on_dismiss: Callback<()>) {
     });
 }
 
+/// Tells of Escape while the calling component lives, and leaves the key to the page. Outside
+/// of the browser it does nothing.
+pub(crate) fn use_escape(on_escape: Callback<()>) {
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    use_hook(|| Rc::new(web::on_escape(|| true, on_escape, false)));
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    let _ = on_escape;
+}
+
 /// A place in the order of overlays that lasts as long as this value.
 struct Entry {
     id: u64,
@@ -85,14 +108,27 @@ impl Entry {
                 id,
                 close: on_close,
                 #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+                opener: None,
+                #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
                 surface: None,
             });
         });
         Self {
             id,
             #[cfg(all(feature = "web", target_arch = "wasm32"))]
-            _escape: web::on_escape(move || is_top(id), on_close),
+            _escape: web::on_escape(move || is_top(id), on_close, true),
         }
+    }
+}
+
+#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+impl Entry {
+    fn update(&self, update: impl FnOnce(&mut Open)) {
+        OPEN.with_borrow_mut(|open| {
+            if let Some(open) = open.iter_mut().find(|open| open.id == self.id) {
+                update(open);
+            }
+        });
     }
 }
 
@@ -108,8 +144,17 @@ fn is_top(id: u64) -> bool {
 }
 
 #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
-fn top_surface() -> Option<NodeRef> {
-    OPEN.with_borrow(|open| open.last().and_then(|top| top.surface))
+fn focus_places() -> Vec<NodeRef> {
+    // What has the focus may go away together with the overlay that it is in, so the places
+    // further out follow.
+    let mut places: Vec<_> = FOCUSED.get().into_iter().collect();
+    OPEN.with_borrow(|open| {
+        for open in open.iter().rev() {
+            places.extend(open.opener);
+            places.extend(open.surface);
+        }
+    });
+    places
 }
 
 /// Keeps the calling component on the stack of overlays as long as it lives.
@@ -127,6 +172,9 @@ struct Inner {
     /// Taken when it closes, so before what waits for the focus.
     entry: RefCell<Option<Entry>>,
     events: OverlayEvents,
+    /// Where the focus was, the best place first.
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    before: Vec<NodeRef>,
     /// Something in the layer has had the focus.
     focused: Cell<bool>,
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -137,14 +185,23 @@ struct Inner {
 
 impl Inner {
     fn new(events: OverlayEvents) -> Self {
+        #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+        let before = events.opener.into_iter().chain(focus_places()).collect();
+        let entry = events.on_close.map(Entry::new);
+        #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+        if let Some(entry) = &entry {
+            entry.update(|open| open.opener = events.opener);
+        }
         Self {
-            entry: RefCell::new(events.on_close.map(Entry::new)),
+            entry: RefCell::new(entry),
             events,
+            #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+            before,
             focused: Cell::new(false),
             #[cfg(all(feature = "web", target_arch = "wasm32"))]
             page: RefCell::new(None),
             #[cfg(all(feature = "web", target_arch = "wasm32"))]
-            focus: web::FocusReturn::capture(),
+            focus: web::FocusReturn::capture(events.opener),
         }
     }
 
@@ -158,17 +215,19 @@ impl Inner {
             self.focus.restore(page.layer());
         }
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
-        if self.events.return_focus
-            && dioxus::core::Runtime::try_current().is_some()
-            && let Some(node) = self
-                .events
-                .opener
-                .or_else(top_surface)
-                .and_then(NodeRef::peek)
-        {
+        if self.events.return_focus && dioxus::core::Runtime::try_current().is_some() {
+            let places = self.before.clone();
+            // An overlay that opens in the same moment must find the focus where it will be.
+            if let Some(place) = places.iter().find(|place| place.peek().is_some()) {
+                set_focused(Some(*place), None);
+            }
             // The task must outlive the overlay.
             dioxus::core::spawn_forever(async move {
-                let _ = node.set_focus(true).await;
+                // The desktop renderer always reports a failure, so the best place comes last
+                // instead of the first that works. Places that have gone change nothing.
+                for place in places.into_iter().rev() {
+                    place.focus().await;
+                }
             });
         }
     }
@@ -212,11 +271,7 @@ impl Overlay {
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
         let has_focus = {
             if let Some(entry) = self.0.entry.borrow().as_ref() {
-                OPEN.with_borrow_mut(|open| {
-                    if let Some(open) = open.iter_mut().find(|open| open.id == entry.id) {
-                        open.surface = Some(surface);
-                    }
-                });
+                entry.update(|open| open.surface = Some(surface));
             }
             // Only events tell here, and they take their time.
             dioxus_sdk_time::sleep(std::time::Duration::from_millis(60)).await;

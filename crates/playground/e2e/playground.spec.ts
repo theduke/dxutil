@@ -314,7 +314,10 @@ test('core button: pending, blocked, toggle, link, form and focus', async ({ pag
   await expect(status).toContainText('sent: 1');
 
   await expect(story.getByRole('link', { name: 'Not for you' })).not.toHaveAttribute('href', /./);
-  await story.getByRole('link', { name: 'Badges' }).click();
+  const [tab] = await Promise.all([page.waitForEvent('popup'), story.getByRole('link', { name: 'Badges in a new tab' }).click()]);
+  await tab.close();
+  await expect(page.getByRole('heading', { name: 'Core button', level: 1 })).toBeVisible();
+  await story.getByRole('link', { name: 'Badges', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Badge and count', level: 1 })).toBeVisible();
 });
 
@@ -430,6 +433,7 @@ test('keep_selection: the text keeps focus, caret and marked words', async ({ pa
   await page.keyboard.press('ArrowDown');
   await expect.poll(active).toBe('List');
   await page.keyboard.type('q');
+  await expect(slash).toHaveAttribute('aria-expanded', 'true');
   await expect(menu.getByRole('menuitem')).toHaveCount(1);
   await expect.poll(active).toBe('Quote');
   await page.keyboard.press('Enter');
@@ -514,7 +518,48 @@ test('menu: keys, typing, submenu, settings, reasons and context menu', async ({
   await expect(context).toHaveCount(0);
   await expect(row).toBeFocused();
 
+  // Closed and opened with one press: the items are those of the second row.
+  await row.click({ button: 'right', position: { x: 60, y: 8 } });
+  await expect(context.getByText('Row 2', { exact: true })).toBeVisible();
+  await page.locator('.core-clip-row').nth(0).click({ button: 'right', position: { x: 20, y: 8 } });
+  await expect(context.getByText('Row 1', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // The straight way into a submenu crosses the rows below, and it stays.
   await note.click();
+  const move = menu.getByRole('menuitem', { name: 'Move to' });
+  await move.hover();
+  const sub = page.getByRole('menu', { name: 'Move to' });
+  await expect(sub).not.toHaveAttribute('data-placing');
+  const from = (await move.boundingBox())!;
+  const to = (await sub.getByRole('menuitem', { name: 'Projects' }).boundingBox())!;
+  await page.mouse.move(from.x + from.width - 30, from.y + from.height + 6);
+  await page.mouse.move(to.x + 20, to.y + 10, { steps: 3 });
+  await page.waitForTimeout(400);
+  await expect(sub).toBeVisible();
+  await expect(page.getByRole('menu', { name: 'Projects' })).toBeVisible();
+  for (const left of [2, 1, 0]) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(left);
+  }
+
+  // A browser that does not focus a clicked button, as Safari.
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement).blur();
+    document.addEventListener('mousedown', event => event.preventDefault(), { once: true });
+  });
+  await note.click();
+  await expect(menu).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(note).toBeFocused();
+
+  await note.click();
+  await page.keyboard.down('Control');
+  await menu.getByRole('menuitem', { name: 'Open the badges' }).click();
+  await page.keyboard.up('Control');
+  await expect(status).toContainText('Badges beside');
+  await note.click();
+  await expect(menu.getByRole('menuitem', { name: 'Share with' })).toHaveAttribute('aria-disabled', 'true');
   await menu.getByRole('menuitem', { name: 'Open the badges' }).click();
   await expect(page.getByRole('heading', { name: 'Badge and count', level: 1 })).toBeVisible();
 });
@@ -539,6 +584,20 @@ test('tooltip: after a wait, at once with the keyboard, gone on a press', async 
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('small buttons side by side do not take the taps of each other', async ({ page }) => {
+    await openStory(page, 'core-icon-button', 'Core icon button');
+    const buttons = page.locator('.core-toolbar').getByRole('button');
+    await buttons.first().scrollIntoViewIfNeeded();
+    const boxes = await Promise.all((await buttons.all()).map(async button => (await button.boundingBox())!));
+    for (const [index, box] of boxes.entries()) {
+      expect(box.width).toBeGreaterThanOrEqual(40);
+      for (const [x, y] of [[box.x + 1, box.y + 1], [box.x + box.width - 1, box.y - 5], [box.x + box.width / 2, box.y + box.height + 5]]) {
+        const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label'), [x, y]);
+        expect(hit).toBe(await buttons.nth(index).getAttribute('aria-label'));
+      }
+    }
+  });
 
   test('overlays are sheets, a long press opens the menu, touch shows no tooltip', async ({ page }) => {
     await openStory(page, 'core-menu', 'Menu');
@@ -763,4 +822,238 @@ test.describe('sheets on a phone', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
+});
+
+test('fields: names, hints and errors, fast typing, values from elsewhere', async ({ page }) => {
+  await openStory(page, 'core-field', 'Core fields');
+  const story = page.locator('.core-ground');
+  const name = story.getByRole('textbox', { name: 'Name', exact: true });
+  await expect(name).toHaveAccessibleDescription('Everyone in the scope sees it.');
+  await name.fill('');
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await expect(name).toHaveAccessibleDescription(/Give the collection a name.*Everyone/);
+  await page.keyboard.type('The quick brown fox jumps over the lazy dog');
+  await expect(name).toHaveValue('The quick brown fox jumps over the lazy dog');
+  await expect(name).not.toHaveAttribute('aria-invalid', /./);
+  // Letters in the middle leave the caret where it is.
+  await page.keyboard.press('Home');
+  await page.keyboard.type('Oh! ');
+  await expect(name).toHaveValue('Oh! The quick brown fox jumps over the lazy dog');
+
+  const search = story.getByRole('searchbox', { name: 'Search notes' });
+  for (const empty of [() => page.keyboard.press('Escape'), () => story.getByRole('button', { name: 'Clear' }).click()]) {
+    await search.fill('beans');
+    await empty();
+    await expect(search).toHaveValue('');
+  }
+  // A label leads to its field.
+  await story.getByText('Notes', { exact: true }).click();
+  const notes = story.getByRole('textbox', { name: 'Notes', exact: true });
+  await expect(notes).toBeFocused();
+  const height = async () => (await notes.boundingBox())!.height;
+  const before = await height();
+  await notes.fill('1\n2\n3\n4\n5');
+  await expect.poll(height).toBeGreaterThan(before + 40);
+
+  const password = story.getByRole('textbox', { name: 'Password' });
+  const secret = story.locator('.dxc-field', { hasText: 'Password' }).first();
+  await expect(secret.locator('input')).toHaveAttribute('type', 'password');
+  await secret.getByRole('button', { name: 'Show the text' }).click();
+  await expect(password).toHaveAttribute('type', 'text');
+  await expect(password).toHaveValue('correct horse');
+  await expect(story.getByRole('textbox', { name: 'Access token' })).toHaveAttribute('autocomplete', 'off');
+});
+
+test('numbers: steps, range, text that is no number', async ({ page }) => {
+  await openStory(page, 'core-field', 'Core fields');
+  const story = page.locator('.core-ground');
+  const state = story.getByTestId('numbers');
+  const size = story.getByRole('spinbutton', { name: 'Largest file' });
+  await size.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(size).toHaveValue('21');
+  await page.keyboard.press('ArrowUp');
+  await expect(size).toHaveValue('26');
+  await size.fill('900');
+  await expect(size).toHaveAttribute('aria-invalid', 'true');
+  await expect(state).toContainText('26 MB');
+  await page.keyboard.press('Tab');
+  await expect(size).toHaveValue('500');
+  await expect(state).toContainText('500 MB');
+  await size.fill('12a');
+  await page.keyboard.press('Tab');
+  await expect(size).toHaveValue('12a');
+  await expect(state).toContainText('500 MB');
+
+  const ratio = story.getByRole('spinbutton', { name: 'Ratio' });
+  await ratio.fill('1,');
+  await page.keyboard.type('5');
+  await expect(ratio).toHaveValue('1,5');
+  await page.keyboard.press('Tab');
+  await expect(ratio).toHaveValue('1.5');
+  await ratio.fill('');
+  await expect(state).toContainText('ratio none');
+
+  const copies = story.locator('.dxc-field', { hasText: 'Copies' });
+  await copies.getByRole('button', { name: 'Less' }).click();
+  await copies.getByRole('button', { name: 'Less' }).click();
+  await expect(copies.getByRole('button', { name: 'Less' })).toBeDisabled();
+  await expect(state).toContainText('1 copies');
+  await story.getByLabel('Every day at').fill('17:45');
+  await expect(state).toContainText('17:45');
+});
+
+test('choices: mixed, arrows, and a change that takes time', async ({ page }) => {
+  await openStory(page, 'core-choice', 'Check boxes, radio buttons, switches');
+  const story = page.locator('.core-ground');
+  const all = story.getByRole('checkbox', { name: 'All days' });
+  await expect(all).toHaveAttribute('aria-checked', 'mixed');
+  await all.focus();
+  await page.keyboard.press('Space');
+  await expect(story.getByRole('checkbox', { name: 'Wednesday' })).toBeChecked();
+  await story.getByText('Tuesday').click();
+  await expect(all).toHaveAttribute('aria-checked', 'mixed');
+
+  const who = story.getByRole('radiogroup', { name: 'Who can see it' });
+  await expect(who).toHaveAccessibleDescription('You can change it later.');
+  await who.getByRole('radio', { name: 'The team' }).focus();
+  await page.keyboard.press('ArrowDown');
+  // The disabled option is left out.
+  await expect(who.getByRole('radio', { name: 'Only me' })).toBeFocused();
+  await expect(who.getByRole('radio', { name: 'Only me' })).toBeChecked();
+
+  const slow = story.getByRole('switch', { name: 'Slow to change' });
+  await slow.click();
+  await expect(slow).toHaveAttribute('aria-busy', 'true');
+  await expect(slow).not.toBeChecked();
+  await expect(slow).toBeChecked();
+});
+
+test('slider: keys, drag and release apart', async ({ page }) => {
+  await openStory(page, 'core-slider', 'Slider and progress');
+  const story = page.locator('.core-ground');
+  const place = story.getByTestId('place');
+  const slider = story.getByRole('slider', { name: 'Position' });
+  await slider.focus();
+  await expect(slider).toHaveAttribute('aria-valuetext', '1:04');
+  await page.keyboard.press('ArrowRight');
+  await expect(place).toHaveText('At 1:05, stored 1:05');
+  await page.keyboard.press('End');
+  await expect(slider).toHaveAttribute('aria-valuetext', '4:00');
+  await page.keyboard.press('Home');
+  await expect(place).toHaveText('At 0:00, stored 0:00');
+
+  const box = (await slider.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 8, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, y, { steps: 5 });
+  await expect(place).toHaveText('At 2:00, stored 0:00');
+  await expect(story.locator('.dxc-slider-bubble').first()).toHaveText('2:00');
+  await page.mouse.up();
+  await expect(place).toHaveText('At 2:00, stored 2:00');
+
+  // Without `on_input` the owner hears of it at the end, and the thumb moves all the same.
+  const done = story.getByRole('slider', { name: 'Progress' });
+  await done.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(done).toHaveValue('45');
+  await expect(story.getByText('45 %', { exact: true })).toBeVisible();
+  const volume = story.getByRole('slider', { name: 'Volume' });
+  await volume.scrollIntoViewIfNeeded();
+  const tall = (await volume.boundingBox())!;
+  await page.mouse.click(tall.x + tall.width / 2, tall.y + 8);
+  await expect(volume).toHaveValue('1');
+});
+
+test('tabs: arrows, a blocked tab, panel, fades and pages', async ({ page }) => {
+  await openStory(page, 'core-tabs', 'Tabs and pages');
+  const story = page.locator('.core-ground');
+  const tabs = story.getByRole('tablist', { name: 'Project' });
+  await tabs.getByRole('tab', { name: 'Notes' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(tabs.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+  await expect(story.getByRole('tabpanel', { name: 'Files' }).first()).toContainText('The view files');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowLeft');
+  const costs = tabs.getByRole('tab', { name: 'Costs' });
+  await expect(costs).toBeFocused();
+  await expect(costs).toHaveAttribute('aria-selected', 'false');
+  await expect(page.getByRole('tooltip')).toHaveText('Only owners see the costs.');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+
+  const thread = story.getByRole('tablist', { name: 'Thread' });
+  await thread.getByRole('tab', { name: 'Trace' }).click();
+  await expect(thread.getByText('Trace')).toBeVisible();
+  await expect(thread.getByText('Changes')).toHaveCount(0);
+
+  const links = story.getByRole('navigation', { name: 'Settings' });
+  await expect(links).toHaveAttribute('data-after', 'true');
+  await links.evaluate(row => row.scrollTo(9999, 0));
+  await expect(links).not.toHaveAttribute('data-after', /./);
+  await expect(links).toHaveAttribute('data-before', 'true');
+
+  const pages = story.getByRole('navigation', { name: 'Pages of the log' });
+  await pages.getByRole('button', { name: 'Next page' }).click();
+  await expect(pages.getByRole('button', { name: 'Page 6', exact: true })).toHaveAttribute('aria-current', 'page');
+  await pages.getByRole('button', { name: 'Page 1204' }).click();
+  await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled();
+});
+
+test('files: choose, drop, refuse, and the same file twice', async ({ page }) => {
+  await openStory(page, 'core-files', 'Files and colours');
+  const story = page.locator('.core-ground');
+  const files = story.getByTestId('files');
+  const table = { name: 'beds.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b') };
+  const input = story.getByLabel('Drop images or tables here');
+  await input.setInputFiles(table);
+  await expect(files).toHaveText('beds.csv');
+  await input.setInputFiles(table);
+  await expect(files).toHaveText('beds.csv, beds.csv');
+
+  const drop = async (target: Locator, name: string) => {
+    const data = await page.evaluateHandle(name => {
+      const data = new DataTransfer();
+      data.items.add(new File(['x'], name));
+      return data;
+    }, name);
+    await target.dispatchEvent('dragover', { dataTransfer: data });
+    return data;
+  };
+  const zone = story.locator('.dxc-drop').first();
+  let data = await drop(zone, 'notes.txt');
+  await expect(zone).toHaveAttribute('data-over', 'true');
+  await zone.dispatchEvent('drop', { dataTransfer: data });
+  await expect(story.getByText('notes.txt: only .csv, image/* are possible')).toBeVisible();
+  await expect(files).toHaveText('beds.csv, beds.csv');
+  // Over a list the zone shows only while something is dragged.
+  const list = story.locator('.dxc-drop-area');
+  data = await drop(list.getByText('Row 2'), 'more.csv');
+  await expect(list.getByText('Add to the list')).toBeVisible();
+  await list.locator('.dxc-drop-cover').dispatchEvent('drop', { dataTransfer: data });
+  await expect(files).toContainText('more.csv');
+  await expect(list.getByText('Add to the list')).toHaveCount(0);
+});
+
+test('colour: code, sliders and samples', async ({ page }) => {
+  await openStory(page, 'core-files', 'Files and colours');
+  const story = page.locator('.core-ground');
+  const code = story.getByRole('textbox', { name: 'Accent' });
+  await code.fill('#fa');
+  await expect(code).toHaveValue('#fa');
+  await page.keyboard.type('0');
+  await page.keyboard.press('Tab');
+  await expect(code).toHaveValue('#ffaa00');
+  await story.getByRole('button', { name: 'Choose a colour' }).first().click();
+  const popover = page.getByRole('dialog', { name: 'Colour' });
+  await popover.getByRole('slider', { name: 'Strength' }).fill('0');
+  await expect(code).toHaveValue('#808080');
+  // The hue is not lost with the colour.
+  await popover.getByRole('slider', { name: 'Strength' }).fill('100');
+  await expect(code).toHaveValue('#ffaa00');
+  await popover.getByRole('button', { name: 'Moss' }).click();
+  await expect(code).toHaveValue('#3f7d4e');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
 });

@@ -127,6 +127,7 @@ pub fn Buttons() -> Element {
             }
             Block { title: "Links",
                 Button { to: NavigationTarget::from("/?story=core-badge"), onclick: count, "Badges" }
+                Button { to: NavigationTarget::from("/?story=core-badge"), new_tab: true, end_icon: OUT, "Badges in a new tab" }
                 Button { look: Look::Ghost, to: NavigationTarget::from("https://dioxuslabs.com"), new_tab: true, end_icon: OUT, "Dioxus" }
                 Button { to: NavigationTarget::from("/?story=core-badge"), disabled: true, "Not for you" }
             }
@@ -248,6 +249,16 @@ enum Display {
     Gallery,
 }
 
+/// A small window with an optional line at `x`.
+fn layout(x: Option<u32>) -> Element {
+    rsx! {
+        svg { view_box: "0 0 64 40", fill: "none", stroke: "currentColor", stroke_width: "2",
+            rect { x: "1", y: "1", width: "62", height: "38", rx: "5" }
+            if let Some(x) = x { path { d: "M{x} 1v38" } }
+        }
+    }
+}
+
 #[component]
 pub fn SegmentedStory() -> Element {
     let mut display = use_signal(|| Display::Table);
@@ -287,6 +298,24 @@ pub fn SegmentedStory() -> Element {
             Block { title: "Icons only", Segmented { label: "Icons", value: display(), options: options(6), icon_only: true, on_change: set } }
             Block { title: "Two options", Segmented { label: "Two", value: display(), options: text(2), on_change: set } }
             Block { title: "Six options, scrolls when narrow", Segmented { label: "Six", value: display(), options: options(6), on_change: set } }
+            Block { title: "A second line, and pictures",
+                Segmented {
+                    label: "Details", value: display(), on_change: set,
+                    options: vec![
+                        Segment::new(Display::Cards, "Quiet").detail("Only text"),
+                        Segment::new(Display::List, "Balanced").detail("Soft grounds"),
+                        Segment::new(Display::Table, "Vivid").detail("Filled icons"),
+                    ],
+                }
+                Segmented {
+                    label: "Layout", value: display(), on_change: set,
+                    options: vec![
+                        Segment::new(Display::Cards, "Whole").picture(Icon(|| layout(None))),
+                        Segment::new(Display::Table, "Beside").picture(Icon(|| layout(Some(38)))),
+                        Segment::new(Display::Graph, "Far").picture(Icon(|| layout(Some(50)))).blocked("The window is too narrow."),
+                    ],
+                }
+            }
             Block { title: "Counts, one option disabled",
                 Segmented {
                     label: "Counts", value: display(), on_change: set,

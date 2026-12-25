@@ -44,7 +44,8 @@
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    border: 1px solid var(--dx-border);
+    /* In dark mode the shadow is hardly seen on another surface like this. */
+    border: 1px solid light-dark(var(--dx-border), var(--dx-border-strong));
     border-radius: var(--dx-radius-menu);
     outline: none;
     background: var(--dx-surface-pop);
@@ -84,7 +85,6 @@
     border-radius: var(--dx-radius-control);
     font: 400 var(--dx-type-caption) var(--dx-font);
     overflow-wrap: anywhere;
-    pointer-events: none;
   }
 
   @media (max-width: 759.98px) {
@@ -93,6 +93,15 @@
       background: var(--dx-scrim);
       animation: dxc-fade-in var(--dx-fast);
     }
+    /* Of nested sheets only the last one is seen. The surface below keeps the focus, so only
+       what is in it is hidden. */
+    .dxc-layer[data-sheet]:has(> .dxc-floating > .dxc-layer[data-sheet]) > .dxc-floating {
+      border-color: transparent;
+      background: none;
+      box-shadow: none;
+      & > :not(.dxc-layer) { visibility: hidden; }
+    }
+    .dxc-layer[data-sheet] .dxc-layer[data-sheet] > .dxc-scrim { background: none; }
     .dxc-layer[data-sheet] > .dxc-floating {
       inset: auto 0 0;
       width: auto;
@@ -117,8 +126,6 @@
       background: var(--dx-surface-pop);
       font-weight: 600;
     }
-    /* One dark ground is enough. */
-    .dxc-floating .dxc-layer[data-sheet] > .dxc-scrim { opacity: .4; }
     .dxc-layer[data-sheet] .dxc-popover-body { padding: 4px 16px 16px; }
     .dxc-layer[data-sheet] .dxc-popover-foot { padding: 12px 16px; }
   }

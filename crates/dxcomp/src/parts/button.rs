@@ -130,6 +130,9 @@ pub fn IconButton(
     #[props(default)] new_tab: bool,
     #[props(default)] id: Option<String>,
     #[props(default)] node: Option<NodeRef>,
+    /// Off inside of a composed control whose keys do the same.
+    #[props(default = true)]
+    tab_stop: bool,
     /// Set while the button can open something.
     #[props(default)]
     popup: Option<Popup>,
@@ -141,7 +144,7 @@ pub fn IconButton(
     rsx! {
         Control {
             look, size, kind, pressed, pending, disabled, to, new_tab, id, node, popup, onkeydown, onclick,
-            label, tooltip, explained,
+            label, tooltip, explained, tab_stop,
             icon_only: true,
             if pending { Spinner {} } else { IconSlot { icon } }
         }
@@ -161,6 +164,7 @@ fn Control(
     #[props(default)] wide: bool,
     #[props(default)] icon_only: bool,
     #[props(default)] overlay: bool,
+    #[props(default = true)] tab_stop: bool,
     to: Option<NavigationTarget>,
     new_tab: bool,
     id: Option<String>,
@@ -186,14 +190,18 @@ fn Control(
             tip.enter(&event);
         }
     };
-    let onpointerleave = move |_| tip.hide();
+    let onpointerleave = move |_| tip.leave();
     let onpointerdown = move |_| tip.press();
     let onfocus = move |_| {
+        node.note_focus();
         if has_tip {
             tip.focus();
         }
     };
-    let onblur = move |_| tip.hide();
+    let onblur = move |_| {
+        node.note_blur();
+        tip.hide();
+    };
     let onkeydown = move |event: KeyboardEvent| {
         tip.hide();
         if let Some(onkeydown) = onkeydown {
@@ -220,6 +228,7 @@ fn Control(
                 id,
                 r#type: kind.name(),
                 disabled: removed,
+                tabindex: (!tab_stop).then_some("-1"),
                 "aria-description": description,
                 aria_label: label,
                 aria_pressed: pressed.map(|pressed| pressed.to_string()),
@@ -288,7 +297,7 @@ fn Control(
                         tip.tell();
                     }
                 } else {
-                    follow(event, &to, onclick);
+                    follow(event, &to, new_tab, onclick);
                 }
             },
             {content}

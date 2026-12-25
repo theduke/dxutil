@@ -124,11 +124,14 @@
     &[data-overlay] > :not(.dxc-button-overlay) { opacity: 0; }
 
     @media (pointer: coarse) {
+      min-width: 40px;
       &::after {
         content: "";
         position: absolute;
         inset: 50% auto auto 50%;
-        width: max(100%, var(--dx-touch));
+        /* Not wider than half of the usual gap on each side, else it would take the taps of
+           its neighbour. */
+        width: calc(100% + 4px);
         height: max(100%, var(--dx-touch));
         translate: -50% -50%;
       }

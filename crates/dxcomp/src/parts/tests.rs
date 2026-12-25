@@ -1,5 +1,5 @@
 use super::badge::count_text;
-use super::segmented::next_option;
+use super::strip::next_option;
 use super::*;
 
 fn render(app: fn() -> Element) -> String {

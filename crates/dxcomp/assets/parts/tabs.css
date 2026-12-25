@@ -1,0 +1,136 @@
+@layer dx.components {
+  /* Scrolls sideways when it does not fit, and fades where there is more. */
+  .dxc-tabs {
+    --t-height: 36px;
+    --t-before: 0px;
+    --t-after: 0px;
+
+    box-sizing: border-box;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+
+    &[data-size="small"] { --t-height: 30px; }
+    &[data-size="field"] { --t-height: 40px; }
+    &[data-before] { --t-before: 28px; }
+    &[data-after] { --t-after: 28px; }
+    &:is([data-before], [data-after]) {
+      mask-image: linear-gradient(to right, transparent, #000 var(--t-before), #000 calc(100% - var(--t-after)), transparent);
+    }
+    @media (pointer: coarse) { --t-height: var(--dx-touch); }
+  }
+
+  .dxc-tabs-track {
+    display: flex;
+    gap: 2px;
+    width: max-content;
+    min-width: 100%;
+    height: var(--t-height);
+    box-shadow: inset 0 -1px var(--dx-border);
+  }
+
+  .dxc-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    flex: none;
+    min-width: var(--t-height);
+    height: 100%;
+    margin: 0;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px 7px 0 0;
+    background: transparent;
+    color: var(--dx-text-muted);
+    font: 530 var(--dx-type-ui) var(--dx-font);
+    letter-spacing: -.006em;
+    text-decoration: none;
+    white-space: nowrap;
+    appearance: none;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: color var(--dx-fast);
+
+    &[data-bare] { padding: 0 6px; }
+    [data-size="small"] & { padding: 0 8px; font: 530 var(--dx-type-caption) var(--dx-font); }
+    [data-size="small"] &[data-bare] { padding: 0 5px; }
+
+    /* The line under the open tab, and a hint of it under the pointer. */
+    &::after {
+      content: "";
+      position: absolute;
+      inset: auto 6px 0;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: transparent;
+      transition: background-color var(--dx-fast);
+    }
+    @media (hover: hover) {
+      &:hover:not([aria-disabled="true"], :disabled) { color: var(--dx-text); }
+      &:hover:not([aria-disabled="true"], :disabled, [data-picked])::after { background: var(--dx-border-strong); }
+    }
+    &[data-picked] { color: var(--dx-text); }
+    &[data-picked]::after { background: var(--dx-accent); }
+    &:focus-visible { outline: 2px solid var(--dx-accent); outline-offset: -3px; }
+    &:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; opacity: .5; }
+
+    @media (forced-colors: active) {
+      &[data-picked]::after { background: Highlight; }
+      &:is(:disabled, [aria-disabled="true"]) { color: GrayText; opacity: 1; }
+    }
+  }
+
+  .dxc-tab-panel:focus-visible { outline: 2px solid var(--dx-accent); outline-offset: 2px; border-radius: var(--dx-radius-control); }
+
+  .dxc-pager {
+    /* A container has no width of its own from what is in it. */
+    container-type: inline-size;
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    color: var(--dx-text-muted);
+    font: 450 var(--dx-type-ui) var(--dx-font);
+    font-variant-numeric: tabular-nums;
+    &[aria-busy="true"] .dxc-page { opacity: .6; }
+  }
+  .dxc-pager-short { display: none; padding: 0 8px; }
+  .dxc-page, .dxc-page-gap { box-sizing: border-box; min-width: 30px; height: var(--dx-height-small); }
+  .dxc-page-gap { display: grid; place-items: center; }
+  .dxc-page {
+    position: relative;
+    margin: 0;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--dx-radius-control);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    appearance: none;
+    cursor: pointer;
+
+    @media (hover: hover) { &:hover { background: var(--dx-fill); color: var(--dx-text); } }
+    &[aria-current] { background: var(--dx-fill-active); color: var(--dx-text); font-weight: 570; cursor: default; }
+    &:focus-visible { outline: 2px solid var(--dx-accent); outline-offset: 1px; }
+    @media (forced-colors: active) { &[aria-current] { background: Highlight; color: HighlightText; forced-color-adjust: none; } }
+  }
+  /* Seven numbers of 44 px do not fit on a phone either. */
+  @media (pointer: coarse) {
+    .dxc-pager { gap: 12px; }
+    .dxc-pager-short { display: inline; }
+    .dxc-page, .dxc-page-gap { display: none; }
+  }
+  @container (max-width: 290px) {
+    .dxc-pager-short { display: inline; }
+    .dxc-page, .dxc-page-gap { display: none; }
+  }
+}

@@ -17,6 +17,7 @@ pub struct MenuAction {
     pub(super) keep_open: bool,
     pub(super) to: Option<NavigationTarget>,
     pub(super) run: Option<Callback<()>>,
+    pub(super) beside: Option<Callback<()>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,12 +63,20 @@ impl MenuAction {
             keep_open: false,
             to: None,
             run: None,
+            beside: None,
         }
     }
 
     /// Tells it from another row with the same label.
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = key.into();
+        self
+    }
+
+    /// What a click or Enter with Ctrl or Cmd does instead, such as opening the target beside
+    /// the page.
+    pub fn beside(mut self, open: Callback<()>) -> Self {
+        self.beside = Some(open);
         self
     }
 
@@ -127,13 +136,58 @@ pub enum MenuItem {
     /// The heading of the rows after it.
     Group(String),
     Separator,
-    Submenu {
-        label: String,
-        icon: Option<Icon>,
-        items: Vec<MenuItem>,
-    },
+    Submenu(Submenu),
     /// Anything else, with its own keys and focus. Reached with Tab.
     Custom(Element),
+}
+
+/// A row that opens more rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Submenu {
+    pub(super) key: String,
+    pub(super) label: String,
+    pub(super) detail: Option<String>,
+    pub(super) icon: Option<Icon>,
+    pub(super) disabled: bool,
+    pub(super) items: Vec<MenuItem>,
+}
+
+impl Submenu {
+    pub fn new(label: impl Into<String>, items: Vec<MenuItem>) -> Self {
+        let label = label.into();
+        Self {
+            key: label.clone(),
+            label,
+            detail: None,
+            icon: None,
+            disabled: false,
+            items,
+        }
+    }
+
+    /// Tells it from another row with the same label.
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Cannot be opened now. The reason is shown as the second line.
+    pub fn disabled(mut self, reason: Option<String>) -> Self {
+        self.disabled = true;
+        self.detail = reason;
+        self
+    }
+}
+
+impl From<Submenu> for MenuItem {
+    fn from(submenu: Submenu) -> Self {
+        Self::Submenu(submenu)
+    }
 }
 
 impl From<MenuAction> for MenuItem {
@@ -150,10 +204,29 @@ impl MenuItem {
                 key: &action.key,
                 label: &action.label,
             }),
-            Self::Submenu { label, .. } => Some(Row { key: label, label }),
+            Self::Submenu(submenu) => Some(Row {
+                key: &submenu.key,
+                label: &submenu.label,
+            }),
             Self::Group(_) | Self::Separator | Self::Custom(_) => None,
         }
     }
+}
+
+/// A key for each entry that no other has, also if two rows have the same label.
+pub(super) fn entry_keys(items: &[MenuItem]) -> Vec<String> {
+    let mut seen = std::collections::HashMap::<&str, usize>::new();
+    let entries = items.iter().enumerate();
+    entries
+        .map(|(index, item)| match item.row() {
+            Some(row) => {
+                let number = seen.entry(row.key).or_default();
+                *number += 1;
+                format!("row-{number}-{}", row.key)
+            }
+            None => format!("other-{index}"),
+        })
+        .collect()
 }
 
 pub(super) struct Row<'a> {
@@ -237,11 +310,7 @@ mod tests {
             action("Rename").into(),
             action("Remove").disabled(None).into(),
             MenuItem::Separator,
-            MenuItem::Submenu {
-                label: "Move to".into(),
-                icon: None,
-                items: Vec::new(),
-            },
+            Submenu::new("Move to", Vec::new()).into(),
             action("Reload").into(),
         ]
     }
@@ -293,5 +362,20 @@ mod tests {
         assert_eq!(active.find(&items), Some(4));
         items.remove(4);
         assert_eq!(active.find(&items), None);
+    }
+
+    #[test]
+    fn rows_with_the_same_label_have_different_keys() {
+        let action = |label: &str| MenuItem::from(MenuAction::blank(label.into()));
+        let items = [
+            action("Notes"),
+            MenuItem::Separator,
+            action("Notes"),
+            Submenu::new("Notes", Vec::new()).into(),
+            action("1"),
+        ];
+        let keys = entry_keys(&items);
+        let different: std::collections::HashSet<_> = keys.iter().collect();
+        assert_eq!(different.len(), items.len(), "{keys:?}");
     }
 }

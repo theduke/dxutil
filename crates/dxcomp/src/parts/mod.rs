@@ -11,25 +11,43 @@ use dioxus::prelude::*;
 
 mod badge;
 mod button;
+mod colour;
 mod dialog;
+mod drop_zone;
+mod field;
 mod floating;
 mod link;
 mod menu;
+mod pager;
 mod popover;
+mod progress;
 mod segmented;
+mod slider;
 mod split;
+mod strip;
+mod tabs;
 mod toast;
 mod tooltip;
 mod variants;
 
 pub use badge::*;
 pub use button::*;
+pub use colour::ColorField;
 pub use dialog::*;
+pub use drop_zone::{DropZone, FileButton, FileRules};
+pub use field::{
+    Autofill, Checkbox, Choice, Field, Input, InputKind, NumberInput, PasswordInput, RadioGroup,
+    Stepper, Switch, TextArea, TimeInput,
+};
 pub use floating::{Align, Anchor, Floating, Placement, Side, TabEnd, place};
 pub use menu::*;
+pub use pager::Pager;
 pub use popover::*;
+pub use progress::Progress;
 pub use segmented::*;
+pub use slider::{Slider, SliderTrack};
 pub use split::{SplitPane, SplitSide};
+pub use tabs::{Tab, TabLook, TabPanel, Tabs};
 pub use toast::{Toast, ToastId, ToastProvider, ToastTime, Toasts, use_toasts};
 pub use tooltip::Tooltip;
 pub use variants::*;
@@ -45,6 +63,10 @@ pub const CSS: &str = concat!(
     include_str!("../../assets/parts/button.css"),
     include_str!("../../assets/parts/badge.css"),
     include_str!("../../assets/parts/segmented.css"),
+    include_str!("../../assets/parts/tabs.css"),
+    include_str!("../../assets/parts/field.css"),
+    include_str!("../../assets/parts/slider.css"),
+    include_str!("../../assets/parts/files.css"),
     include_str!("../../assets/parts/floating.css"),
     include_str!("../../assets/parts/menu.css"),
     include_str!("../../assets/parts/dialog.css"),

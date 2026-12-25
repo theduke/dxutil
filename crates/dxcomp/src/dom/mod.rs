@@ -106,6 +106,35 @@ impl NodeRef {
         let _ = node.set_focus(true).await;
     }
 
+    /// For `onfocus` of an element that may open an overlay. Outside of the browser nobody can
+    /// be asked what has the focus, so an overlay that closes gives it to the element that has
+    /// told so. The parts of this crate do it by themselves.
+    pub fn note_focus(self) {
+        #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+        overlay::set_focused(Some(self), None);
+    }
+
+    /// For `onblur` of the same element.
+    pub fn note_blur(self) {
+        #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+        overlay::set_focused(None, Some(self));
+    }
+
+    /// Whether there is more before and after what a scrolling element shows.
+    pub(crate) async fn hidden_sides(self) -> (bool, bool) {
+        let Some(node) = self.peek() else {
+            return (false, false);
+        };
+        let (Ok(offset), Ok(size), Some(rect)) = (
+            node.get_scroll_offset().await,
+            node.get_scroll_size().await,
+            self.rect().await,
+        ) else {
+            return (false, false);
+        };
+        (offset.x > 1.0, offset.x + rect.width < size.width - 1.0)
+    }
+
     /// The height of the content, also of what is scrolled out of view.
     pub(crate) async fn content_height(self) -> Option<f64> {
         Some(self.peek()?.get_scroll_size().await.ok()?.height)

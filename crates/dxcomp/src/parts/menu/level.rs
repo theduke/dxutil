@@ -11,7 +11,7 @@ use dxutil::time::now_ms;
 
 use super::super::link::{follow, go, href};
 use super::super::{Align, Anchor, Floating, IconSlot, Side, TabEnd};
-use super::model::{Active, Check, MenuAction, MenuItem, step, type_ahead};
+use super::model::{Active, Check, MenuAction, MenuItem, Submenu, entry_keys, step, type_ahead};
 use crate::dom::{self, Axis, NodeRef, use_node_ref};
 
 /// How long the pointer rests on a row before its submenu opens or another one closes. Long
@@ -29,16 +29,20 @@ pub(super) enum Start {
 #[derive(Clone, Copy, PartialEq)]
 pub struct MenuKeys {
     handler: CopyValue<Option<Callback<Key, bool>>>,
+    beside: CopyValue<Option<Callback<()>>>,
     /// The id of the active row of this level.
     active: Signal<Option<String>>,
     submenu: Signal<Option<MenuKeys>>,
+    menu: Signal<Option<String>>,
 }
 
 pub fn use_menu_keys() -> MenuKeys {
     MenuKeys {
         handler: use_hook(|| CopyValue::new(None)),
+        beside: use_hook(|| CopyValue::new(None)),
         active: use_signal(|| None),
         submenu: use_signal(|| None),
+        menu: use_signal(|| None),
     }
 }
 
@@ -48,6 +52,20 @@ impl MenuKeys {
     pub fn handle(&self, key: Key) -> bool {
         let handler = *self.handler.peek();
         handler.is_some_and(|handler| handler.call(key))
+    }
+
+    /// The id of the open menu, for `aria-controls` of that element, and to tell with
+    /// `aria-expanded` that there is one.
+    pub fn menu(&self) -> Option<String> {
+        self.menu.read().clone()
+    }
+
+    /// Ctrl or Cmd with Enter on the active row.
+    fn beside(&self) {
+        let beside = *self.beside.peek();
+        if let Some(beside) = beside {
+            beside.call(());
+        }
     }
 
     /// The id of the active row, for `aria-activedescendant` of the element with the focus.
@@ -76,6 +94,9 @@ pub(super) fn Level(
     on_close: Callback<()>,
     /// Closes the whole menu.
     on_done: Callback<()>,
+    /// The pointer is on a row of this level.
+    #[props(default)]
+    on_enter: Option<Callback<()>>,
 ) -> Element {
     let menu_id = use_unique_id("dxc-menu");
     let panel = use_node_ref();
@@ -87,10 +108,8 @@ pub(super) fn Level(
     let nodes = use_hook(|| CopyValue::new(std::collections::HashMap::<usize, NodeRef>::new()));
 
     // The rows may have changed since. A list of suggestions always has an active row.
-    let mut current = use_signal(|| None::<Rc<Vec<MenuItem>>>);
-    if current.peek().as_ref() != Some(&items) {
-        current.set(Some(items.clone()));
-    }
+    let mut current = use_hook(|| CopyValue::new(items.clone()));
+    current.set(items.clone());
     let start_first = start == Start::First;
     let find = move |rows: &[MenuItem], picked: Option<&Active>| {
         picked.and_then(|picked| picked.find(rows)).or_else(|| {
@@ -101,7 +120,7 @@ pub(super) fn Level(
     let active = find(&items, picked.read().as_ref());
 
     let set_active = use_callback(move |index: usize| {
-        let rows = current.peek().clone().unwrap_or_default();
+        let rows = current.peek().clone();
         picked.set(Active::at(&rows, index));
         let node = nodes.peek().get(&index).copied();
         if let Some(node) = node {
@@ -121,9 +140,11 @@ pub(super) fn Level(
     let close_submenu = use_callback(move |()| submenu.set(None));
 
     let activate = use_callback(move |index: usize| {
-        let rows = current.peek().clone().unwrap_or_default();
+        let rows = current.peek().clone();
         match rows.get(index) {
-            Some(MenuItem::Submenu { .. }) => open_submenu(index, Start::First),
+            Some(MenuItem::Submenu(submenu)) if !submenu.disabled => {
+                open_submenu(index, Start::First);
+            }
             Some(MenuItem::Action(action)) if !action.disabled => {
                 if !action.keep_open {
                     on_done.call(());
@@ -136,6 +157,22 @@ pub(super) fn Level(
         }
     });
 
+    // Whether it has done something. Without `beside` a link is left to the browser.
+    let beside = use_callback(move |(index, modifiers): (usize, Modifiers)| -> bool {
+        let rows = current.peek().clone();
+        let Some(MenuItem::Action(action)) = rows.get(index) else {
+            return false;
+        };
+        let Some(run) = action.beside.filter(|_| {
+            !action.disabled && modifiers.intersects(Modifiers::CONTROL | Modifiers::META)
+        }) else {
+            return false;
+        };
+        on_done.call(());
+        run.call(());
+        true
+    });
+
     let on_key = use_callback(move |key: Key| -> bool {
         if key == Key::Escape {
             return dom::dismiss_top();
@@ -144,14 +181,14 @@ pub(super) fn Level(
         if submenu.peek().is_some() && sub_keys.active.peek().is_some() {
             return sub_keys.handle(key);
         }
-        let rows = current.peek().clone().unwrap_or_default();
+        let rows = current.peek().clone();
         let active = find(&rows, picked.peek().as_ref());
         if let Some(next) = step(&rows, active, &key) {
             close_submenu.call(());
             set_active.call(next);
             return true;
         }
-        let is_submenu = |index: &usize| matches!(rows.get(*index), Some(MenuItem::Submenu { .. }));
+        let is_submenu = |index: &usize| opens(&rows, *index);
         match key {
             Key::ArrowRight => match active.filter(is_submenu) {
                 Some(index) => {
@@ -201,6 +238,15 @@ pub(super) fn Level(
         }
     });
 
+    let on_key_beside = use_callback(move |()| {
+        if submenu.peek().is_some() && sub_keys.active.peek().is_some() {
+            return sub_keys.beside();
+        }
+        if let Some(index) = find(&current.peek().clone(), picked.peek().as_ref()) {
+            beside.call((index, Modifiers::CONTROL));
+        }
+    });
+
     // Whoever has the focus reaches the drawn level through `keys`, a handle to outside.
     let row_id = active.map(|index| format!("{menu_id}-{index}"));
     use_effect(use_reactive!(|row_id| {
@@ -212,19 +258,31 @@ pub(super) fn Level(
     use_hook(move || {
         let mut keys = keys;
         keys.handler.set(Some(on_key));
+        keys.beside.set(Some(on_key_beside));
     });
     use_drop(move || {
         let mut keys = keys;
         if let Ok(mut handler) = keys.handler.try_write() {
             *handler = None;
         }
+        if let Ok(mut beside) = keys.beside.try_write() {
+            *beside = None;
+        }
         if let Ok(mut active) = keys.active.try_write() {
             *active = None;
+        }
+        if let Ok(mut menu) = keys.menu.try_write() {
+            *menu = None;
         }
         // It lives as long as this level, but the keys may be used for the next one.
         if let Ok(mut submenu) = keys.submenu.try_write() {
             *submenu = None;
         }
+    });
+    let own_id = menu_id.clone();
+    use_effect(move || {
+        let mut keys = keys;
+        keys.menu.set(Some(own_id.clone()));
     });
     let submenu_open = submenu.read().is_some();
     use_effect(use_reactive!(|submenu_open| {
@@ -232,8 +290,25 @@ pub(super) fn Level(
         keys.submenu.set(submenu_open.then_some(sub_keys));
     }));
 
+    // The way into a submenu crosses other rows, which would close it.
+    let keep_submenu = use_callback(move |()| {
+        let opened = submenu.peek().as_ref().map(|(index, _)| *index);
+        if let Some(index) = opened {
+            stop_resting();
+            let row = Active::at(&current.peek().clone(), index);
+            if *picked.peek() != row {
+                picked.set(row);
+            }
+        }
+        if let Some(on_enter) = on_enter {
+            on_enter.call(());
+        }
+    });
     let hover = use_callback(move |index: usize| {
-        let rows = current.peek().clone().unwrap_or_default();
+        if let Some(on_enter) = on_enter {
+            on_enter.call(());
+        }
+        let rows = current.peek().clone();
         if find(&rows, picked.peek().as_ref()) == Some(index)
             && picked.peek().is_some()
             && resting.peek().is_none()
@@ -241,7 +316,7 @@ pub(super) fn Level(
                 .peek()
                 .as_ref()
                 .is_none_or(|(open, _)| *open == index)
-            && !matches!(rows.get(index), Some(MenuItem::Submenu { .. }) if submenu.peek().is_none())
+            && !(opens(&rows, index) && submenu.peek().is_none())
         {
             return;
         }
@@ -252,7 +327,7 @@ pub(super) fn Level(
         if resting.peek().is_some() {
             return;
         }
-        let opens = matches!(rows.get(index), Some(MenuItem::Submenu { .. }));
+        let opens = opens(&rows, index);
         let task = spawn(async move {
             sleep(HOVER).await;
             resting.set(None);
@@ -269,7 +344,7 @@ pub(super) fn Level(
         matches!(
             item,
             MenuItem::Action(MenuAction { icon: Some(_), .. })
-                | MenuItem::Submenu { icon: Some(_), .. }
+                | MenuItem::Submenu(Submenu { icon: Some(_), .. })
         )
     });
     let on_node = use_callback(move |(index, node): (usize, NodeRef)| {
@@ -278,30 +353,34 @@ pub(super) fn Level(
     });
     let opened = *submenu.read();
     let open_row = opened.and_then(|(index, start)| match items.get(index) {
-        Some(MenuItem::Submenu { label, items, .. }) => {
-            Some((index, start, label.clone(), Rc::new(items.clone())))
-        }
+        Some(MenuItem::Submenu(submenu)) => Some((
+            index,
+            start,
+            submenu.label.clone(),
+            Rc::new(submenu.items.clone()),
+        )),
         _ => None,
     });
 
     // A row is known by its key, a heading or a line by its place.
-    let rows = items.iter().enumerate().map(|(index, item)| {
+    let entries = items.iter().zip(entry_keys(&items)).enumerate();
+    let rows = entries.map(|(index, (item, key))| {
         let row_id = format!("{menu_id}-{index}");
         let is_active = active == Some(index);
         match item {
             MenuItem::Action(action) => rsx! {
                 ActionRow {
-                    key: "{action.key}",
+                    key: "{key}",
                     id: row_id, index, action: action.clone(), active: is_active, has_icons,
-                    on_hover: hover, on_run: activate, on_node,
+                    on_hover: hover, on_run: activate, on_beside: beside, on_node,
                 }
             },
-            MenuItem::Submenu { label, icon, .. } => {
+            MenuItem::Submenu(submenu) => {
                 let expanded = open_row.as_ref().filter(|(open, ..)| *open == index);
                 rsx! {
                     SubmenuRow {
-                        key: "{label}",
-                        id: row_id, index, label: label.clone(), icon: *icon, active: is_active, has_icons,
+                        key: "{key}",
+                        id: row_id, index, submenu: submenu.clone(), active: is_active, has_icons,
                         expanded: expanded.is_some(),
                         on_hover: hover, on_open: activate, on_node,
                         if let Some((_, start, label, items)) = expanded.cloned() {
@@ -314,20 +393,21 @@ pub(super) fn Level(
                                 keys: sub_keys,
                                 on_close: close_submenu,
                                 on_done,
+                                on_enter: keep_submenu,
                             }
                         }
                     }
                 }
             }
             MenuItem::Group(label) => rsx! {
-                div { key: "{index}", class: "dxc-menu-group", role: "presentation", "{label}" }
+                div { key: "{key}", class: "dxc-menu-group", role: "presentation", "{label}" }
             },
             MenuItem::Separator => rsx! {
-                div { key: "{index}", class: "dxc-menu-line", role: "separator" }
+                div { key: "{key}", class: "dxc-menu-line", role: "separator" }
             },
             MenuItem::Custom(content) => rsx! {
                 div {
-                    key: "{index}",
+                    key: "{key}",
                     class: "dxc-menu-custom",
                     // Its keys are its own, but it does not hold the menu open.
                     onkeydown: move |event| {
@@ -362,6 +442,11 @@ pub(super) fn Level(
                         event.prevent_default();
                         on_done.call(());
                     }
+                } else if event.key() == Key::Enter
+                    && event.modifiers().intersects(Modifiers::CONTROL | Modifiers::META)
+                {
+                    event.prevent_default();
+                    keys.beside();
                 } else if plain && on_key.call(event.key()) {
                     event.prevent_default();
                 }
@@ -381,6 +466,10 @@ pub(super) fn Level(
     }
 }
 
+fn opens(rows: &[MenuItem], index: usize) -> bool {
+    matches!(rows.get(index), Some(MenuItem::Submenu(submenu)) if !submenu.disabled)
+}
+
 #[component]
 fn ActionRow(
     id: String,
@@ -390,6 +479,7 @@ fn ActionRow(
     has_icons: bool,
     on_hover: Callback<usize>,
     on_run: Callback<usize>,
+    on_beside: Callback<(usize, Modifiers), bool>,
     on_node: Callback<(usize, NodeRef)>,
 ) -> Element {
     let onmounted = use_row_node(index, on_node);
@@ -439,7 +529,11 @@ fn ActionRow(
                     if action.disabled {
                         event.prevent_default();
                     } else {
-                        follow(event, &to, None);
+                        if on_beside.call((index, event.modifiers())) {
+                            event.prevent_default();
+                            return;
+                        }
+                        follow(event, &to, false, None);
                         on_run.call(index);
                     }
                 },
@@ -453,7 +547,11 @@ fn ActionRow(
             aria_checked: checked, aria_disabled: disabled,
             "data-active": active.then_some("true"), "data-danger": danger,
             onmounted, onpointermove,
-            onclick: move |_| on_run.call(index),
+            onclick: move |event| {
+                if !on_beside.call((index, event.modifiers())) {
+                    on_run.call(index);
+                }
+            },
             {content}
         }
     }
@@ -464,8 +562,7 @@ fn ActionRow(
 fn SubmenuRow(
     id: String,
     index: usize,
-    label: String,
-    icon: Option<super::super::Icon>,
+    submenu: Submenu,
     active: bool,
     has_icons: bool,
     expanded: bool,
@@ -480,6 +577,7 @@ fn SubmenuRow(
             class: "dxc-menu-row", id, role: "menuitem", tabindex: "-1",
             aria_haspopup: "menu",
             aria_expanded: expanded.to_string(),
+            aria_disabled: submenu.disabled.then_some("true"),
             "data-active": active.then_some("true"),
             onmounted,
             onpointermove: move |event| {
@@ -488,12 +586,15 @@ fn SubmenuRow(
                 }
             },
             onclick: move |_| on_open.call(index),
-            if let Some(icon) = icon {
+            if let Some(icon) = submenu.icon {
                 IconSlot { icon }
             } else if has_icons {
                 span { class: "dxc-icon" }
             }
-            span { class: "dxc-menu-text", span { class: "dxc-menu-label", "{label}" } }
+            span { class: "dxc-menu-text",
+                span { class: "dxc-menu-label", "{submenu.label}" }
+                if let Some(detail) = submenu.detail { span { class: "dxc-menu-detail", "{detail}" } }
+            }
             span { class: "dxc-icon dxc-menu-more", aria_hidden: "true", ChevronRight {} }
         }
         {children}

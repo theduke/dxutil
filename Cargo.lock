@@ -3044,6 +3044,7 @@ dependencies = [
  "dxhighlight",
  "dxterm",
  "serde_json",
+ "time",
 ]
 
 [[package]]

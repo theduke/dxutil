@@ -6,7 +6,7 @@ use dxutil::web::EventListener;
 use web_sys::wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlDialogElement, HtmlElement, Node};
 
-use super::{OverlayEvents, Rect};
+use super::{NodeRef, OverlayEvents, Rect};
 
 const TABBABLE: &str = "a[href], button:not(:disabled), input:not(:disabled), \
     select:not(:disabled), textarea:not(:disabled), summary, [contenteditable=true], \
@@ -112,6 +112,7 @@ pub(super) fn covered_below() -> Option<f64> {
 pub(super) fn on_escape(
     is_top: impl Fn() -> bool + 'static,
     on_close: Callback<()>,
+    take: bool,
 ) -> Option<EventListener> {
     let handler = move |event: web_sys::Event| {
         let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
@@ -119,8 +120,10 @@ pub(super) fn on_escape(
         };
         // Escape in an input method only ends the composition.
         if key.key() == "Escape" && !key.is_composing() && is_top() {
-            event.prevent_default();
-            event.stop_immediate_propagation();
+            if take {
+                event.prevent_default();
+                event.stop_immediate_propagation();
+            }
             on_close.call(());
         }
     };
@@ -153,8 +156,13 @@ pub(super) fn caret() -> Option<Rect> {
 pub(super) struct FocusReturn(Vec<HtmlElement>);
 
 impl FocusReturn {
-    pub(super) fn capture() -> Self {
-        let mut places: Vec<HtmlElement> = active().into_iter().collect();
+    pub(super) fn capture(opener: Option<NodeRef>) -> Self {
+        // Safari does not focus a button that is clicked, so the opener is a place too.
+        let mut places: Vec<HtmlElement> = active()
+            .filter(|active| active.tag_name() != "BODY")
+            .into_iter()
+            .chain(opener.and_then(|node| html(&*node.peek()?)))
+            .collect();
         // A menu that opens this overlay closes at the same time. Its opener stays.
         LAYERS.with_borrow(|layers| {
             for (layer, focus) in layers.iter().rev() {
@@ -205,7 +213,7 @@ pub(super) struct Page {
 impl Page {
     pub(super) fn open(layer: &Rc<MountedData>, events: OverlayEvents) -> Option<Self> {
         let layer = html(layer)?;
-        let before = FocusReturn::capture().0;
+        let before = FocusReturn::capture(events.opener).0;
         // Both fail only if it is shown already.
         let mut by_browser = None;
         match layer.dyn_ref::<HtmlDialogElement>() {
