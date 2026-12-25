@@ -1,6 +1,7 @@
 //! The public block editor: synchronous Rust engine state and a wasm DOM adapter.
 mod change_validation;
 use crate::engine::{Command, EditorEngine, EngineInput, EngineOptions, EngineOutput, Profile};
+use crate::styles::{self, Style};
 use crate::{
     AttributeMap, ComponentDocumentV2, ComponentNode, EditorCatalog, EngineEvent, HistoryPolicy,
     InsertAt,
@@ -663,8 +664,8 @@ pub fn ComponentEditor(
         });
     }
     rsx! {
-        style { {crate::component::DXEDITOR_STYLE} }
-        style { {include_str!("profiles/block_document.css")} }
+        Style { css: styles::EDITOR }
+        Style { css: styles::BLOCKS }
         div { class: "dxeditor dxeditor--blocks", "data-engine": "rust", "data-dxeditor-session": "{session}", "data-dxeditor-ready": ready().to_string(),
             ondragover: move |event: DragEvent| {
                 if !read_only {

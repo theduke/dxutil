@@ -1,5 +1,6 @@
 use crate::{
     CodeSelection, FindQuery, FindSummary, HighlightSession, LineTarget, language_for_path, search,
+    styles::Style,
 };
 mod find;
 mod lines;
@@ -13,7 +14,6 @@ use std::{
 };
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-pub(crate) const CSS: &str = include_str!("code.css");
 const LINE_HEIGHT: usize = 20;
 const OVERSCAN: usize = 12;
 const DEFER_PARSE_BYTES: usize = 128 * 1024;
@@ -252,7 +252,7 @@ pub fn CodeView(
     let selection_id = id.clone();
     let key_selection_id = id.clone();
     rsx! {
-        style { "{CSS}" }
+        Style {}
         div {
             id,
             class: "dxhighlight",

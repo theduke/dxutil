@@ -1,12 +1,14 @@
 //! A DOM-row terminal renderer shared by Dioxus web, desktop and Native.
 mod keyboard;
 mod platform;
+mod styles;
 mod view;
 
 use dioxus::prelude::*;
 pub use dxterm_core::{TerminalLink, TerminalTheme};
 use futures::{future::poll_fn, task::AtomicWaker};
 use std::{cell::RefCell, task::Poll};
+pub use styles::{CSS, HostStyles};
 pub use view::{TerminalView, TerminalViewProps};
 
 enum Frame {

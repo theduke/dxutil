@@ -1,4 +1,6 @@
-use crate::{Frame, TerminalLink, TerminalTheme, TerminalWriter, keyboard, platform};
+use crate::{
+    Frame, TerminalLink, TerminalTheme, TerminalWriter, keyboard, platform, styles::Style,
+};
 use dioxus::core::Task;
 use dioxus::prelude::*;
 use dxterm_core::{
@@ -453,7 +455,7 @@ pub fn TerminalView(
     );
     let input_id = format!("{id}-input");
     rsx! {
-        style { {include_str!("terminal.css")} }
+        Style {}
         div {
             id, class:"dxterm", role:"application", aria_label:"Interactive terminal", aria_roledescription:"terminal",
             tabindex:if cfg!(all(any(feature="web",feature="desktop"),not(feature="native"))) {"-1"} else {"0"},
