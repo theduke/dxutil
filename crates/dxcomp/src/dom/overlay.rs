@@ -15,13 +15,24 @@ pub(crate) const TOP_LAYER: bool = cfg!(all(feature = "web", target_arch = "wasm
 
 thread_local! {
     /// The open overlays, innermost last.
-    static OPEN: RefCell<Vec<(u64, Callback<()>)>> = const { RefCell::new(Vec::new()) };
+    static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
     static NEXT: Cell<u64> = const { Cell::new(0) };
 }
 
+struct Open {
+    id: u64,
+    close: Callback<()>,
+    /// Takes the focus when what was opened later has gone. The browser knows the very control
+    /// that had it.
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    surface: Option<NodeRef>,
+}
+
 /// Closes the innermost overlay. `false` if none is open.
-pub(crate) fn dismiss_top() -> bool {
-    let top = OPEN.with_borrow(|open| open.last().map(|(_, close)| *close));
+///
+/// For the back button of a device; Escape does it by itself.
+pub fn dismiss_top() -> bool {
+    let top = OPEN.with_borrow(|open| open.last().map(|top| top.close));
     if let Some(close) = top {
         close.call(());
     }
@@ -31,14 +42,74 @@ pub(crate) fn dismiss_top() -> bool {
 /// What an overlay wants to hear from the page around it.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct OverlayEvents {
-    /// Escape, or a press outside. `None` for an overlay that does not react, like a tooltip.
+    /// Escape. `None` for an overlay that does not react, like a tooltip.
     pub(crate) on_close: Option<Callback<()>>,
+    /// A press outside closes it as well.
+    pub(crate) light: bool,
+    /// Nothing else can be used while it is open. The layer must be a `dialog`.
+    pub(crate) modal: bool,
     /// Something scrolled or changed its size, so the place may be wrong.
     pub(crate) on_move: Callback<()>,
     /// The element that opens and closes the overlay itself.
     pub(crate) opener: Option<NodeRef>,
     /// Give the focus back in the end.
     pub(crate) return_focus: bool,
+}
+
+/// Closes something that is not a part of this crate in the order of the overlays: while
+/// `active` is set, Escape and [`dismiss_top`] call `on_dismiss` unless an overlay was opened
+/// later.
+pub fn use_dismiss(active: ReadSignal<bool>, on_dismiss: Callback<()>) {
+    let mut entry = use_hook(|| CopyValue::new(None::<Entry>));
+    use_effect(move || {
+        // The old one goes first, so that its place in the order goes too.
+        entry.set(None);
+        if active() {
+            entry.set(Some(Entry::new(on_dismiss)));
+        }
+    });
+}
+
+/// A place in the order of overlays that lasts as long as this value.
+struct Entry {
+    id: u64,
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    _escape: Option<dxutil::web::EventListener>,
+}
+
+impl Entry {
+    fn new(on_close: Callback<()>) -> Self {
+        let id = NEXT.with(|next| next.replace(next.get() + 1));
+        OPEN.with_borrow_mut(|open| {
+            open.push(Open {
+                id,
+                close: on_close,
+                #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+                surface: None,
+            });
+        });
+        Self {
+            id,
+            #[cfg(all(feature = "web", target_arch = "wasm32"))]
+            _escape: web::on_escape(move || is_top(id), on_close),
+        }
+    }
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        OPEN.with_borrow_mut(|open| open.retain(|open| open.id != self.id));
+    }
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+fn is_top(id: u64) -> bool {
+    OPEN.with_borrow(|open| open.last().is_some_and(|top| top.id == id))
+}
+
+#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+fn top_surface() -> Option<NodeRef> {
+    OPEN.with_borrow(|open| open.last().and_then(|top| top.surface))
 }
 
 /// Keeps the calling component on the stack of overlays as long as it lives.
@@ -53,8 +124,11 @@ pub(crate) fn use_overlay(events: OverlayEvents) -> Overlay {
 pub(crate) struct Overlay(Rc<Inner>);
 
 struct Inner {
-    id: u64,
+    /// Taken when it closes, so before what waits for the focus.
+    entry: RefCell<Option<Entry>>,
     events: OverlayEvents,
+    /// Something in the layer has had the focus.
+    focused: Cell<bool>,
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
     page: RefCell<Option<web::Page>>,
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -63,13 +137,10 @@ struct Inner {
 
 impl Inner {
     fn new(events: OverlayEvents) -> Self {
-        let id = NEXT.with(|next| next.replace(next.get() + 1));
-        if let Some(close) = events.on_close {
-            OPEN.with_borrow_mut(|open| open.push((id, close)));
-        }
         Self {
-            id,
+            entry: RefCell::new(events.on_close.map(Entry::new)),
             events,
+            focused: Cell::new(false),
             #[cfg(all(feature = "web", target_arch = "wasm32"))]
             page: RefCell::new(None),
             #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -78,17 +149,22 @@ impl Inner {
     }
 
     fn close(&self) {
-        OPEN.with_borrow_mut(|open| open.retain(|(id, _)| *id != self.id));
+        self.entry.take();
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
         if let Some(page) = self.page.take()
             && self.events.return_focus
         {
+            page.release();
             self.focus.restore(page.layer());
         }
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
         if self.events.return_focus
             && dioxus::core::Runtime::try_current().is_some()
-            && let Some(node) = self.events.opener.and_then(NodeRef::peek)
+            && let Some(node) = self
+                .events
+                .opener
+                .or_else(top_surface)
+                .and_then(NodeRef::peek)
         {
             // The task must outlive the overlay.
             dioxus::core::spawn_forever(async move {
@@ -103,27 +179,52 @@ impl Overlay {
     pub(crate) fn show(&self, layer: &Rc<MountedData>) {
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
         {
-            let id = self.0.id;
-            let is_top =
-                move || OPEN.with_borrow(|open| open.last().is_some_and(|(top, _)| *top == id));
-            let page = web::Page::open(layer, self.0.events, is_top);
+            let page = web::Page::open(layer, self.0.events);
             self.0.page.replace(page);
         }
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
         let _ = layer;
     }
 
-    /// Whether the focus is already in the layer, for example by `autofocus`.
-    pub(crate) fn has_focus(&self) -> bool {
+    /// Gives the focus back while the layer stays, for a control in it that goes away.
+    pub(crate) fn return_focus(&self) {
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
-        return self
+        if let Some(page) = self.0.page.borrow().as_ref() {
+            self.0.focus.restore(page.layer());
+        }
+    }
+
+    /// For `onfocusin` of the layer.
+    pub(crate) fn note_focus(&self) {
+        self.0.focused.set(true);
+    }
+
+    /// Gives the focus to the surface, unless something in the layer has asked for it, such as
+    /// a field with `autofocus`.
+    pub(crate) async fn take_focus(&self, surface: NodeRef) {
+        #[cfg(all(feature = "web", target_arch = "wasm32"))]
+        let has_focus = self
             .0
             .page
             .borrow()
             .as_ref()
             .is_some_and(web::Page::has_focus);
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
-        false
+        let has_focus = {
+            if let Some(entry) = self.0.entry.borrow().as_ref() {
+                OPEN.with_borrow_mut(|open| {
+                    if let Some(open) = open.iter_mut().find(|open| open.id == entry.id) {
+                        open.surface = Some(surface);
+                    }
+                });
+            }
+            // Only events tell here, and they take their time.
+            dioxus_sdk_time::sleep(std::time::Duration::from_millis(60)).await;
+            self.0.focused.get()
+        };
+        if !has_focus {
+            surface.focus().await;
+        }
     }
 }
 
@@ -171,4 +272,13 @@ pub(crate) fn focused_rect() -> Option<Rect> {
     return web::focused_rect();
     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
     None
+}
+
+/// How much of the window's lower end an on-screen keyboard covers, where the window does not
+/// shrink for it.
+pub(crate) fn covered_below() -> f64 {
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    return web::covered_below().unwrap_or(0.0);
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    0.0
 }

@@ -1,0 +1,158 @@
+@layer dx.components {
+  .dxc-stage {
+    /* Room for a margin, and for a keyboard that covers the page. */
+    --d-edge: 24px;
+    box-sizing: border-box;
+    padding: var(--d-edge) var(--d-edge) calc(var(--d-edge) + var(--d-covered, 0px));
+
+    /* Not on a closed dialog, which the browser hides. */
+    &:is(:modal, :popover-open), &[data-fallback] { display: flex; }
+    &::backdrop { background: none; }
+    &[data-fallback] { z-index: 45; }
+    &[data-place="center"] { align-items: flex-start; justify-content: center; padding-top: min(11vh, 96px); }
+    &[data-place="center"][data-size="full"] { padding-top: var(--d-edge); }
+    &[data-place="bottom"] { align-items: flex-end; justify-content: center; }
+    &[data-place="right"] { justify-content: flex-end; }
+    &[data-place="left"] { justify-content: flex-start; }
+    &:is([data-place="bottom"], [data-place="right"], [data-place="left"]) { padding: 0 0 var(--d-covered, 0px); }
+  }
+
+  .dxc-stage > .dxc-scrim {
+    display: block;
+    /* The wheel does not reach the page behind. */
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--dx-scrim);
+    animation: dxc-fade-in var(--dx-fast);
+  }
+
+  .dxc-panel {
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    max-height: 100%;
+    overflow: hidden;
+    border: 1px solid var(--dx-border);
+    border-radius: var(--dx-radius-sheet);
+    outline: none;
+    background: var(--dx-surface-pop);
+    box-shadow: var(--dx-shadow-3);
+    pointer-events: auto;
+    translate: 0 var(--d-drag, 0px);
+    transition: translate var(--dx-fast);
+    animation: dxc-panel-in var(--dx-fast);
+
+    [data-dragging] > & { transition: none; }
+    [data-size="400"] > & { width: min(400px, 100%); }
+    [data-size="520"] > & { width: min(520px, 100%); }
+    [data-size="720"] > & { width: min(720px, 100%); }
+    [data-size="full"] > & { width: 100%; height: 100%; }
+    :is([data-place="right"], [data-place="left"]) > & { width: min(420px, 100%); height: 100%; border-width: 0 0 0 1px; border-radius: 0; --d-from: 24px 0; }
+    [data-place="left"] > & { border-width: 0 1px 0 0; --d-from: -24px 0; }
+    [data-place="bottom"] > & {
+      width: min(720px, 100%);
+      max-height: calc(100% - 24px);
+      border-width: 1px 1px 0;
+      border-radius: var(--dx-radius-sheet) var(--dx-radius-sheet) 0 0;
+      --d-from: 0 24px;
+    }
+    [data-place="bottom"][data-half] > & { max-height: 50%; }
+  }
+
+  @keyframes dxc-panel-in { from { opacity: 0; translate: var(--d-from, 0 8px); } }
+
+  .dxc-panel-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    flex: none;
+    padding: 16px 16px 12px 20px;
+  }
+  .dxc-panel-title {
+    flex: 1;
+    min-width: 0;
+    padding-top: 4px;
+    & > .dxc-panel-name { margin: 0; color: inherit; font: 620 16px/22px var(--dx-font); letter-spacing: -.01em; overflow-wrap: anywhere; }
+    & > .dxc-panel-description { margin: 4px 0 0; color: var(--dx-text-muted); font: 400 var(--dx-type-ui) var(--dx-font); }
+  }
+
+  .dxc-panel-main { flex: 1 1 auto; min-height: 0; display: flex; }
+  .dxc-panel-side { flex: 0 0 190px; min-height: 0; overflow: auto; padding: 4px 8px 16px; border-inline-end: 1px solid var(--dx-border); }
+  .dxc-panel-body {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 4px 20px 20px;
+    overflow-wrap: anywhere;
+  }
+  .dxc-panel-foot {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 16px calc(12px + var(--d-safe, 0px));
+    border-top: 1px solid var(--dx-border);
+  }
+  .dxc-panel-error {
+    flex: none;
+    margin: 0 16px 12px;
+    padding: 8px 12px;
+    border-radius: var(--dx-radius-control);
+    background: var(--dx-bad-soft);
+    color: var(--dx-bad-text);
+    overflow-wrap: anywhere;
+  }
+
+  .dxc-drag-cover { position: fixed; inset: 0; z-index: 60; touch-action: none; }
+  .dxc-panel-grip { touch-action: none; -webkit-user-select: none; user-select: none; }
+  /* A handle where the sheet can be dragged. */
+  [data-place="bottom"] > .dxc-panel > .dxc-panel-grip::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: calc(50% - 18px);
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--dx-border-strong);
+  }
+
+  @media (max-width: 759.98px) {
+    .dxc-stage[data-place] { align-items: flex-end; justify-content: center; padding: 0 0 var(--d-covered, 0px); --d-safe: env(safe-area-inset-bottom); }
+    .dxc-stage > .dxc-panel {
+      width: 100%;
+      height: auto;
+      max-height: calc(100% - 24px);
+      border-width: 1px 0 0;
+      border-radius: var(--dx-radius-sheet) var(--dx-radius-sheet) 0 0;
+      --d-from: 0 24px;
+      &:not(:has(> .dxc-panel-foot)) > .dxc-panel-main { padding-bottom: var(--d-safe); }
+    }
+    .dxc-stage[data-size="full"] > .dxc-panel { height: calc(100% - 24px); }
+    .dxc-stage[data-place] > .dxc-panel > .dxc-panel-grip::before {
+      content: "";
+      position: absolute;
+      top: 6px;
+      left: calc(50% - 18px);
+      width: 36px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--dx-border-strong);
+    }
+    .dxc-panel-main { flex-direction: column; }
+    .dxc-panel-side { flex: none; max-height: 34%; padding: 0 12px 8px; border-inline-end: 0; border-bottom: 1px solid var(--dx-border); }
+    .dxc-panel-side + .dxc-panel-body { padding-top: 16px; }
+    /* Below a shrunk window the content still scrolls, and the footer stays. */
+    .dxc-panel-body { min-height: 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dxc-panel { animation: none; transition: none; }
+  }
+}

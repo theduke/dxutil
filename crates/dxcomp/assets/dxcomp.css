@@ -104,7 +104,7 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
-:where(body, h1, h2, h3, h4, h5, h6, p, pre, figure, blockquote, dl, dd, ul, ol) {
+:where(body, h1, h2, h3, h4, h5, h6, p, pre, figure, blockquote, dl, dd, ul, ol):where(:not([class^="dxc-"], [class*=" dxc-"])) {
   margin: 0;
 }
 
@@ -171,7 +171,7 @@ html {
   resize: vertical;
 }
 
-:where(dialog) {
+:where(dialog):where(:not([class^="dxc-"], [class*=" dxc-"])) {
   padding: 0;
   border: 0;
 }

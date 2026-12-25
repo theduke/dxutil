@@ -90,6 +90,8 @@ pub fn Floating(
     let (layer, placement, update) = use_placement(anchor, panel, side, align, gap);
     let overlay = use_overlay(OverlayEvents {
         on_close: Some(on_close),
+        light: true,
+        modal: false,
         on_move: update,
         opener: match anchor {
             Anchor::Node(node) => Some(node),
@@ -100,9 +102,11 @@ pub fn Floating(
 
     // A layer can take the focus once it is shown, which `layer` tells.
     let shown = overlay.clone();
+    let noting = overlay.clone();
     use_effect(move || {
-        if !keep_selection && layer.is_mounted() && panel.is_mounted() && !shown.has_focus() {
-            spawn(async move { panel.focus().await });
+        if !keep_selection && layer.is_mounted() && panel.is_mounted() {
+            let shown = shown.clone();
+            spawn(async move { shown.take_focus(panel).await });
         }
     });
 
@@ -137,6 +141,7 @@ pub fn Floating(
                 overlay.show(&event.data());
                 layer.set(event);
             },
+            onfocusin: move |_| noting.note_focus(),
             onclick: move |event| event.stop_propagation(),
             ondoubleclick: move |event| event.stop_propagation(),
             oncontextmenu: move |event| event.stop_propagation(),
@@ -197,6 +202,8 @@ pub(crate) fn FloatingText(anchor: NodeRef, side: Side, text: String) -> Element
         use_placement(Anchor::Node(anchor), panel, side, Align::Center, 6.0);
     let overlay = use_overlay(OverlayEvents {
         on_close: None,
+        light: false,
+        modal: false,
         on_move: update,
         opener: None,
         return_focus: false,

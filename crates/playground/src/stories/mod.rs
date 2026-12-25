@@ -2,6 +2,7 @@ mod actions_fields;
 mod code;
 mod components;
 mod core;
+mod core_dialog;
 mod core_overlay;
 mod editor;
 mod form;
@@ -21,6 +22,10 @@ pub fn render(id: &str) -> Element {
         "core-segmented" => rsx! { core::SegmentedStory {} },
         "core-popover" => rsx! { core_overlay::Popovers {} },
         "core-menu" => rsx! { core_overlay::Menus {} },
+        "core-dialog" => rsx! { core_dialog::Dialogs {} },
+        "core-sheet" => rsx! { core_dialog::Sheets {} },
+        "core-toast" => rsx! { core_dialog::ToastStory {} },
+        "core-split" => rsx! { core_dialog::Splits {} },
         "core-tooltip" => rsx! { core_overlay::Tooltips {} },
         "inputs" => rsx! { components::Inputs {} },
         "dialog" => rsx! { components::DialogStory {} },
@@ -41,6 +46,9 @@ pub fn render(id: &str) -> Element {
 pub fn source(id: &str) -> &'static str {
     match id {
         "actions-fields" => include_str!("actions_fields.rs"),
+        "core-dialog" | "core-sheet" | "core-toast" | "core-split" => {
+            include_str!("core_dialog.rs")
+        }
         "core-popover" | "core-menu" | "core-tooltip" => include_str!("core_overlay.rs"),
         id if id.starts_with("core-") => include_str!("core.rs"),
         "markdown" | "composer" => include_str!("editor.rs"),

@@ -109,6 +109,51 @@ In the browser overlays are in the top layer. Other renderers use fixed elements
 element around an overlay must not have `transform`, `filter` or `contain: layout`, and
 `Anchor::Caret` is at the bottom of the window.
 
+### Dialogs, sheets and messages
+
+```rust
+use dioxus::prelude::*;
+use dxcomp::parts::{Button, Dialog, Look, Toast, ToastProvider, use_toasts};
+
+fn App() -> Element {
+    rsx! { ToastProvider { Rename {} } }
+}
+
+#[component]
+fn Rename() -> Element {
+    let mut open = use_signal(|| false);
+    let toasts = use_toasts();
+    rsx! {
+        Button { onclick: move |_| open.set(true), "Rename" }
+        Dialog {
+            open, title: "Rename", on_close: move |()| open.set(false),
+            footer: rsx! {
+                Button {
+                    look: Look::Primary,
+                    onclick: move |_| {
+                        open.set(false);
+                        toasts.show(Toast::done("Renamed").action("Undo", || {}));
+                    },
+                    "Rename"
+                }
+            },
+            input { autofocus: true, aria_label: "Name" }
+        }
+    }
+}
+```
+
+`Dialog`, `AlertDialog` and `Sheet` are shown while `open` is set, and `on_close` only asks:
+the owner may keep them open. A `Sheet` with `SheetLimit::Half` and without `modal` leaves the
+page usable and tells with `on_free_height` how much of it stays visible. The browser disables
+everything outside of a modal dialog, so an open one also shows the messages.
+
+`dom::dismiss_top` closes the innermost overlay, for the back button of a device, and
+`dom::use_dismiss` gives something else a place in that order.
+
+`SplitPane` puts a divider between two areas. Its `size` is a signal that only the box around
+the pane reads, so moving the divider does not draw the content again.
+
 ### Tokens
 
 All rules are in the cascade layers `dx.reset` and `dx.components`; unlayered application

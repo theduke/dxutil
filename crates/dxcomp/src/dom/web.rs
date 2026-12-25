@@ -1,10 +1,10 @@
 //! The browser's side of [`super`], with `web-sys`.
 use std::rc::Rc;
 
-use dioxus::prelude::{Event, MountedData, MouseData};
+use dioxus::prelude::{Callback, Event, MountedData, MouseData};
 use dxutil::web::EventListener;
 use web_sys::wasm_bindgen::JsCast;
-use web_sys::{Element, HtmlElement, Node};
+use web_sys::{Element, HtmlDialogElement, HtmlElement, Node};
 
 use super::{OverlayEvents, Rect};
 
@@ -94,6 +94,41 @@ pub(super) fn viewport() -> Option<Rect> {
     })
 }
 
+pub(super) fn covered_below() -> Option<f64> {
+    let window = web_sys::window()?;
+    let view = window.visual_viewport()?;
+    // Zooming with two fingers also makes the view smaller.
+    if (view.scale() - 1.0).abs() > 0.01 {
+        return None;
+    }
+    let height = window.inner_height().ok()?.as_f64()?;
+    Some(
+        (height - view.height() - view.offset_top())
+            .max(0.0)
+            .round(),
+    )
+}
+
+pub(super) fn on_escape(
+    is_top: impl Fn() -> bool + 'static,
+    on_close: Callback<()>,
+) -> Option<EventListener> {
+    let handler = move |event: web_sys::Event| {
+        let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
+            return;
+        };
+        // Escape in an input method only ends the composition.
+        if key.key() == "Escape" && !key.is_composing() && is_top() {
+            event.prevent_default();
+            event.stop_immediate_propagation();
+            on_close.call(());
+        }
+    };
+    // Capture, so that no handler of the page can keep the event from here.
+    let document = document()?;
+    EventListener::new(&document, "keydown", true, handler).ok()
+}
+
 pub(super) fn caret() -> Option<Rect> {
     let selection = web_sys::window()?.get_selection().ok()??;
     if selection.range_count() == 0 {
@@ -137,13 +172,18 @@ impl FocusReturn {
             Some(active) => layer.contains(Some(&active)) || active.tag_name() == "BODY",
             None => true,
         };
-        if ours
-            && let Some(place) = self
-                .0
-                .iter()
-                .find(|place| place.is_connected() && !layer.contains(Some(place)))
-        {
-            focus(place);
+        if !ours {
+            return;
+        }
+        for place in &self.0 {
+            // One in a dialog that closes at the same time does not take it.
+            if place.is_connected()
+                && !layer.contains(Some(place))
+                && focus(place)
+                && active().as_ref() == Some(place)
+            {
+                return;
+            }
         }
     }
 }
@@ -157,19 +197,26 @@ thread_local! {
 /// An overlay's layer in the page, and its listeners. Dropping it removes them.
 pub(super) struct Page {
     layer: HtmlElement,
+    /// What the browser focused by its own rules, which prefer a close button.
+    by_browser: Option<HtmlElement>,
     _listeners: Vec<EventListener>,
 }
 
 impl Page {
-    pub(super) fn open(
-        layer: &Rc<MountedData>,
-        events: OverlayEvents,
-        is_top: impl Fn() -> bool + 'static,
-    ) -> Option<Self> {
+    pub(super) fn open(layer: &Rc<MountedData>, events: OverlayEvents) -> Option<Self> {
         let layer = html(layer)?;
         let before = FocusReturn::capture().0;
-        // Fails only if it is shown already.
-        let _ = layer.show_popover();
+        // Both fail only if it is shown already.
+        let mut by_browser = None;
+        match layer.dyn_ref::<HtmlDialogElement>() {
+            Some(dialog) if events.modal => {
+                let _ = dialog.show_modal();
+                by_browser = active().filter(|active| !active.has_attribute("autofocus"));
+            }
+            _ => {
+                let _ = layer.show_popover();
+            }
+        }
         LAYERS.with_borrow_mut(|layers| layers.push((layer.clone().into(), before)));
 
         let window = web_sys::window()?;
@@ -182,21 +229,22 @@ impl Page {
             };
 
         if let Some(on_close) = events.on_close {
+            // A back gesture reaches a modal dialog like this, without a key. A file field in
+            // it sends an event of the same name.
+            let dialog = layer.clone();
             listen(
-                &document,
-                "keydown",
+                &layer,
+                "cancel",
                 Box::new(move |event| {
-                    let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
-                        return;
-                    };
-                    // Escape in an input method only ends the composition.
-                    if key.key() == "Escape" && !key.is_composing() && is_top() {
+                    let target = event.target().and_then(|t| t.dyn_into::<Node>().ok());
+                    if dialog.is_same_node(target.as_ref()) {
                         event.prevent_default();
-                        event.stop_immediate_propagation();
                         on_close.call(());
                     }
                 }),
             );
+        }
+        if let Some(on_close) = events.on_close.filter(|_| events.light) {
             let inside = layer.clone();
             listen(
                 &document,
@@ -232,8 +280,16 @@ impl Page {
         }
         Some(Self {
             layer,
+            by_browser,
             _listeners: listeners,
         })
+    }
+
+    /// Lets the page behind a modal dialog take the focus again.
+    pub(super) fn release(&self) {
+        if let Some(dialog) = self.layer.dyn_ref::<HtmlDialogElement>() {
+            dialog.close();
+        }
     }
 
     pub(super) fn layer(&self) -> &Node {
@@ -241,7 +297,9 @@ impl Page {
     }
 
     pub(super) fn has_focus(&self) -> bool {
-        active().is_some_and(|active| self.layer.contains(Some(&active)))
+        active().is_some_and(|active| {
+            self.layer.contains(Some(&active)) && self.by_browser.as_ref() != Some(&active)
+        })
     }
 }
 

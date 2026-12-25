@@ -1,0 +1,56 @@
+@layer dx.components {
+  .dxc-toasts {
+    box-sizing: border-box;
+    padding: calc(14px + env(safe-area-inset-top)) 12px 0;
+    &[data-fallback] { z-index: 60; }
+  }
+
+  .dxc-toast-list {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+    pointer-events: auto;
+  }
+
+  /* Dark in both modes, so it stands out from any page. */
+  .dxc-toast {
+    box-sizing: border-box;
+    color-scheme: dark;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: min(520px, 100%);
+    min-height: 44px;
+    padding: 6px 8px 6px 14px;
+    border: 1px solid var(--dx-border);
+    border-radius: 14px;
+    background: var(--dx-surface-pop);
+    color: var(--dx-text);
+    box-shadow: var(--dx-shadow-3);
+    animation: dxc-toast-in var(--dx-fast);
+
+    & > .dxc-icon { color: var(--dx-text-muted); }
+    &[data-tone="accent"] > .dxc-icon { color: var(--dx-accent-text); }
+    &[data-tone="ok"] > .dxc-icon { color: var(--dx-ok-text); }
+    &[data-tone="warn"] > .dxc-icon { color: var(--dx-warn-text); }
+    &[data-tone="bad"] > .dxc-icon { color: var(--dx-bad-text); }
+  }
+
+  .dxc-toast-text {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    max-height: 30vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    & > strong { font-weight: 600; }
+  }
+  .dxc-toast-more { min-height: 34px; padding-block: 2px; color: var(--dx-text-muted); }
+
+  @keyframes dxc-toast-in { from { opacity: 0; translate: 0 -8px; } }
+
+  @media (prefers-reduced-motion: reduce) { .dxc-toast { animation: none; } }
+}

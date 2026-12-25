@@ -11,20 +11,26 @@ use dioxus::prelude::*;
 
 mod badge;
 mod button;
+mod dialog;
 mod floating;
 mod link;
 mod menu;
 mod popover;
 mod segmented;
+mod split;
+mod toast;
 mod tooltip;
 mod variants;
 
 pub use badge::*;
 pub use button::*;
+pub use dialog::*;
 pub use floating::{Align, Anchor, Floating, Placement, Side, TabEnd, place};
 pub use menu::*;
 pub use popover::*;
 pub use segmented::*;
+pub use split::{SplitPane, SplitSide};
+pub use toast::{Toast, ToastId, ToastProvider, ToastTime, Toasts, use_toasts};
 pub use tooltip::Tooltip;
 pub use variants::*;
 
@@ -41,6 +47,9 @@ pub const CSS: &str = concat!(
     include_str!("../../assets/parts/segmented.css"),
     include_str!("../../assets/parts/floating.css"),
     include_str!("../../assets/parts/menu.css"),
+    include_str!("../../assets/parts/dialog.css"),
+    include_str!("../../assets/parts/toast.css"),
+    include_str!("../../assets/parts/split.css"),
 );
 
 /// The class of an element that starts a theme of its own: `data-theme` (`light`, `dark`),

@@ -577,3 +577,190 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('tooltip')).toHaveText('Only the owner can share it');
   });
 });
+
+test('dialog: focus, a refused close, messages in it, failure and retry', async ({ page }) => {
+  await openStory(page, 'core-dialog', 'Core dialog');
+  const story = page.locator('.core-ground');
+  const edit = story.getByRole('button', { name: 'Edit collection' });
+  const dialog = page.getByRole('dialog', { name: 'Edit collection' });
+  const name = dialog.getByRole('textbox', { name: 'Name' });
+  await edit.click();
+  await expect(name).toBeFocused();
+  // The innermost overlay closes first.
+  await dialog.getByRole('button', { name: 'Kind: List' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  // Its button works, although nothing outside of the dialog can be used.
+  await dialog.getByRole('button', { name: 'Who else' }).click();
+  await page.getByRole('button', { name: 'Tell them' }).click();
+  await expect(page.getByRole('region', { name: 'Notifications' })).toHaveText('Told them');
+
+  await name.fill('Kitchen');
+  await page.keyboard.press('Escape');
+  const question = page.getByRole('alertdialog', { name: 'Leave without saving?' });
+  await expect(question).toBeVisible();
+  // A press outside is no answer.
+  await page.mouse.click(5, 400);
+  await expect(question).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(question).toHaveCount(0);
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('Kitchen');
+  await page.mouse.click(5, 400);
+  await question.getByRole('button', { name: 'Leave' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(edit).toBeFocused();
+
+  // Without a field that wants the focus the dialog has it, not its close button.
+  await story.getByRole('button', { name: 'Choose entries' }).click();
+  const isPanel = () => page.evaluate(() => document.activeElement?.className);
+  await expect.poll(isPanel).toBe('dxc-panel');
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click();
+
+  await story.getByRole('button', { name: 'Delete Kitchen' }).click();
+  const remove = page.getByRole('alertdialog').getByRole('button', { name: 'Delete' });
+  await remove.click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('alertdialog').getByText('Nothing was deleted')).toBeVisible();
+  await remove.click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(story.getByText('Deleted', { exact: true })).toBeVisible();
+});
+
+test('toast: time, pause, group, action and waiting ones', async ({ page }) => {
+  await openStory(page, 'core-toast', 'Core toast');
+  const story = page.locator('.core-ground');
+  const send = (name: string) => story.getByRole('button', { name, exact: true }).click();
+  const list = page.getByRole('region', { name: 'Notifications' });
+  await send('Done');
+  await expect(list).toContainText('Copied');
+  await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toHaveCount(1);
+  await list.getByText('Copied').hover();
+  await page.waitForTimeout(5_000);
+  await expect(list).toContainText('Copied');
+  await page.mouse.move(5, 500);
+  await expect(list).toHaveCount(0);
+
+  await send('Save again');
+  await send('Save again');
+  await expect(list.getByRole('group')).toHaveCount(1);
+  await expect(list).toContainText('2');
+  await send('Delete');
+  await list.getByRole('button', { name: 'Undo' }).click();
+  await expect(story.getByText('Restored: 1')).toBeVisible();
+  await page.mouse.move(5, 500);
+  await expect(list).toHaveCount(0);
+
+  await send('Five at once');
+  await expect(list.getByRole('group')).toHaveCount(3);
+  await expect(list).toContainText('2 more');
+  await page.waitForTimeout(500);
+  await list.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await expect(list).toContainText('File 4');
+  await list.getByRole('button', { name: 'Close all' }).click();
+  await expect(list).toHaveCount(0);
+});
+
+test('split: drag, keys and double click do not draw the content again', async ({ page }) => {
+  await openStory(page, 'core-split', 'Split pane');
+  const story = page.locator('.core-ground');
+  const status = story.getByRole('status');
+  const side = story.getByRole('separator', { name: 'Width of the sidebar' });
+  const drag = async (divider: typeof side, dx: number, dy: number) => {
+    const before = (await status.textContent())!;
+    const box = (await divider.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await expect(divider).toHaveAttribute('data-dragging', 'true');
+    await page.mouse.move(x + dx / 2, y + dy / 2);
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    // It is stored only at the end.
+    await expect(status).toHaveText(before);
+    await page.mouse.up();
+  };
+  await drag(side, 60, 0);
+  await expect(status).toHaveText('Stored: sidebar 280');
+  await expect(side).toHaveAttribute('aria-valuenow', '280');
+  await drag(side, 400, 0);
+  await expect(status).toHaveText('Stored: sidebar 420');
+  await side.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(status).toHaveText('Stored: sidebar 396');
+  await page.keyboard.press('Home');
+  await expect(status).toHaveText('Stored: sidebar 120');
+  await side.dblclick();
+  await expect(status).toHaveText('Stored: sidebar 220');
+
+  const output = story.getByRole('separator', { name: 'Height of the output' });
+  await drag(output, 0, -30);
+  await expect(status).toHaveText('Stored: output 150');
+  await output.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(status).toHaveText('Stored: output 126');
+  for (const name of ['Sidebar', 'Content', 'Output']) {
+    await expect(story.getByText(`${name}, drawn 1×`)).toBeVisible();
+  }
+});
+
+test.describe('sheets on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('footer above the keyboard, drag to close, and a half sheet', async ({ page }) => {
+    await openStory(page, 'core-dialog', 'Core dialog');
+    const story = page.locator('.core-ground');
+    await story.getByRole('button', { name: 'Choose entries' }).tap();
+    const use = page.getByRole('button', { name: 'Use 3 entries' });
+    await expect(use).toBeInViewport({ ratio: 1 });
+    // A window that shrinks for the keyboard, then one that is only covered by it.
+    await page.setViewportSize({ width: 390, height: 500 });
+    await page.getByRole('textbox', { name: 'Last entry' }).focus();
+    await expect(page.getByRole('textbox', { name: 'Last entry' })).toBeInViewport({ ratio: 1 });
+    await expect(use).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      Object.defineProperty(visualViewport!, 'height', { value: 500, configurable: true });
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await expect.poll(async () => {
+      const box = (await use.boundingBox())!;
+      return box.y + box.height;
+    }).toBeLessThanOrEqual(500);
+
+    await openStory(page, 'core-sheet', 'Core sheet');
+    const touch = await page.context().newCDPSession(page);
+    const pull = async (title: string, by: number) => {
+      const box = (await page.getByRole('heading', { name: title }).boundingBox())!;
+      const at = (y: number) => [{ x: 60, y }];
+      const y = box.y + 8;
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(y) });
+      await page.waitForTimeout(60);
+      for (const part of [0.3, 0.6, 1]) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(y + by * part) });
+        await page.waitForTimeout(40);
+      }
+      await page.waitForTimeout(120);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const settled = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
+    await story.getByRole('button', { name: 'From below' }).tap();
+    const filter = page.getByRole('dialog', { name: 'Filter' });
+    await expect(filter).toBeVisible();
+    await settled();
+    await pull('Filter', 50);
+    await settled();
+    await expect(filter).toBeVisible();
+    await pull('Filter', 200);
+    await expect(filter).toHaveCount(0);
+
+    await story.getByRole('button', { name: 'Block 1' }).tap();
+    const status = story.getByRole('status');
+    await expect(status).toHaveText('Free above: 422');
+    // The page can still be used, and Escape closes the sheet.
+    await story.getByRole('radio', { name: 'Quiet' }).tap();
+    await expect(page.getByRole('dialog', { name: 'Block 1' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+});
