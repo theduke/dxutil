@@ -1,20 +1,29 @@
 use dioxus::prelude::*;
 
 /// The styles of the components of this crate.
-pub const CSS: &str = include_str!("terminal.css");
+const CSS: &str = include_str!("terminal.css");
 
-/// A context for hosts that load [`CSS`] themselves, for instance once and in a cascade layer.
-/// Components below it add no `style` elements of their own.
-#[derive(Clone, Copy, Debug)]
-pub struct HostStyles;
+/// A context for hosts with cascade layers: the components below it put their styles into this
+/// layer. Each still brings only its own, for as long as it is mounted.
+///
+/// ```
+/// # use dioxus::prelude::*;
+/// # fn Host() -> Element {
+/// use_context_provider(|| dxterm::StyleLayer("legacy"));
+/// # rsx! {}
+/// # }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StyleLayer(pub &'static str);
 
-/// The styles of a component, unless the host has loaded it.
+/// The styles of a component.
 #[component]
 pub(crate) fn Style() -> Element {
-    let host = use_hook(|| try_consume_context::<HostStyles>().is_some());
+    let css = use_hook(|| match try_consume_context::<StyleLayer>() {
+        Some(StyleLayer(layer)) => format!("@layer {layer} {{\n{CSS}\n}}"),
+        None => CSS.to_owned(),
+    });
     rsx! {
-        if !host {
-            style { dangerous_inner_html: CSS }
-        }
+        style { dangerous_inner_html: css }
     }
 }

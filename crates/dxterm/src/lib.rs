@@ -8,7 +8,7 @@ use dioxus::prelude::*;
 pub use dxterm_core::{TerminalLink, TerminalTheme};
 use futures::{future::poll_fn, task::AtomicWaker};
 use std::{cell::RefCell, task::Poll};
-pub use styles::{CSS, HostStyles};
+pub use styles::StyleLayer;
 pub use view::{TerminalView, TerminalViewProps};
 
 enum Frame {

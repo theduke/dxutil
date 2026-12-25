@@ -6,29 +6,27 @@ pub(crate) const COMPOSER: &str = include_str!("profiles/composer.css");
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub(crate) const SURFACES: &str = include_str!("ui/surfaces.css");
 
-/// The styles of all components of this crate.
-pub const CSS: &str = concat!(
-    include_str!("component.css"),
-    "\n",
-    include_str!("profiles/block_document.css"),
-    "\n",
-    include_str!("profiles/composer.css"),
-    "\n",
-    include_str!("ui/surfaces.css"),
-);
+/// A context for hosts with cascade layers: the components below it put their styles into this
+/// layer. Each still brings only its own, for as long as it is mounted.
+///
+/// ```
+/// # use dioxus::prelude::*;
+/// # fn Host() -> Element {
+/// use_context_provider(|| dxeditor::StyleLayer("legacy"));
+/// # rsx! {}
+/// # }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StyleLayer(pub &'static str);
 
-/// A context for hosts that load [`CSS`] themselves, for instance once and in a cascade layer.
-/// Components below it add no `style` elements of their own.
-#[derive(Clone, Copy, Debug)]
-pub struct HostStyles;
-
-/// The sheet of a component, unless the host has loaded it.
+/// The styles of a component.
 #[component]
 pub(crate) fn Style(css: &'static str) -> Element {
-    let host = use_hook(|| try_consume_context::<HostStyles>().is_some());
+    let css = use_hook(|| match try_consume_context::<StyleLayer>() {
+        Some(StyleLayer(layer)) => format!("@layer {layer} {{\n{css}\n}}"),
+        None => css.to_owned(),
+    });
     rsx! {
-        if !host {
-            style { dangerous_inner_html: css }
-        }
+        style { dangerous_inner_html: css }
     }
 }

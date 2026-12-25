@@ -178,8 +178,8 @@ The Nix `ui` shell includes LLVM clang and configures these target variables.
 
 ## Styling and platforms
 
-The viewer includes its stylesheet, unless the host provides the context
-`dxhighlight::HostStyles` and renders `dxhighlight::CSS` itself. Light colors are the default;
+The viewer includes its stylesheet. A host with cascade layers provides the context
+`dxhighlight::StyleLayer("name")`, and it goes into that layer. Light colors are the default;
 `html[data-theme=dark]` selects dark colors. Override `--code-text`,
 `--code-background`, `--code-gutter`, `--code-muted`, `--code-border`,
 `--code-active-line`, `--code-selection`, `--code-keyword`, `--code-string`,

@@ -23,7 +23,7 @@ pub use search::{FindQuery, FindSummary, MAX_FIND_MATCHES, find_matches};
 use serde::{Deserialize, Serialize};
 pub use session::{HighlightSession, TextEdit};
 #[cfg(feature = "viewer")]
-pub use styles::{CSS, HostStyles};
+pub use styles::StyleLayer;
 pub use tokens::{TokenKind, TokenSpan};
 #[cfg(feature = "viewer")]
 pub use view::{
