@@ -1,0 +1,132 @@
+use std::cell::Cell;
+use std::time::Duration;
+
+use dioxus::core::Task;
+use dioxus::prelude::*;
+use dioxus_sdk_time::sleep;
+use dxutil::time::now_ms;
+
+use super::Side;
+use super::floating::FloatingText;
+use crate::dom::{NodeRef, focus_is_visible, use_node_ref};
+
+const DELAY: Duration = Duration::from_millis(400);
+/// After one tooltip the next shows at once for this long.
+const WARM_MS: f64 = 300.0;
+/// A focus this soon after a press comes from the press.
+const PRESS_MS: f64 = 500.0;
+
+thread_local! {
+    static LAST_HIDDEN: Cell<f64> = const { Cell::new(f64::NEG_INFINITY) };
+}
+
+/// When to show the tooltip of one element.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Tip {
+    open: Signal<bool>,
+    waiting: CopyValue<Option<Task>>,
+    pressed: CopyValue<f64>,
+}
+
+pub(crate) fn use_tip() -> Tip {
+    Tip {
+        open: use_signal(|| false),
+        waiting: use_hook(|| CopyValue::new(None)),
+        pressed: use_hook(|| CopyValue::new(f64::NEG_INFINITY)),
+    }
+}
+
+impl Tip {
+    /// The pointer is over the element. Touch has no such state.
+    pub(crate) fn enter(mut self, event: &PointerEvent) {
+        if event.pointer_type() == "touch" || *self.open.peek() {
+            return;
+        }
+        self.stop_waiting();
+        if now_ms() - LAST_HIDDEN.get() < WARM_MS {
+            self.open.set(true);
+            return;
+        }
+        let task = spawn(async move {
+            sleep(DELAY).await;
+            self.open.set(true);
+        });
+        self.waiting.set(Some(task));
+    }
+
+    pub(crate) fn focus(mut self) {
+        if now_ms() - *self.pressed.peek() > PRESS_MS && focus_is_visible() {
+            self.open.set(true);
+        }
+    }
+
+    pub(crate) fn press(mut self) {
+        self.pressed.set(now_ms());
+        self.hide();
+    }
+
+    /// Shows it without a wait, for something that must be said on touch as well.
+    pub(crate) fn tell(mut self) {
+        self.stop_waiting();
+        self.open.set(true);
+        let task = spawn(async move {
+            sleep(Duration::from_secs(4)).await;
+            self.hide();
+        });
+        self.waiting.set(Some(task));
+    }
+
+    pub(crate) fn hide(mut self) {
+        self.stop_waiting();
+        if *self.open.peek() {
+            LAST_HIDDEN.set(now_ms());
+            self.open.set(false);
+        }
+    }
+
+    fn stop_waiting(mut self) {
+        let waiting = self.waiting.write().take();
+        if let Some(task) = waiting {
+            task.cancel();
+        }
+    }
+}
+
+/// Draws the text while the tip is open.
+#[component]
+pub(crate) fn TipText(
+    tip: Tip,
+    anchor: NodeRef,
+    text: String,
+    #[props(default)] side: Side,
+) -> Element {
+    rsx! {
+        if (tip.open)() {
+            FloatingText { anchor, side, text }
+        }
+    }
+}
+
+/// Shows a short text about its content after 400 ms, or at once with the keyboard focus.
+///
+/// It never shows on touch and assistive technology may skip it, so it must not be the only
+/// place for something important. [`super::IconButton`] has one already.
+#[component]
+pub fn Tooltip(text: String, #[props(default)] side: Side, children: Element) -> Element {
+    let tip = use_tip();
+    let anchor = use_node_ref();
+    rsx! {
+        span {
+            class: "dxc-anchor",
+            onmounted: move |event| anchor.set(event),
+            onpointerenter: move |event| tip.enter(&event),
+            onpointerleave: move |_| tip.hide(),
+            onpointerdown: move |_| tip.press(),
+            onkeydown: move |_| tip.hide(),
+            onfocusin: move |_| tip.focus(),
+            onfocusout: move |_| tip.hide(),
+            {children}
+        }
+        TipText { tip, anchor, text, side }
+    }
+}

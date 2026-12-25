@@ -1,0 +1,511 @@
+//! One level of an open menu: its rows, its active row and its open submenu.
+use std::rc::Rc;
+use std::time::Duration;
+
+use dioxus::core::Task;
+use dioxus::prelude::*;
+use dioxus_icons::lucide::{Check as CheckMark, ChevronLeft, ChevronRight};
+use dioxus_sdk_time::sleep;
+use dxutil::id::use_unique_id;
+use dxutil::time::now_ms;
+
+use super::super::link::{follow, go, href};
+use super::super::{Align, Anchor, Floating, IconSlot, Side, TabEnd};
+use super::model::{Active, Check, MenuAction, MenuItem, step, type_ahead};
+use crate::dom::{self, Axis, NodeRef, use_node_ref};
+
+/// How long the pointer rests on a row before its submenu opens or another one closes. Long
+/// enough to cross other rows on the way into the submenu.
+const HOVER: Duration = Duration::from_millis(180);
+const TYPING_MS: f64 = 700.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Start {
+    First,
+    None,
+}
+
+/// Passes keys to an open menu from an element that keeps the focus, such as an editor.
+#[derive(Clone, Copy, PartialEq)]
+pub struct MenuKeys {
+    handler: CopyValue<Option<Callback<Key, bool>>>,
+    /// The id of the active row of this level.
+    active: Signal<Option<String>>,
+    submenu: Signal<Option<MenuKeys>>,
+}
+
+pub fn use_menu_keys() -> MenuKeys {
+    MenuKeys {
+        handler: use_hook(|| CopyValue::new(None)),
+        active: use_signal(|| None),
+        submenu: use_signal(|| None),
+    }
+}
+
+impl MenuKeys {
+    /// Whether the menu has used the key; the element must then ignore it. In the
+    /// browser, Escape reaches the menu before the element.
+    pub fn handle(&self, key: Key) -> bool {
+        let handler = *self.handler.peek();
+        handler.is_some_and(|handler| handler.call(key))
+    }
+
+    /// The id of the active row, for `aria-activedescendant` of the element with the focus.
+    pub fn active(&self) -> Option<String> {
+        let submenu = *self.submenu.read();
+        submenu
+            .and_then(|keys| keys.active())
+            .or_else(|| self.active.read().clone())
+    }
+}
+
+#[component]
+pub(super) fn Level(
+    label: String,
+    items: Rc<Vec<MenuItem>>,
+    anchor: Anchor,
+    side: Side,
+    align: Align,
+    #[props(default)] fit_anchor: bool,
+    start: Start,
+    keep_selection: bool,
+    /// Opened by a row of another level.
+    nested: bool,
+    keys: MenuKeys,
+    /// Closes this level.
+    on_close: Callback<()>,
+    /// Closes the whole menu.
+    on_done: Callback<()>,
+) -> Element {
+    let menu_id = use_unique_id("dxc-menu");
+    let panel = use_node_ref();
+    let mut picked = use_signal(|| None::<Active>);
+    let mut submenu = use_signal(|| None::<(usize, Start)>);
+    let sub_keys = use_menu_keys();
+    let mut resting = use_hook(|| CopyValue::new(None::<Task>));
+    let mut typed = use_hook(|| CopyValue::new((String::new(), 0.0)));
+    let nodes = use_hook(|| CopyValue::new(std::collections::HashMap::<usize, NodeRef>::new()));
+
+    // The rows may have changed since. A list of suggestions always has an active row.
+    let mut current = use_signal(|| None::<Rc<Vec<MenuItem>>>);
+    if current.peek().as_ref() != Some(&items) {
+        current.set(Some(items.clone()));
+    }
+    let start_first = start == Start::First;
+    let find = move |rows: &[MenuItem], picked: Option<&Active>| {
+        picked.and_then(|picked| picked.find(rows)).or_else(|| {
+            let first = (picked.is_none() && start_first) || keep_selection;
+            first.then(|| step(rows, None, &Key::Home)).flatten()
+        })
+    };
+    let active = find(&items, picked.read().as_ref());
+
+    let set_active = use_callback(move |index: usize| {
+        let rows = current.peek().clone().unwrap_or_default();
+        picked.set(Active::at(&rows, index));
+        let node = nodes.peek().get(&index).copied();
+        if let Some(node) = node {
+            spawn(async move { node.reveal(panel, Axis::Vertical, 6.0).await });
+        }
+    });
+    let mut stop_resting = move || {
+        let task = resting.write().take();
+        if let Some(task) = task {
+            task.cancel();
+        }
+    };
+    let mut open_submenu = move |index: usize, start: Start| {
+        stop_resting();
+        submenu.set(Some((index, start)));
+    };
+    let close_submenu = use_callback(move |()| submenu.set(None));
+
+    let activate = use_callback(move |index: usize| {
+        let rows = current.peek().clone().unwrap_or_default();
+        match rows.get(index) {
+            Some(MenuItem::Submenu { .. }) => open_submenu(index, Start::First),
+            Some(MenuItem::Action(action)) if !action.disabled => {
+                if !action.keep_open {
+                    on_done.call(());
+                }
+                if let Some(run) = action.run {
+                    run.call(());
+                }
+            }
+            _ => {}
+        }
+    });
+
+    let on_key = use_callback(move |key: Key| -> bool {
+        if key == Key::Escape {
+            return dom::dismiss_top();
+        }
+        // The submenu gets the keys as soon as one of its rows is active.
+        if submenu.peek().is_some() && sub_keys.active.peek().is_some() {
+            return sub_keys.handle(key);
+        }
+        let rows = current.peek().clone().unwrap_or_default();
+        let active = find(&rows, picked.peek().as_ref());
+        if let Some(next) = step(&rows, active, &key) {
+            close_submenu.call(());
+            set_active.call(next);
+            return true;
+        }
+        let is_submenu = |index: &usize| matches!(rows.get(*index), Some(MenuItem::Submenu { .. }));
+        match key {
+            Key::ArrowRight => match active.filter(is_submenu) {
+                Some(index) => {
+                    open_submenu(index, Start::First);
+                    true
+                }
+                None => false,
+            },
+            Key::ArrowLeft if nested => {
+                on_close.call(());
+                true
+            }
+            Key::Enter => match active {
+                Some(index) => {
+                    if let Some(MenuItem::Action(action)) = rows.get(index)
+                        && !action.disabled
+                        && let Some(to) = &action.to
+                    {
+                        go(to);
+                    }
+                    activate.call(index);
+                    true
+                }
+                None => false,
+            },
+            Key::Character(letter) if !keep_selection => {
+                let (mut text, at) = typed.peek().clone();
+                let now = now_ms();
+                if now - at > TYPING_MS {
+                    text.clear();
+                }
+                if letter == " " && text.is_empty() {
+                    if let Some(index) = active {
+                        activate.call(index);
+                    }
+                    return true;
+                }
+                text.push_str(&letter);
+                if let Some(next) = type_ahead(&rows, active, &text) {
+                    close_submenu.call(());
+                    set_active.call(next);
+                }
+                typed.set((text, now));
+                true
+            }
+            _ => false,
+        }
+    });
+
+    // Whoever has the focus reaches the drawn level through `keys`, a handle to outside.
+    let row_id = active.map(|index| format!("{menu_id}-{index}"));
+    use_effect(use_reactive!(|row_id| {
+        let mut keys = keys;
+        if *keys.active.peek() != row_id {
+            keys.active.set(row_id);
+        }
+    }));
+    use_hook(move || {
+        let mut keys = keys;
+        keys.handler.set(Some(on_key));
+    });
+    use_drop(move || {
+        let mut keys = keys;
+        if let Ok(mut handler) = keys.handler.try_write() {
+            *handler = None;
+        }
+        if let Ok(mut active) = keys.active.try_write() {
+            *active = None;
+        }
+        // It lives as long as this level, but the keys may be used for the next one.
+        if let Ok(mut submenu) = keys.submenu.try_write() {
+            *submenu = None;
+        }
+    });
+    let submenu_open = submenu.read().is_some();
+    use_effect(use_reactive!(|submenu_open| {
+        let mut keys = keys;
+        keys.submenu.set(submenu_open.then_some(sub_keys));
+    }));
+
+    let hover = use_callback(move |index: usize| {
+        let rows = current.peek().clone().unwrap_or_default();
+        if find(&rows, picked.peek().as_ref()) == Some(index)
+            && picked.peek().is_some()
+            && resting.peek().is_none()
+            && submenu
+                .peek()
+                .as_ref()
+                .is_none_or(|(open, _)| *open == index)
+            && !matches!(rows.get(index), Some(MenuItem::Submenu { .. }) if submenu.peek().is_none())
+        {
+            return;
+        }
+        if find(&rows, picked.peek().as_ref()) != Some(index) || picked.peek().is_none() {
+            picked.set(Active::at(&rows, index));
+            stop_resting();
+        }
+        if resting.peek().is_some() {
+            return;
+        }
+        let opens = matches!(rows.get(index), Some(MenuItem::Submenu { .. }));
+        let task = spawn(async move {
+            sleep(HOVER).await;
+            resting.set(None);
+            let next = opens.then_some((index, Start::None));
+            if submenu.peek().as_ref().map(|(open, _)| *open) != next.map(|(open, _)| open) {
+                submenu.set(next);
+            }
+        });
+        resting.set(Some(task));
+    });
+
+    let has_custom = items.iter().any(|item| matches!(item, MenuItem::Custom(_)));
+    let has_icons = items.iter().any(|item| {
+        matches!(
+            item,
+            MenuItem::Action(MenuAction { icon: Some(_), .. })
+                | MenuItem::Submenu { icon: Some(_), .. }
+        )
+    });
+    let on_node = use_callback(move |(index, node): (usize, NodeRef)| {
+        let mut nodes = nodes;
+        nodes.write().insert(index, node);
+    });
+    let opened = *submenu.read();
+    let open_row = opened.and_then(|(index, start)| match items.get(index) {
+        Some(MenuItem::Submenu { label, items, .. }) => {
+            Some((index, start, label.clone(), Rc::new(items.clone())))
+        }
+        _ => None,
+    });
+
+    // A row is known by its key, a heading or a line by its place.
+    let rows = items.iter().enumerate().map(|(index, item)| {
+        let row_id = format!("{menu_id}-{index}");
+        let is_active = active == Some(index);
+        match item {
+            MenuItem::Action(action) => rsx! {
+                ActionRow {
+                    key: "{action.key}",
+                    id: row_id, index, action: action.clone(), active: is_active, has_icons,
+                    on_hover: hover, on_run: activate, on_node,
+                }
+            },
+            MenuItem::Submenu { label, icon, .. } => {
+                let expanded = open_row.as_ref().filter(|(open, ..)| *open == index);
+                rsx! {
+                    SubmenuRow {
+                        key: "{label}",
+                        id: row_id, index, label: label.clone(), icon: *icon, active: is_active, has_icons,
+                        expanded: expanded.is_some(),
+                        on_hover: hover, on_open: activate, on_node,
+                        if let Some((_, start, label, items)) = expanded.cloned() {
+                            Level {
+                                label, items, start, keep_selection,
+                                anchor: nodes.peek().get(&index).copied().map_or(Anchor::Caret, Anchor::Node),
+                                side: Side::Right,
+                                align: Align::Start,
+                                nested: true,
+                                keys: sub_keys,
+                                on_close: close_submenu,
+                                on_done,
+                            }
+                        }
+                    }
+                }
+            }
+            MenuItem::Group(label) => rsx! {
+                div { key: "{index}", class: "dxc-menu-group", role: "presentation", "{label}" }
+            },
+            MenuItem::Separator => rsx! {
+                div { key: "{index}", class: "dxc-menu-line", role: "separator" }
+            },
+            MenuItem::Custom(content) => rsx! {
+                div {
+                    key: "{index}",
+                    class: "dxc-menu-custom",
+                    // Its keys are its own, but it does not hold the menu open.
+                    onkeydown: move |event| {
+                        if event.key() != Key::Escape { event.stop_propagation(); }
+                    },
+                    {content}
+                }
+            },
+        }
+    });
+    rsx! {
+        Floating {
+            anchor, side, align, fit_anchor,
+            gap: if nested { 2.0 } else { 4.0 },
+            label: label.clone(),
+            role: "menu",
+            id: menu_id.clone(),
+            node: panel,
+            // A nested level leaves the focus on the first one, which gets all keys.
+            keep_selection: keep_selection || nested,
+            sheet: !keep_selection,
+            tab_end: TabEnd::Close,
+            active: if nested || keep_selection { None } else { keys.active() },
+            on_close,
+            onkeydown: move |event: KeyboardEvent| {
+                if nested || keep_selection || event.is_composing() {
+                    return;
+                }
+                let plain = !event.modifiers().intersects(Modifiers::CONTROL | Modifiers::META | Modifiers::ALT);
+                if event.key() == Key::Tab {
+                    if !has_custom {
+                        event.prevent_default();
+                        on_done.call(());
+                    }
+                } else if plain && on_key.call(event.key()) {
+                    event.prevent_default();
+                }
+            },
+            div { class: "dxc-sheet-title", role: "presentation",
+                if nested {
+                    button {
+                        class: "dxc-menu-back", r#type: "button", tabindex: "-1", aria_label: "Back",
+                        onclick: move |_| on_close.call(()),
+                        ChevronLeft {}
+                    }
+                }
+                span { "{label}" }
+            }
+            {rows}
+        }
+    }
+}
+
+#[component]
+fn ActionRow(
+    id: String,
+    index: usize,
+    action: MenuAction,
+    active: bool,
+    has_icons: bool,
+    on_hover: Callback<usize>,
+    on_run: Callback<usize>,
+    on_node: Callback<(usize, NodeRef)>,
+) -> Element {
+    let onmounted = use_row_node(index, on_node);
+    let role = match action.check {
+        None => "menuitem",
+        Some(Check::Box(_)) => "menuitemcheckbox",
+        Some(Check::Radio(_)) => "menuitemradio",
+    };
+    let checked = action.check.map(|check| check.is_on().to_string());
+    let onpointermove = move |event: PointerEvent| {
+        if event.pointer_type() != "touch" {
+            on_hover.call(index);
+        }
+    };
+    let content = rsx! {
+        if let Some(icon) = action.icon {
+            IconSlot { icon }
+        } else if has_icons {
+            span { class: "dxc-icon" }
+        }
+        span { class: "dxc-menu-text",
+            span { class: "dxc-menu-label", "{action.label}" }
+            if let Some(detail) = action.detail { span { class: "dxc-menu-detail", "{detail}" } }
+        }
+        if let Some(keys) = action.shortcut { kbd { class: "dxc-menu-keys", "{keys}" } }
+        if let Some(check) = action.check {
+            span { class: "dxc-icon dxc-menu-check", aria_hidden: "true",
+                match check {
+                    Check::Box(true) => rsx! { CheckMark {} },
+                    Check::Radio(true) => rsx! { span { class: "dxc-menu-dot" } },
+                    _ => rsx! {},
+                }
+            }
+        }
+    };
+    let danger = action.danger.then_some("true");
+    let disabled = action.disabled.then_some("true");
+    if let Some(to) = action.to {
+        return rsx! {
+            a {
+                class: "dxc-menu-row", id, role, tabindex: "-1",
+                href: (!action.disabled).then(|| href(&to)),
+                aria_checked: checked, aria_disabled: disabled,
+                "data-active": active.then_some("true"), "data-danger": danger,
+                onmounted, onpointermove,
+                onclick: move |event| {
+                    if action.disabled {
+                        event.prevent_default();
+                    } else {
+                        follow(event, &to, None);
+                        on_run.call(index);
+                    }
+                },
+                {content}
+            }
+        };
+    }
+    rsx! {
+        div {
+            class: "dxc-menu-row", id, role, tabindex: "-1",
+            aria_checked: checked, aria_disabled: disabled,
+            "data-active": active.then_some("true"), "data-danger": danger,
+            onmounted, onpointermove,
+            onclick: move |_| on_run.call(index),
+            {content}
+        }
+    }
+}
+
+/// The row of a submenu, which is drawn in it.
+#[component]
+fn SubmenuRow(
+    id: String,
+    index: usize,
+    label: String,
+    icon: Option<super::super::Icon>,
+    active: bool,
+    has_icons: bool,
+    expanded: bool,
+    on_hover: Callback<usize>,
+    on_open: Callback<usize>,
+    on_node: Callback<(usize, NodeRef)>,
+    children: Element,
+) -> Element {
+    let onmounted = use_row_node(index, on_node);
+    rsx! {
+        div {
+            class: "dxc-menu-row", id, role: "menuitem", tabindex: "-1",
+            aria_haspopup: "menu",
+            aria_expanded: expanded.to_string(),
+            "data-active": active.then_some("true"),
+            onmounted,
+            onpointermove: move |event| {
+                if event.pointer_type() != "touch" {
+                    on_hover.call(index);
+                }
+            },
+            onclick: move |_| on_open.call(index),
+            if let Some(icon) = icon {
+                IconSlot { icon }
+            } else if has_icons {
+                span { class: "dxc-icon" }
+            }
+            span { class: "dxc-menu-text", span { class: "dxc-menu-label", "{label}" } }
+            span { class: "dxc-icon dxc-menu-more", aria_hidden: "true", ChevronRight {} }
+        }
+        {children}
+    }
+}
+
+fn use_row_node(
+    index: usize,
+    on_node: Callback<(usize, NodeRef)>,
+) -> impl FnMut(MountedEvent) + 'static {
+    let node = use_node_ref();
+    // The place of a row can change while it stays drawn.
+    use_effect(use_reactive!(|index| on_node.call((index, node))));
+    move |event| node.set(event)
+}

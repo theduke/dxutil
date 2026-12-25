@@ -8,8 +8,11 @@ use std::rc::Rc;
 use dioxus::html::geometry::PixelsVector2D;
 use dioxus::prelude::*;
 
+mod overlay;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod web;
+
+pub(crate) use overlay::*;
 
 /// Position and size in CSS pixels, relative to the viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -18,6 +21,41 @@ pub struct Rect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+impl Rect {
+    /// A rectangle without a size.
+    pub const fn point(x: f64, y: f64) -> Self {
+        Self {
+            x,
+            y,
+            width: 0.0,
+            height: 0.0,
+        }
+    }
+
+    pub fn right(&self) -> f64 {
+        self.x + self.width
+    }
+
+    pub fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+/// Where the text caret is, or the marked text. Only in the browser, and only for text that
+/// is part of the page: a text field does not tell.
+pub fn caret() -> Option<Rect> {
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    return web::caret();
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    None
 }
 
 /// A handle to one drawn element: pass `onmounted: move |event| node.set(event)`.
@@ -67,22 +105,34 @@ impl NodeRef {
         let _ = node.set_focus(true).await;
     }
 
-    /// Scroll `container` sideways until this element is visible in it, with `margin` pixels
-    /// to spare. Nothing else scrolls, unlike with `scrollIntoView`.
-    pub async fn reveal_across(self, container: NodeRef, margin: f64) {
+    /// The height of the content, also of what is scrolled out of view.
+    pub(crate) async fn content_height(self) -> Option<f64> {
+        Some(self.peek()?.get_scroll_size().await.ok()?.height)
+    }
+
+    /// Scroll `container` until this element is visible in it, with `margin` pixels to spare.
+    /// Nothing else scrolls, unlike with `scrollIntoView`.
+    pub async fn reveal(self, container: NodeRef, axis: Axis, margin: f64) {
         let (Some(item), Some(view)) = (self.rect().await, container.rect().await) else {
             return;
         };
-        let delta = reveal_delta((item.x, item.width), (view.x, view.width), margin);
         let Some(node) = container.peek() else { return };
-        if delta == 0.0 {
-            return;
-        }
         let Ok(offset) = node.get_scroll_offset().await else {
             return;
         };
-        let target = PixelsVector2D::new(offset.x + delta, offset.y);
-        let _ = node.scroll(target, ScrollBehavior::Instant).await;
+        let (delta, target) = match axis {
+            Axis::Horizontal => {
+                let delta = reveal_delta((item.x, item.width), (view.x, view.width), margin);
+                (delta, PixelsVector2D::new(offset.x + delta, offset.y))
+            }
+            Axis::Vertical => {
+                let delta = reveal_delta((item.y, item.height), (view.y, view.height), margin);
+                (delta, PixelsVector2D::new(offset.x, offset.y + delta))
+            }
+        };
+        if delta != 0.0 {
+            let _ = node.scroll(target, ScrollBehavior::Instant).await;
+        }
     }
 }
 

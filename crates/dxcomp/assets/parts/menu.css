@@ -1,0 +1,84 @@
+@layer dx.components {
+  /* No box of its own, so it can stand around rows of a list or a table. */
+  .dxc-context { display: contents; -webkit-touch-callout: none; }
+
+  .dxc-floating[role="menu"] { --f-max-width: 340px; min-width: max(180px, var(--f-min-width, 0px)); padding: 5px; }
+
+  .dxc-menu-row {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 30px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    outline: none;
+    color: var(--dx-text);
+    text-decoration: none;
+    cursor: default;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+
+    & > .dxc-icon { color: var(--dx-text-muted); }
+    &[data-active] { background: var(--dx-fill-active); }
+    &[data-danger] { color: var(--dx-bad-text); & > .dxc-icon { color: inherit; } }
+    &[data-danger][data-active] { background: color-mix(in oklab, var(--dx-bad) 12%, transparent); }
+    /* It can be reached to read why, so only the label is dimmed. */
+    &[aria-disabled] {
+      & .dxc-menu-label, & > .dxc-icon { opacity: .55; }
+    }
+  }
+
+  a.dxc-menu-row[href] { cursor: pointer; }
+  .dxc-menu-text { flex: 1; min-width: 0; display: grid; }
+  .dxc-menu-label { overflow-wrap: anywhere; }
+  .dxc-menu-detail { color: var(--dx-text-muted); font: 400 var(--dx-type-caption) var(--dx-font); }
+  .dxc-menu-keys { margin-inline-start: 14px; color: var(--dx-text-muted); font: 400 var(--dx-type-caption) var(--dx-font); white-space: nowrap; }
+  .dxc-menu-row > .dxc-menu-check { color: var(--dx-accent-text); }
+  .dxc-menu-dot { width: 7px; height: 7px; border-radius: 50%; background: currentcolor; }
+  .dxc-menu-more { margin-inline: 8px -2px; }
+
+  .dxc-menu-group {
+    padding: 8px 8px 3px;
+    color: var(--dx-text-muted);
+    font: 500 var(--dx-type-caption) var(--dx-font);
+  }
+  .dxc-menu-line { height: 1px; margin: 5px 0; background: var(--dx-border); }
+  .dxc-menu-custom { padding: 5px 8px; }
+
+  @media (max-width: 759.98px) {
+    .dxc-layer[data-sheet] > [role="menu"] { padding: 0 8px calc(8px + env(safe-area-inset-bottom)); }
+    .dxc-layer[data-sheet] > [role="menu"] > .dxc-sheet-title { padding-inline: 8px; }
+    .dxc-menu-back {
+      display: grid;
+      place-items: center;
+      width: var(--dx-touch);
+      height: var(--dx-touch);
+      margin-inline-start: -8px;
+      padding: 0;
+      border: 0;
+      border-radius: var(--dx-radius-control);
+      background: none;
+      color: var(--dx-text-muted);
+      & > svg { width: 20px; height: 20px; }
+    }
+    .dxc-layer[data-sheet] .dxc-menu-row {
+      min-height: var(--dx-touch);
+      padding-block: 8px;
+      gap: 12px;
+      font-size: 15px;
+      &:active { background: var(--dx-fill-active); }
+    }
+    .dxc-layer[data-sheet] .dxc-menu-keys { display: none; }
+  }
+
+  /* A finger has no place that rests on a row. */
+  @media (max-width: 759.98px) and (hover: none) {
+    .dxc-layer[data-sheet] .dxc-menu-row[data-active]:not(:active) { background: none; }
+  }
+
+  @media (forced-colors: active) {
+    .dxc-menu-row[data-active] { outline: 2px solid Highlight; outline-offset: -2px; }
+  }
+}

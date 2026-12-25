@@ -2900,6 +2900,7 @@ version = "0.0.1"
 dependencies = [
  "dioxus",
  "dioxus-icons",
+ "dioxus-sdk-time",
  "dioxus-ssr",
  "dxcomp-primitives",
  "dxform",
@@ -3035,6 +3036,7 @@ version = "0.0.1"
 dependencies = [
  "dioxus",
  "dioxus-icons",
+ "dioxus-sdk-time",
  "dxcomp",
  "dxeditor",
  "dxform",

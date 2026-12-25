@@ -1,0 +1,131 @@
+@layer dx.components {
+  /* Covers the window, so nothing around it clips or moves what is in it. In the browser it is
+     in the top layer, elsewhere it relies on its order. */
+  .dxc-layer {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: none;
+    color: var(--dx-text);
+    font: 400 var(--dx-type-ui) var(--dx-font);
+    text-align: start;
+    white-space: normal;
+    pointer-events: none;
+    -webkit-user-select: text;
+    user-select: text;
+
+    &[data-fallback] { z-index: 50; }
+  }
+
+  .dxc-scrim {
+    display: none;
+    position: fixed;
+    inset: 0;
+    pointer-events: auto;
+  }
+  .dxc-layer[data-fallback] > .dxc-scrim { display: block; }
+
+  .dxc-floating {
+    box-sizing: border-box;
+    position: fixed;
+    left: var(--f-x, 0);
+    top: var(--f-y, 0);
+    width: var(--f-width, max-content);
+    min-width: min(var(--f-min-width, 0px), 100vw - 16px);
+    max-width: min(var(--f-max-width, 420px), 100vw - 16px);
+    max-height: var(--f-height, calc(100dvh - 16px));
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    border: 1px solid var(--dx-border);
+    border-radius: var(--dx-radius-menu);
+    outline: none;
+    background: var(--dx-surface-pop);
+    box-shadow: var(--dx-shadow-3);
+    pointer-events: auto;
+    /* Without `transform` after its end, which would capture an overlay in it. */
+    animation: dxc-float-in var(--dx-fast);
+
+    &[data-side="above"] { --f-shift: 0 4px; }
+    &[data-side="right"] { --f-shift: -4px 0; }
+    &[data-side="left"] { --f-shift: 4px 0; }
+    /* Measured, but not yet in its place. */
+    &[data-placing] { opacity: 0; animation: none; }
+  }
+
+  @keyframes dxc-float-in { from { opacity: 0; translate: var(--f-shift, 0 -4px); } }
+
+  .dxc-anchor { display: inline-flex; max-width: 100%; min-width: 0; }
+
+  .dxc-sheet-title { display: none; }
+
+  .dxc-popover-body { padding: 12px; }
+  .dxc-popover-foot {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--dx-border);
+    background: var(--dx-surface-pop);
+  }
+
+  .dxc-tooltip {
+    max-width: min(280px, 100vw - 16px);
+    padding: 5px 9px;
+    border-radius: var(--dx-radius-control);
+    font: 400 var(--dx-type-caption) var(--dx-font);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+
+  @media (max-width: 759.98px) {
+    .dxc-layer[data-sheet] > .dxc-scrim {
+      display: block;
+      background: var(--dx-scrim);
+      animation: dxc-fade-in var(--dx-fast);
+    }
+    .dxc-layer[data-sheet] > .dxc-floating {
+      inset: auto 0 0;
+      width: auto;
+      min-width: 0;
+      max-width: none;
+      max-height: 85dvh;
+      padding-bottom: env(safe-area-inset-bottom);
+      border-width: 1px 0 0;
+      border-radius: var(--dx-radius-sheet) var(--dx-radius-sheet) 0 0;
+      --f-shift: 0 24px;
+      &[data-placing] { opacity: 1; animation: dxc-float-in var(--dx-fast); }
+    }
+    .dxc-layer[data-sheet] .dxc-sheet-title {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 48px;
+      padding-inline: 16px;
+      background: var(--dx-surface-pop);
+      font-weight: 600;
+    }
+    /* One dark ground is enough. */
+    .dxc-floating .dxc-layer[data-sheet] > .dxc-scrim { opacity: .4; }
+    .dxc-layer[data-sheet] .dxc-popover-body { padding: 4px 16px 16px; }
+    .dxc-layer[data-sheet] .dxc-popover-foot { padding: 12px 16px; }
+  }
+
+  @keyframes dxc-fade-in { from { opacity: 0; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dxc-floating, .dxc-scrim { animation: none !important; }
+  }
+}

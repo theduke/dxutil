@@ -1,8 +1,9 @@
 use dioxus::prelude::*;
 
 use super::link::{follow, href};
+use super::tooltip::{TipText, use_tip};
 use super::{Icon, IconSlot, Look, Size};
-use crate::dom::NodeRef;
+use crate::dom::{NodeRef, use_node_ref};
 
 /// What a button does in the form around it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -19,6 +20,33 @@ impl ButtonKind {
             Self::Button => "button",
             Self::Submit => "submit",
             Self::Reset => "reset",
+        }
+    }
+}
+
+/// What a button opens, for assistive technology.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Popup {
+    kind: &'static str,
+    open: bool,
+}
+
+impl Popup {
+    pub const fn menu(open: bool) -> Self {
+        Self { kind: "menu", open }
+    }
+
+    pub const fn dialog(open: bool) -> Self {
+        Self {
+            kind: "dialog",
+            open,
+        }
+    }
+
+    pub const fn listbox(open: bool) -> Self {
+        Self {
+            kind: "listbox",
+            open,
         }
     }
 }
@@ -53,13 +81,17 @@ pub fn Button(
     /// A handle to focus or measure the button.
     #[props(default)]
     node: Option<NodeRef>,
+    /// Set while the button can open something.
+    #[props(default)]
+    popup: Option<Popup>,
+    #[props(default)] onkeydown: Option<EventHandler<KeyboardEvent>>,
     #[props(default)] onclick: Option<EventHandler<MouseEvent>>,
     /// The label.
     children: Element,
 ) -> Element {
     rsx! {
         Control {
-            look, size, kind, pressed, pending, disabled, wide, to, new_tab, id, node, onclick,
+            look, size, kind, pressed, pending, disabled, wide, to, new_tab, id, node, popup, onkeydown, onclick,
             tooltip: reason.clone(),
             explained: reason.is_some(),
             // Without an icon that it can replace, the spinner lies over the label.
@@ -98,13 +130,17 @@ pub fn IconButton(
     #[props(default)] new_tab: bool,
     #[props(default)] id: Option<String>,
     #[props(default)] node: Option<NodeRef>,
+    /// Set while the button can open something.
+    #[props(default)]
+    popup: Option<Popup>,
+    #[props(default)] onkeydown: Option<EventHandler<KeyboardEvent>>,
     #[props(default)] onclick: Option<EventHandler<MouseEvent>>,
 ) -> Element {
     let explained = reason.is_some();
     let tooltip = reason.or(tooltip).unwrap_or_else(|| label.clone());
     rsx! {
         Control {
-            look, size, kind, pressed, pending, disabled, to, new_tab, id, node, onclick,
+            look, size, kind, pressed, pending, disabled, to, new_tab, id, node, popup, onkeydown, onclick,
             label, tooltip, explained,
             icon_only: true,
             if pending { Spinner {} } else { IconSlot { icon } }
@@ -131,21 +167,50 @@ fn Control(
     label: Option<String>,
     tooltip: Option<String>,
     node: Option<NodeRef>,
+    popup: Option<Popup>,
+    onkeydown: Option<EventHandler<KeyboardEvent>>,
     onclick: Option<EventHandler<MouseEvent>>,
     children: Element,
 ) -> Element {
     let blocked = pending || disabled;
     // A disabled element would lose the focus when the work starts, and hide its reason.
     let removed = disabled && !explained && !pending;
-    let onmounted = move |event: MountedEvent| {
-        if let Some(node) = node {
-            node.set(event);
+    let own_node = use_node_ref();
+    let node = node.unwrap_or(own_node);
+    let onmounted = move |event| node.set(event);
+    // The tooltip of an open popup would lie over it.
+    let has_tip = tooltip.is_some() && !popup.is_some_and(|popup| popup.open);
+    let tip = use_tip();
+    let onpointerenter = move |event: PointerEvent| {
+        if has_tip {
+            tip.enter(&event);
         }
     };
+    let onpointerleave = move |_| tip.hide();
+    let onpointerdown = move |_| tip.press();
+    let onfocus = move |_| {
+        if has_tip {
+            tip.focus();
+        }
+    };
+    let onblur = move |_| tip.hide();
+    let onkeydown = move |event: KeyboardEvent| {
+        tip.hide();
+        if let Some(onkeydown) = onkeydown {
+            onkeydown.call(event);
+        }
+    };
+    // The name does not repeat what the description says.
+    let description = tooltip.clone().filter(|text| label.as_ref() != Some(text));
     let content = rsx! {
         {children}
         if overlay {
             span { class: "dxc-button-overlay", Spinner {} }
+        }
+    };
+    let tip_text = rsx! {
+        if has_tip && let Some(text) = tooltip {
+            TipText { tip, anchor: node, text }
         }
     };
     let Some(to) = to else {
@@ -155,7 +220,7 @@ fn Control(
                 id,
                 r#type: kind.name(),
                 disabled: removed,
-                title: tooltip,
+                "aria-description": description,
                 aria_label: label,
                 aria_pressed: pressed.map(|pressed| pressed.to_string()),
                 aria_disabled: (blocked && !removed).then_some("true"),
@@ -165,17 +230,29 @@ fn Control(
                 "data-icon-only": icon_only.then_some("true"),
                 "data-wide": wide.then_some("true"),
                 "data-overlay": overlay.then_some("true"),
+                aria_haspopup: popup.map(|popup| popup.kind),
+                aria_expanded: popup.map(|popup| popup.open.to_string()),
                 onmounted,
+                onpointerenter,
+                onpointerleave,
+                onpointerdown,
+                onfocus,
+                onblur,
+                onkeydown,
                 onclick: move |event| {
                     if blocked {
                         // Also keeps a second Enter from sending the form again.
                         event.prevent_default();
+                        if explained && has_tip {
+                            tip.tell();
+                        }
                     } else if let Some(onclick) = onclick {
                         onclick.call(event);
                     }
                 },
                 {content}
             }
+            {tip_text}
         };
     };
     rsx! {
@@ -188,7 +265,7 @@ fn Control(
             tabindex: (blocked && !removed).then_some("0"),
             target: new_tab.then_some("_blank"),
             rel: new_tab.then_some("noopener"),
-            title: tooltip,
+            "aria-description": description,
             aria_label: label,
             aria_disabled: blocked.then_some("true"),
             aria_busy: pending.then_some("true"),
@@ -198,15 +275,25 @@ fn Control(
             "data-wide": wide.then_some("true"),
             "data-overlay": overlay.then_some("true"),
             onmounted,
+            onpointerenter,
+            onpointerleave,
+            onpointerdown,
+            onfocus,
+            onblur,
+            onkeydown,
             onclick: move |event| {
                 if blocked {
                     event.prevent_default();
+                    if explained && has_tip {
+                        tip.tell();
+                    }
                 } else {
                     follow(event, &to, onclick);
                 }
             },
             {content}
         }
+        {tip_text}
     }
 }
 

@@ -11,13 +11,21 @@ use dioxus::prelude::*;
 
 mod badge;
 mod button;
+mod floating;
 mod link;
+mod menu;
+mod popover;
 mod segmented;
+mod tooltip;
 mod variants;
 
 pub use badge::*;
 pub use button::*;
+pub use floating::{Align, Anchor, Floating, Placement, Side, TabEnd, place};
+pub use menu::*;
+pub use popover::*;
 pub use segmented::*;
+pub use tooltip::Tooltip;
 pub use variants::*;
 
 /// Neutral values for the tokens that the parts read, on `:root` and on every element with
@@ -31,6 +39,8 @@ pub const CSS: &str = concat!(
     include_str!("../../assets/parts/button.css"),
     include_str!("../../assets/parts/badge.css"),
     include_str!("../../assets/parts/segmented.css"),
+    include_str!("../../assets/parts/floating.css"),
+    include_str!("../../assets/parts/menu.css"),
 );
 
 /// The class of an element that starts a theme of its own: `data-theme` (`light`, `dark`),

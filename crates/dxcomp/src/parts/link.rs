@@ -37,3 +37,10 @@ pub(crate) fn follow(
         router.push(to.clone());
     }
 }
+
+/// Opens a target without a click on its link, for a key.
+pub(crate) fn go(to: &NavigationTarget) {
+    if let Some(router) = try_router() {
+        router.push(to.clone());
+    }
+}

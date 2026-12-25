@@ -78,6 +78,37 @@ A button with `to` is a link: `onclick` runs first, also with a modifier key, an
 `prevent_default`. While `pending`, a button keeps its width and the focus and ignores
 clicks. With `disabled` and a `reason` it stays reachable by keyboard.
 
+### Overlays
+
+`Popover`, `MenuButton`, `ContextMenu`, `Menu` and `Tooltip` are written where they belong and
+are never clipped there. Escape closes the innermost one, and the focus returns. Below 760 px
+they are sheets at the bottom, except tooltips and those with `keep_selection`.
+
+```rust
+use dioxus::prelude::*;
+use dxcomp::parts::{MenuAction, MenuButton, MenuItem};
+
+fn NoteMenu() -> Element {
+    let mut pinned = use_signal(|| false);
+    let items = use_callback(move |()| -> Vec<MenuItem> {
+        let toggle = Callback::new(move |()| pinned.toggle());
+        vec![
+            MenuAction::new("Pinned", toggle).checked(pinned()).keep_open().into(),
+            MenuAction::new("Delete", Callback::new(|()| {})).danger().into(),
+        ]
+    });
+    rsx! { MenuButton { label: "Note", items, "Note" } }
+}
+```
+
+`Floating` is the surface under them, for one with a content of its own; `place` is only the
+arithmetic. With `keep_selection` an overlay leaves focus, caret and marked text alone: an
+editor opens a `Menu` at `Anchor::Caret` and gives its keys to `MenuKeys::handle`.
+
+In the browser overlays are in the top layer. Other renderers use fixed elements, so there an
+element around an overlay must not have `transform`, `filter` or `contain: layout`, and
+`Anchor::Caret` is at the bottom of the window.
+
 ### Tokens
 
 All rules are in the cascade layers `dx.reset` and `dx.components`; unlayered application
@@ -95,8 +126,8 @@ renders only `parts::CSS` and defines these names:
 | `--dx-hue-<name>`, `-text`, `-soft` | categories, see `Hue` |
 | `--dx-pill` | 1: a coloured ground, 0: a dot |
 | `--dx-font`; `--dx-type-micro`, `-caption`, `-ui` | family; size and line height |
-| `--dx-radius-tag`, `-control`; `--dx-height-small`, `-default`, `-field`; `--dx-touch` | geometry |
-| `--dx-shadow-1`, `--dx-fast` | elevation of a card; transition |
+| `--dx-radius-tag`, `-control`, `-menu`, `-sheet`; `--dx-height-small`, `-default`, `-field`; `--dx-touch` | geometry |
+| `--dx-shadow-1`, `-3`; `--dx-scrim`; `--dx-fast` | elevation of a card, of an overlay; ground behind a sheet; transition |
 
 Set `color-scheme` with the mode, since some rules use `light-dark()`. If both style sheets
 are mounted, `Stylesheet` defines `--dx-accent` with another meaning on `:root`: put the parts

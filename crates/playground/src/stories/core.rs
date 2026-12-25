@@ -40,7 +40,7 @@ enum Level {
 
 /// The ground of a story, with a choice of the colour level.
 #[component]
-fn Ground(children: Element) -> Element {
+pub(super) fn Ground(children: Element) -> Element {
     let mut level = use_signal(|| Level::Balanced);
     let name = match level() {
         Level::Quiet => "quiet",
@@ -68,7 +68,7 @@ fn Ground(children: Element) -> Element {
 }
 
 #[component]
-fn Block(title: String, children: Element) -> Element {
+pub(super) fn Block(title: String, children: Element) -> Element {
     rsx! {
         section { class: "core-block",
             h3 { "{title}" }

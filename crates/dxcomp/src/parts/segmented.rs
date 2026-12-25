@@ -4,8 +4,9 @@ use dioxus::prelude::*;
 
 use super::badge::count_text;
 use super::link::{follow, href};
+use super::tooltip::{TipText, use_tip};
 use super::{Icon, IconSlot, Size};
-use crate::dom::{NodeRef, use_node_ref};
+use crate::dom::{Axis, NodeRef, use_node_ref};
 
 /// One option of a [`Segmented`].
 #[derive(Clone, Debug, PartialEq)]
@@ -175,7 +176,7 @@ fn SegmentItem(
     let node = use_node_ref();
     use_effect(use_reactive!(|picked| {
         if picked && node.is_mounted() && view.is_mounted() {
-            spawn(async move { node.reveal_across(view, 12.0).await });
+            spawn(async move { node.reveal(view, Axis::Horizontal, 12.0).await });
         }
     }));
     let onmounted = move |event| {
@@ -192,6 +193,25 @@ fn SegmentItem(
     } = face;
     let bare = icon_only && icon.is_some();
     let name = bare.then(|| label.clone());
+    let tip = use_tip();
+    let onpointerenter = move |event: PointerEvent| {
+        if bare {
+            tip.enter(&event);
+        }
+    };
+    let onpointerleave = move |_| tip.hide();
+    let onpointerdown = move |_| tip.press();
+    let onfocus = move |_| {
+        if bare {
+            tip.focus();
+        }
+    };
+    let onblur = move |_| tip.hide();
+    let tip_text = rsx! {
+        if let Some(text) = name.clone() {
+            TipText { tip, anchor: node, text }
+        }
+    };
     let content = rsx! {
         if let Some(icon) = icon { IconSlot { icon } }
         if !bare { span { "{label}" } }
@@ -205,17 +225,17 @@ fn SegmentItem(
                 class: "dxc-segment",
                 href: (!disabled).then(|| href(&to)),
                 role: disabled.then_some("link"),
-                title: name.clone(),
-                aria_label: name,
+                                aria_label: name,
                 aria_current: picked.then_some("page"),
                 aria_disabled: disabled.then_some("true"),
                 "data-picked": picked.then_some("true"),
-                onmounted,
+                onmounted, onpointerenter, onpointerleave, onpointerdown, onfocus, onblur,
                 onclick: move |event| {
                     if !disabled { follow(event, &to, None); }
                 },
                 {content}
             }
+            {tip_text}
         };
     }
     rsx! {
@@ -225,15 +245,15 @@ fn SegmentItem(
             role: "radio",
             disabled,
             tabindex: if tab_stop { "0" } else { "-1" },
-            title: name.clone(),
-            aria_label: name,
+                        aria_label: name,
             aria_checked: picked.to_string(),
             "data-picked": picked.then_some("true"),
-            onmounted,
+            onmounted, onpointerenter, onpointerleave, onpointerdown, onfocus, onblur,
             onclick: move |_| on_pick.call(index),
             onkeydown: move |event| on_key.call((index, event)),
             {content}
         }
+        {tip_text}
     }
 }
 

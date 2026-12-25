@@ -18,6 +18,7 @@ readme = "README.md"
 dioxus = { workspace = true, default-features = true, features = ["router"] }
 dioxus-icons.workspace = true
 dioxus-primitives.workspace = true
+dioxus-sdk-time.workspace = true
 dxform = { workspace = true, optional = true }
 dxutil.workspace = true
 palette.workspace = true
@@ -25,7 +26,10 @@ serde.workspace = true
 time = { workspace = true, features = ["macros"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { workspace = true, optional = true, features = ["Element", "FocusOptions", "HtmlElement"] }
+web-sys = { workspace = true, optional = true, features = [
+  "Document", "DomRect", "Element", "Event", "EventTarget", "FocusOptions", "HtmlElement", "KeyboardEvent", "MouseEvent",
+  "Node", "NodeList", "Range", "Selection", "VisualViewport", "Window",
+] }
 
 [dev-dependencies]
 dioxus-ssr.workspace = true
@@ -33,7 +37,7 @@ dioxus-ssr.workspace = true
 [features]
 default = []
 dxform = ["dep:dxform"]
-web = ["dioxus/web", "dioxus-primitives/web", "dep:web-sys"]
+web = ["dioxus/web", "dioxus-primitives/web", "dxutil/web", "dep:web-sys"]
 desktop = ["dioxus/desktop"]
 fullstack = ["dioxus/fullstack"]
 server = ["dioxus/server", "dioxus/fullstack"]

@@ -81,12 +81,16 @@
     --dx-hue-pink-soft: light-dark(color-mix(in oklab, var(--dx-hue-pink) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-pink) var(--dx-soft-dark), transparent));
 
     --dx-shadow-1: 0 1px 2px light-dark(rgb(20 18 15 / .07), rgb(0 0 0 / .25));
+    --dx-shadow-3: 0 1px 2px light-dark(rgb(20 18 15 / .06), rgb(0 0 0 / .3)), 0 12px 32px light-dark(rgb(20 18 15 / .14), rgb(0 0 0 / .5));
+    --dx-scrim: light-dark(rgb(20 18 15 / .32), rgb(0 0 0 / .55));
     --dx-font: Inter, "Inter Variable", system-ui, sans-serif;
     --dx-type-micro: 11px/14px;
     --dx-type-caption: 12.5px/17px;
     --dx-type-ui: 13.5px/19px;
     --dx-radius-tag: 4px;
     --dx-radius-control: 8px;
+    --dx-radius-menu: 12px;
+    --dx-radius-sheet: 16px;
     --dx-height-small: 26px;
     --dx-height-default: 32px;
     --dx-height-field: 36px;

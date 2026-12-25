@@ -351,3 +351,229 @@ test('segmented: keys, refusal, links and scrolling into view', async ({ page })
   await links.getByRole('link', { name: 'Buttons' }).click();
   await expect(page.getByRole('heading', { name: 'Core button', level: 1 })).toBeVisible();
 });
+
+test('popover: whole in a clipped pane, nested Escape, focus and the page around', async ({ page }) => {
+  await openStory(page, 'core-popover', 'Popover');
+  const story = page.locator('.core-ground');
+  const button = (name: string) => story.getByRole('button', { name, exact: true });
+  await button('Filter').click();
+  const filters = page.getByRole('dialog', { name: 'Filters' });
+  await expect(button('Filter')).toHaveAttribute('aria-expanded', 'true');
+  await expect(filters).toBeFocused();
+  // Tab goes around in it.
+  await page.keyboard.press('Shift+Tab');
+  await expect(filters.getByRole('button', { name: 'Done' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(filters.getByRole('checkbox', { name: 'Only mine' })).toBeFocused();
+
+  const sort = filters.getByRole('button', { name: 'Sort by' });
+  await sort.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu', { name: 'Sort by' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(sort).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(filters).toHaveCount(0);
+  await expect(button('Filter')).toBeFocused();
+
+  // Its button closes it again, and so does a press outside.
+  await button('Start').click();
+  await expect(page.getByRole('dialog', { name: 'Start' })).toBeVisible();
+  await button('Start').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await button('Details 3').click();
+  const details = page.getByRole('dialog', { name: 'Details 3' });
+  await expect(details).toBeInViewport({ ratio: 1 });
+  await expect(details).not.toHaveAttribute('data-placing');
+  const box = (await details.boundingBox())!;
+  const pane = (await page.locator('.core-clip').boundingBox())!;
+  expect(box.y < pane.y || box.y + box.height > pane.y + pane.height).toBe(true);
+  const isOnTop = ([x, y]: number[]) => !!document.elementFromPoint(x, y)?.closest('[role=dialog]');
+  expect(await page.evaluate(isOnTop, [box.x + 4, box.y + 8])).toBe(true);
+  expect(await page.evaluate(isOnTop, [box.x + box.width - 4, box.y + box.height - 8])).toBe(true);
+  // It follows its button, and a click in it does not reach the row.
+  await page.locator('.core-clip').evaluate((node) => node.scrollBy(0, 20));
+  await expect.poll(async () => Math.round((await details.boundingBox())!.y - box.y)).toBe(-20);
+  await details.getByText('It is whole').click();
+  await expect(story.getByRole('status')).toHaveText('Row clicks: 1');
+  await story.getByRole('heading', { name: 'Near the edges' }).click();
+  await expect(details).toHaveCount(0);
+});
+
+test('keep_selection: the text keeps focus, caret and marked words', async ({ page }) => {
+  await openStory(page, 'core-popover', 'Popover');
+  const text = page.getByRole('textbox', { name: 'Text to mark' });
+  await text.dblclick({ position: { x: 60, y: 18 } });
+  const bar = page.getByRole('toolbar', { name: 'Format' });
+  const marked = () => page.evaluate(() => getSelection()!.toString().trim());
+  const words = await marked();
+  expect(words).not.toBe('');
+  await bar.getByRole('button', { name: 'Bold' }).click();
+  await expect(page.getByText('Used: Bold')).toBeVisible();
+  await expect(text).toBeFocused();
+  expect(await marked()).toBe(words);
+
+  await openStory(page, 'core-menu', 'Menu');
+  const slash = page.getByRole('textbox', { name: 'Text with a slash menu' });
+  await slash.focus();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('/');
+  const menu = page.getByRole('menu', { name: 'Insert' });
+  await expect(menu).toBeVisible();
+  await expect(slash).toBeFocused();
+  const active = async () => page.evaluate(
+    (id) => document.getElementById(id!)?.textContent, await slash.getAttribute('aria-activedescendant'));
+  await expect.poll(active).toBe('Heading');
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(active).toBe('List');
+  await page.keyboard.type('q');
+  await expect(menu.getByRole('menuitem')).toHaveCount(1);
+  await expect.poll(active).toBe('Quote');
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByText('Inserted: Quote')).toBeVisible();
+  await page.keyboard.type('!');
+  await expect(slash).toHaveText('Type a slash after this: /q!');
+  await page.keyboard.type('/');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(slash).toBeFocused();
+});
+
+test('menu: keys, typing, submenu, settings, reasons and context menu', async ({ page }) => {
+  await openStory(page, 'core-menu', 'Menu');
+  const story = page.locator('.core-ground');
+  const status = story.getByRole('status');
+  const note = story.getByRole('button', { name: 'Note', exact: true });
+  const menu = page.getByRole('menu', { name: 'Note' });
+  const active = () => page.evaluate(() => {
+    const id = document.activeElement?.getAttribute('aria-activedescendant');
+    return id ? document.getElementById(id)?.querySelector('.dxc-menu-label')?.textContent : null;
+  });
+  const isActive = (label: string) => expect.poll(active).toBe(label);
+
+  await note.focus();
+  await page.keyboard.press('Enter');
+  await isActive('Rename');
+  await page.keyboard.press('ArrowUp');
+  await isActive('Delete');
+  await page.keyboard.press('ArrowUp');
+  await isActive('Archive');
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Home');
+  await page.keyboard.type('mo');
+  await isActive('Move to');
+  await page.keyboard.press('ArrowRight');
+  await isActive('Inbox');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  await isActive('Garden');
+  await page.keyboard.press('Escape');
+  await isActive('Projects');
+  await page.keyboard.press('ArrowLeft');
+  await isActive('Move to');
+  await expect(menu).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('Reading list');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(note).toBeFocused();
+
+  // A setting stays open.
+  await note.click();
+  const pinned = menu.getByRole('menuitemcheckbox', { name: 'Pinned' });
+  await expect(pinned).toHaveAttribute('aria-checked', 'true');
+  await pinned.click();
+  await expect(pinned).toHaveAttribute('aria-checked', 'false');
+  await menu.getByRole('menuitemradio', { name: 'Comfortable' }).click();
+  await expect(menu.getByRole('menuitemradio', { name: 'Compact' })).toHaveAttribute('aria-checked', 'false');
+  // The pointer opens a submenu by resting on its row.
+  await menu.getByRole('menuitem', { name: 'Move to' }).hover();
+  await page.getByRole('menu', { name: 'Move to' }).getByRole('menuitem', { name: 'Inbox' }).click();
+  await expect(status).toContainText('Inbox');
+
+  const row = page.locator('.core-clip-row').nth(1);
+  await row.click({ button: 'right', position: { x: 60, y: 20 } });
+  const context = page.getByRole('menu', { name: 'Row', exact: true });
+  await context.getByRole('menuitem', { name: 'Archive' }).click();
+  await expect(status).toContainText('Archive, row clicks: 0');
+  await row.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(context).toBeFocused();
+  await isActive('Rename');
+  await expect(context).not.toHaveAttribute('data-placing');
+  const near = (await context.boundingBox())!.x - (await row.boundingBox())!.x;
+  expect(Math.abs(near)).toBeLessThan(80);
+  await page.keyboard.press('Tab');
+  await expect(context).toHaveCount(0);
+  await expect(row).toBeFocused();
+
+  await note.click();
+  await menu.getByRole('menuitem', { name: 'Open the badges' }).click();
+  await expect(page.getByRole('heading', { name: 'Badge and count', level: 1 })).toBeVisible();
+});
+
+test('tooltip: after a wait, at once with the keyboard, gone on a press', async ({ page }) => {
+  await openStory(page, 'core-tooltip', 'Tooltip');
+  const story = page.locator('.core-ground');
+  const tooltip = page.getByRole('tooltip');
+  await story.getByRole('button', { name: 'Duplicate' }).hover();
+  await expect(tooltip).toHaveText('Duplicate with all its tasks');
+  await page.mouse.down();
+  await expect(tooltip).toHaveCount(0);
+  await page.mouse.up();
+  await expect(story.getByRole('status')).toHaveText('Clicks: 1');
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(600);
+  await page.keyboard.press('Tab');
+  await expect(tooltip).toHaveText('Move');
+  await page.keyboard.press('Shift+Tab');
+  await expect(tooltip).toHaveText('Duplicate with all its tasks');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('overlays are sheets, a long press opens the menu, touch shows no tooltip', async ({ page }) => {
+    await openStory(page, 'core-menu', 'Menu');
+    const story = page.locator('.core-ground');
+    await story.getByRole('button', { name: 'Note', exact: true }).tap();
+    const menu = page.getByRole('menu', { name: 'Note' });
+    const bottom = async () => {
+      const box = (await menu.boundingBox())!;
+      return [Math.round(box.x), Math.round(box.width), Math.round(box.y + box.height)];
+    };
+    await expect.poll(bottom).toEqual([0, 390, 844]);
+    expect((await menu.getByRole('menuitem', { name: 'Rename' }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await menu.getByRole('menuitem', { name: 'Move to' }).tap();
+    await page.getByRole('button', { name: 'Back' }).tap();
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    // A tap on the dark ground closes it and nothing else.
+    await page.touchscreen.tap(200, 40);
+    await expect(menu).toHaveCount(0);
+
+    const row = page.locator('.core-clip-row').first();
+    await row.scrollIntoViewIfNeeded();
+    const box = (await row.boundingBox())!;
+    const touch = await page.context().newCDPSession(page);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 30, y: box.y + 20 }] });
+    await expect(page.getByRole('menu', { name: 'Row', exact: true })).toBeVisible();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.getByRole('menuitem', { name: 'Archive' }).tap();
+    await expect(story.getByRole('status')).toContainText('Archive, row clicks: 0');
+
+    await openStory(page, 'core-tooltip', 'Tooltip');
+    await story.getByRole('button', { name: 'Duplicate' }).tap();
+    await expect(story.getByRole('status')).toHaveText('Clicks: 1');
+    await page.waitForTimeout(600);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await story.getByRole('button', { name: 'Share' }).tap({ force: true });
+    await expect(page.getByRole('tooltip')).toHaveText('Only the owner can share it');
+  });
+});
