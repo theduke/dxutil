@@ -2907,6 +2907,7 @@ dependencies = [
  "palette",
  "serde",
  "time",
+ "web-sys",
 ]
 
 [[package]]
@@ -3033,6 +3034,7 @@ name = "dxplayground"
 version = "0.0.1"
 dependencies = [
  "dioxus",
+ "dioxus-icons",
  "dxcomp",
  "dxeditor",
  "dxform",

@@ -49,6 +49,61 @@ scrolling, call `use_virtual_list_scroller()` in an ancestor component, then cal
 `scroll_to(index)` on its returned handle. The hook provides the handle to
 descendant lists through Dioxus context.
 
+## Core parts
+
+`dxcomp::parts` holds the successors of the first components: `Button`, `IconButton`,
+`Badge`, `Count` and `Segmented`. They share the enums `Look`, `Size`, `Tone` and `Hue`,
+take explicit callbacks and slots, and have no `class` or `style`. Render `parts::Styles`
+once, next to `Stylesheet` if you still use the components at the crate root.
+
+```rust
+use dioxus::prelude::*;
+use dioxus_icons::lucide::Plus;
+use dxcomp::parts::{Button, Icon, Look, Segment, Segmented};
+
+fn Toolbar() -> Element {
+    let mut display = use_signal(|| "list");
+    rsx! {
+        Segmented {
+            label: "Display", value: display(),
+            options: vec![Segment::new("list", "List"), Segment::new("board", "Board").count(3)],
+            on_change: move |next| display.set(next),
+        }
+        Button { look: Look::Primary, icon: Icon(|| rsx! { Plus {} }), "New task" }
+    }
+}
+```
+
+A button with `to` is a link: `onclick` runs first, also with a modifier key, and may call
+`prevent_default`. While `pending`, a button keeps its width and the focus and ignores
+clicks. With `disabled` and a `reason` it stays reachable by keyboard.
+
+### Tokens
+
+All rules are in the cascade layers `dx.reset` and `dx.components`; unlayered application
+rules for bare elements (`button { … }`) win over them, so leave out classes that start with
+`dxc-` there. `parts::TOKENS` has neutral values. An application with a theme of its own
+renders only `parts::CSS` and defines these names:
+
+| Tokens | Use |
+| --- | --- |
+| `--dx-surface`, `-side`, `-raised`, `-pop`; `--dx-fill`, `-active` | grounds; hover and active |
+| `--dx-border`, `-strong`, `-control` | hairline, outline, edge of a control |
+| `--dx-text`, `-muted`, `-subtle` | text |
+| `--dx-accent`, `-text`, `-soft`; `--dx-on-accent` | selection, focus, main action |
+| `--dx-ok`, `--dx-warn`, `--dx-bad`, each with `-text`, `-soft`; `--dx-on-…` | status |
+| `--dx-hue-<name>`, `-text`, `-soft` | categories, see `Hue` |
+| `--dx-pill` | 1: a coloured ground, 0: a dot |
+| `--dx-font`; `--dx-type-micro`, `-caption`, `-ui` | family; size and line height |
+| `--dx-radius-tag`, `-control`; `--dx-height-small`, `-default`, `-field`; `--dx-touch` | geometry |
+| `--dx-shadow-1`, `--dx-fast` | elevation of a card; transition |
+
+Set `color-scheme` with the mode, since some rules use `light-dark()`. If both style sheets
+are mounted, `Stylesheet` defines `--dx-accent` with another meaning on `:root`: put the parts
+in an element with the class `parts::THEME_SCOPE`, or define the token yourself.
+
+`dxcomp::dom` has the handle `NodeRef` to focus, measure or reveal an element without script.
+
 ## Features
 
 No features are enabled by default. Choose the feature matching your renderer:

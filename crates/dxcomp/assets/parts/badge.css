@@ -1,0 +1,84 @@
+@layer dx.components {
+  .dxc-badge {
+    --g-colour: var(--dx-text-subtle);
+    --g-text: var(--dx-text-muted);
+    /* Not a surface colour, since it may stand on any of them. */
+    --g-soft: color-mix(in oklab, var(--dx-text) 9%, transparent);
+
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    flex: none;
+    max-width: 100%;
+    height: 21px;
+    gap: 6px;
+    /* Without a ground there is no edge to keep away from. */
+    padding: 0 calc(var(--dx-pill, 1) * 9px);
+    border-radius: 11px;
+    /* One layer of the ground at full strength or none: a state without a colour has one too. */
+    background: color-mix(in oklab, var(--g-soft) calc(var(--dx-pill, 1) * 100%), transparent);
+    color: var(--g-text);
+    font: 530 var(--dx-type-caption) var(--dx-font);
+    white-space: nowrap;
+    vertical-align: middle;
+
+    &:has(> .dxc-icon) { gap: 5px; padding-inline-start: calc(var(--dx-pill, 1) * 7px); }
+    & > .dxc-icon { width: 13px; height: 13px; & > svg { stroke-width: 2.1; } }
+    &[data-hue] { border-radius: 6px; padding-inline: calc(var(--dx-pill, 1) * 8px); }
+
+    @media (forced-colors: active) { border: 1px solid; }
+  }
+
+  .dxc-badge-dot {
+    flex: none;
+    width: calc((1 - var(--dx-pill, 1)) * 8px);
+    height: 8px;
+    margin-inline-end: calc(var(--dx-pill, 1) * -6px);
+    border-radius: 50%;
+    background: var(--g-colour);
+  }
+  .dxc-badge-text { overflow: hidden; text-overflow: ellipsis; }
+
+  .dxc-badge[data-tone="accent"] { --g-colour: var(--dx-accent); --g-text: var(--dx-accent-text); --g-soft: light-dark(color-mix(in oklab, var(--dx-accent) 12%, transparent), color-mix(in oklab, var(--dx-accent) 20%, transparent)); }
+  .dxc-badge[data-tone="ok"] { --g-colour: var(--dx-ok); --g-text: var(--dx-ok-text); --g-soft: var(--dx-ok-soft); }
+  .dxc-badge[data-tone="warn"] { --g-colour: var(--dx-warn); --g-text: var(--dx-warn-text); --g-soft: var(--dx-warn-soft); }
+  .dxc-badge[data-tone="bad"] { --g-colour: var(--dx-bad); --g-text: var(--dx-bad-text); --g-soft: var(--dx-bad-soft); }
+  .dxc-badge[data-hue="slate"] { --g-colour: var(--dx-hue-slate); --g-text: var(--dx-hue-slate-text); --g-soft: var(--dx-hue-slate-soft); }
+  .dxc-badge[data-hue="red"] { --g-colour: var(--dx-hue-red); --g-text: var(--dx-hue-red-text); --g-soft: var(--dx-hue-red-soft); }
+  .dxc-badge[data-hue="orange"] { --g-colour: var(--dx-hue-orange); --g-text: var(--dx-hue-orange-text); --g-soft: var(--dx-hue-orange-soft); }
+  .dxc-badge[data-hue="amber"] { --g-colour: var(--dx-hue-amber); --g-text: var(--dx-hue-amber-text); --g-soft: var(--dx-hue-amber-soft); }
+  .dxc-badge[data-hue="green"] { --g-colour: var(--dx-hue-green); --g-text: var(--dx-hue-green-text); --g-soft: var(--dx-hue-green-soft); }
+  .dxc-badge[data-hue="teal"] { --g-colour: var(--dx-hue-teal); --g-text: var(--dx-hue-teal-text); --g-soft: var(--dx-hue-teal-soft); }
+  .dxc-badge[data-hue="blue"] { --g-colour: var(--dx-hue-blue); --g-text: var(--dx-hue-blue-text); --g-soft: var(--dx-hue-blue-soft); }
+  .dxc-badge[data-hue="indigo"] { --g-colour: var(--dx-hue-indigo); --g-text: var(--dx-hue-indigo-text); --g-soft: var(--dx-hue-indigo-soft); }
+  .dxc-badge[data-hue="purple"] { --g-colour: var(--dx-hue-purple); --g-text: var(--dx-hue-purple-text); --g-soft: var(--dx-hue-purple-soft); }
+  .dxc-badge[data-hue="pink"] { --g-colour: var(--dx-hue-pink); --g-text: var(--dx-hue-pink-text); --g-soft: var(--dx-hue-pink-soft); }
+
+  .dxc-count {
+    display: inline-block;
+    box-sizing: border-box;
+    flex: none;
+    color: var(--dx-text-subtle);
+    font: 450 var(--dx-type-caption) var(--dx-font);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    white-space: nowrap;
+
+    &:not([data-tone="neutral"]) {
+      min-width: 18px;
+      padding: 0 5px;
+      border-radius: 9px;
+      background: var(--c-bg);
+      color: var(--c-text);
+      font: 640 var(--dx-type-micro) var(--dx-font);
+      line-height: 18px;
+      font-variant-numeric: tabular-nums;
+    }
+    &[data-tone="accent"] { --c-bg: var(--dx-accent); --c-text: var(--dx-on-accent); }
+    &[data-tone="ok"] { --c-bg: var(--dx-ok); --c-text: var(--dx-on-ok); }
+    &[data-tone="warn"] { --c-bg: var(--dx-warn); --c-text: var(--dx-on-warn); }
+    &[data-tone="bad"] { --c-bg: var(--dx-bad); --c-text: var(--dx-on-bad); }
+
+    @media (forced-colors: active) { &:not([data-tone="neutral"]) { border: 1px solid; } }
+  }
+}

@@ -1,0 +1,145 @@
+@layer dx.components {
+  /* A look sets the colours of each state, the rules after that say when a state applies.
+     `data-force` on the parent shows a state in a gallery. */
+  .dxc-button {
+    --b-bg: transparent;
+    --b-over: var(--dx-fill);
+    --b-down: var(--dx-fill-active);
+    --b-text: var(--dx-text);
+    --b-line: transparent;
+    --b-height: var(--dx-height-default);
+    --b-pad: 12px;
+
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    box-sizing: border-box;
+    flex: none;
+    max-width: 100%;
+    height: var(--b-height);
+    margin: 0;
+    padding: 0 var(--b-pad);
+    border: 0;
+    border-radius: var(--dx-radius-control);
+    background: var(--b-bg);
+    box-shadow: inset 0 0 0 1px var(--b-line);
+    color: var(--b-text);
+    font: 570 var(--dx-type-ui) var(--dx-font);
+    letter-spacing: -.006em;
+    text-align: center;
+    text-decoration: none;
+    white-space: nowrap;
+    appearance: none;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color var(--dx-fast), color var(--dx-fast), box-shadow var(--dx-fast);
+
+    &[data-size="small"] { --b-height: var(--dx-height-small); --b-pad: 9px; gap: 6px; }
+    &[data-size="field"] { --b-height: var(--dx-height-field); --b-pad: 14px; }
+    &[data-wide] { display: flex; width: 100%; }
+
+    /* The side of an icon looks wider than the side of a text. */
+    & > :is(.dxc-icon, .dxc-spinner):first-child { margin-inline-start: -2px; }
+    & > .dxc-icon:last-child { margin-inline-end: -2px; }
+
+    &[data-icon-only] {
+      --b-text: var(--dx-text-muted);
+      --b-over-text: var(--dx-text);
+      width: var(--b-height);
+      padding: 0;
+      & > :first-child { margin: 0; }
+    }
+    &[data-icon-only][data-size="small"] > * { width: 15px; height: 15px; }
+    &[data-icon-only][data-size="field"] > * { width: 18px; height: 18px; }
+
+    &[data-look="primary"] {
+      --b-bg: var(--dx-accent);
+      --b-over: color-mix(in oklab, var(--dx-accent) 90%, var(--dx-text));
+      --b-down: color-mix(in oklab, var(--dx-accent) 80%, var(--dx-text));
+      --b-text: var(--dx-on-accent);
+      --b-over-text: var(--dx-on-accent);
+    }
+    &[data-look="outline"] {
+      --b-bg: var(--dx-surface-raised);
+      --b-line: var(--dx-border-strong);
+    }
+    &[data-look="ghost"]:where(:not([data-icon-only])) {
+      --b-text: var(--dx-text-muted);
+      --b-over-text: var(--dx-text);
+    }
+    &[data-look="soft"] {
+      --b-bg: var(--dx-accent-soft);
+      --b-over: color-mix(in oklab, var(--dx-accent-soft) 92%, var(--dx-accent));
+      --b-down: color-mix(in oklab, var(--dx-accent-soft) 85%, var(--dx-accent));
+      --b-text: var(--dx-accent-text);
+      --b-over-text: var(--dx-accent-text);
+    }
+    &[data-look="danger"] {
+      --b-bg: var(--dx-bad);
+      --b-over: color-mix(in oklab, var(--dx-bad) 90%, var(--dx-text));
+      --b-down: color-mix(in oklab, var(--dx-bad) 80%, var(--dx-text));
+      --b-text: var(--dx-on-bad);
+      --b-over-text: var(--dx-on-bad);
+    }
+    &[data-look="danger-ghost"] {
+      --b-over: color-mix(in oklab, var(--dx-bad) 10%, transparent);
+      --b-down: color-mix(in oklab, var(--dx-bad) 18%, transparent);
+      --b-text: var(--dx-bad-text);
+      --b-over-text: var(--dx-bad-text);
+    }
+
+    /* On. A filled look keeps its ground and only gets the pressed one. */
+    &[aria-pressed="true"] {
+      --b-bg: var(--dx-accent-soft);
+      --b-over: color-mix(in oklab, var(--dx-accent-soft) 92%, var(--dx-accent));
+      --b-down: color-mix(in oklab, var(--dx-accent-soft) 85%, var(--dx-accent));
+      --b-text: var(--dx-accent-text);
+      --b-over-text: var(--dx-accent-text);
+      &:is([data-look="outline"], [data-look="soft"]) { --b-line: color-mix(in oklab, var(--dx-accent) 45%, transparent); }
+      &[data-look="primary"] { --b-bg: var(--dx-accent); --b-text: var(--dx-on-accent); }
+    }
+
+    @media (hover: hover) {
+      &:hover { background: var(--b-over); color: var(--b-over-text, var(--b-text)); }
+    }
+    [data-force="hover"] > & { background: var(--b-over); color: var(--b-over-text, var(--b-text)); }
+    &:active, [data-force="active"] > & { background: var(--b-down); color: var(--b-over-text, var(--b-text)); }
+    &:focus-visible, [data-force="focus"] > & { outline: 2px solid var(--dx-accent); outline-offset: 2px; }
+
+    &:is(:disabled, [aria-disabled="true"]) {
+      cursor: not-allowed;
+      &:not([aria-busy="true"]) {
+        background: var(--b-bg);
+        color: var(--b-text);
+        opacity: .5;
+      }
+    }
+    &[aria-busy="true"] { background: var(--b-bg); color: var(--b-text); cursor: progress; }
+
+    /* The width stays, since the label only turns invisible. */
+    &[data-overlay] > :not(.dxc-button-overlay) { opacity: 0; }
+
+    @media (pointer: coarse) {
+      &::after {
+        content: "";
+        position: absolute;
+        inset: 50% auto auto 50%;
+        width: max(100%, var(--dx-touch));
+        height: max(100%, var(--dx-touch));
+        translate: -50% -50%;
+      }
+    }
+    @media (forced-colors: active) {
+      border: 1px solid;
+      &[aria-pressed="true"] { background: Highlight; color: HighlightText; }
+      &:is(:disabled, [aria-disabled="true"]) { color: GrayText; opacity: 1; }
+    }
+  }
+
+  .dxc-button-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dxc-button-overlay { position: absolute; inset: 0; display: grid; place-items: center; }
+}

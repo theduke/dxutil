@@ -1,0 +1,99 @@
+@layer dx.components {
+  /* Scrolls sideways when it does not fit. The room above and below is for the focus ring and
+     the touch target, which a scrolling box would cut off. */
+  .dxc-segmented {
+    --s-height: var(--dx-height-default);
+    --s-room: 4px;
+
+    display: inline-block;
+    box-sizing: border-box;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    margin-block: calc(var(--s-room) * -1);
+    padding-block: var(--s-room);
+    border-radius: calc(var(--dx-radius-control) + 1px);
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    vertical-align: middle;
+
+    &[data-size="small"] { --s-height: var(--dx-height-small); }
+    &[data-size="field"] { --s-height: var(--dx-height-field); }
+    &[data-wide] { display: block; width: 100%; }
+
+    @media (pointer: coarse) { --s-room: max(4px, calc((var(--dx-touch) - var(--s-height)) / 2)); }
+  }
+
+  .dxc-segmented-track {
+    display: inline-flex;
+    gap: 1px;
+    box-sizing: border-box;
+    min-width: max-content;
+    height: var(--s-height);
+    padding: 2px;
+    border-radius: calc(var(--dx-radius-control) + 1px);
+    /* The picked option is above the track, so it is lighter in both modes. */
+    background: light-dark(var(--dx-fill-active), var(--dx-fill));
+    vertical-align: top;
+
+    [data-wide] > & { display: flex; width: 100%; }
+  }
+
+  .dxc-segment {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    flex: none;
+    min-width: calc(var(--s-height) - 1px);
+    height: 100%;
+    margin: 0;
+    padding: 0 10px;
+    border: 0;
+    border-radius: calc(var(--dx-radius-control) - 1px);
+    background: transparent;
+    color: var(--dx-text-muted);
+    font: 530 var(--dx-type-ui) var(--dx-font);
+    letter-spacing: -.006em;
+    text-decoration: none;
+    white-space: nowrap;
+    appearance: none;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color var(--dx-fast), color var(--dx-fast);
+
+    [data-size="small"] & { padding: 0 8px; font: 530 var(--dx-type-caption) var(--dx-font); }
+    &[aria-label] { padding: 0 6px; }
+    [data-wide] & { flex: 1 1 0; }
+
+    @media (hover: hover) { &:hover { color: var(--dx-text); } }
+    &[data-picked] {
+      background: light-dark(var(--dx-surface-raised), color-mix(in oklab, var(--dx-fill-active) 90%, var(--dx-text)));
+      box-shadow: 0 0 0 .5px var(--dx-border-strong), var(--dx-shadow-1);
+      color: var(--dx-text);
+    }
+    &:focus-visible { outline: 2px solid var(--dx-accent); outline-offset: 1px; z-index: 1; }
+    &:is(:disabled, [aria-disabled="true"]) { color: var(--dx-text-muted); cursor: not-allowed; opacity: .5; }
+
+    @media (pointer: coarse) {
+      &::after { content: ""; position: absolute; inset: calc(var(--s-room) * -1 - 2px) 0; }
+    }
+    @media (forced-colors: active) {
+      &[data-picked] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+    }
+  }
+
+  .dxc-segment-count {
+    color: var(--dx-text-subtle);
+    font-weight: 420;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+
+    [data-picked] > & { color: var(--dx-text-muted); }
+  }
+}

@@ -24,13 +24,16 @@ palette.workspace = true
 serde.workspace = true
 time = { workspace = true, features = ["macros"] }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, optional = true, features = ["Element", "FocusOptions", "HtmlElement"] }
+
 [dev-dependencies]
 dioxus-ssr.workspace = true
 
 [features]
 default = []
 dxform = ["dep:dxform"]
-web = ["dioxus/web", "dioxus-primitives/web"]
+web = ["dioxus/web", "dioxus-primitives/web", "dep:web-sys"]
 desktop = ["dioxus/desktop"]
 fullstack = ["dioxus/fullstack"]
 server = ["dioxus/server", "dioxus/fullstack"]

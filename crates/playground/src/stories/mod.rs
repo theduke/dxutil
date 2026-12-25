@@ -1,6 +1,7 @@
 mod actions_fields;
 mod code;
 mod components;
+mod core;
 mod editor;
 mod form;
 mod form_fields;
@@ -13,6 +14,10 @@ use dioxus::prelude::*;
 pub fn render(id: &str) -> Element {
     match id {
         "actions-fields" => rsx! { actions_fields::ActionsFields {} },
+        "core-button" => rsx! { core::Buttons {} },
+        "core-icon-button" => rsx! { core::IconButtons {} },
+        "core-badge" => rsx! { core::Badges {} },
+        "core-segmented" => rsx! { core::SegmentedStory {} },
         "inputs" => rsx! { components::Inputs {} },
         "dialog" => rsx! { components::DialogStory {} },
         "spinners" => rsx! { spinner::Spinners {} },
@@ -32,6 +37,7 @@ pub fn render(id: &str) -> Element {
 pub fn source(id: &str) -> &'static str {
     match id {
         "actions-fields" => include_str!("actions_fields.rs"),
+        id if id.starts_with("core-") => include_str!("core.rs"),
         "markdown" | "composer" => include_str!("editor.rs"),
         "graph" => include_str!("graph.rs"),
         "spinners" => include_str!("spinner.rs"),

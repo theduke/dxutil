@@ -1,0 +1,97 @@
+/* Neutral values for the token contract of the parts. An application with its own theme
+   defines the same names and leaves this sheet out. Both modes are in one value, so a part of
+   a page can have another mode than the rest: `color-scheme` decides. */
+@layer dx.reset, dx.components;
+
+@layer dx.reset {
+  :root { color-scheme: light dark; }
+  [data-theme="light"] { color-scheme: light; }
+  [data-theme="dark"] { color-scheme: dark; }
+
+  /* Parameters. They may be set on any element with a theme of its own. */
+  :root {
+    --dx-tint-h: 85; --dx-tint-c: .0045;
+    --dx-accent-h: 256; --dx-accent-c: .13;
+  }
+  :root, [data-colour="balanced"] { --dx-soft-light: 11%; --dx-soft-dark: 17%; --dx-pill: 1; }
+  [data-colour="quiet"] { --dx-soft-light: 0%; --dx-soft-dark: 0%; --dx-pill: 0; }
+  [data-colour="vivid"] { --dx-soft-light: 17%; --dx-soft-dark: 24%; --dx-pill: 1; }
+
+  /* Everything below is derived, so it is computed again where a theme starts. */
+  :root, .dxc-theme {
+    --dx-surface: light-dark(oklch(.984 calc(var(--dx-tint-c) * 0.8) var(--dx-tint-h)), oklch(.185 calc(var(--dx-tint-c) * 0.75) var(--dx-tint-h)));
+    --dx-surface-side: light-dark(oklch(.963 calc(var(--dx-tint-c) * 1.3) var(--dx-tint-h)), oklch(.163 calc(var(--dx-tint-c) * 0.75) var(--dx-tint-h)));
+    --dx-surface-raised: light-dark(oklch(1 calc(var(--dx-tint-c) * 0.1) var(--dx-tint-h)), oklch(.225 calc(var(--dx-tint-c) * 0.8) var(--dx-tint-h)));
+    --dx-surface-pop: light-dark(oklch(.998 calc(var(--dx-tint-c) * 0.2) var(--dx-tint-h)), oklch(.24 calc(var(--dx-tint-c) * 1) var(--dx-tint-h)));
+    --dx-fill: light-dark(oklch(.95 calc(var(--dx-tint-c) * 1.1) var(--dx-tint-h)), oklch(.245 calc(var(--dx-tint-c) * 1.1) var(--dx-tint-h)));
+    --dx-fill-active: light-dark(oklch(.918 calc(var(--dx-tint-c) * 1.5) var(--dx-tint-h)), oklch(.292 calc(var(--dx-tint-c) * 1.3) var(--dx-tint-h)));
+    --dx-border: light-dark(oklch(.912 calc(var(--dx-tint-c) * 1.1) var(--dx-tint-h)), oklch(.28 calc(var(--dx-tint-c) * 1.1) var(--dx-tint-h)));
+    --dx-border-strong: light-dark(oklch(.85 calc(var(--dx-tint-c) * 1.3) var(--dx-tint-h)), oklch(.36 calc(var(--dx-tint-c) * 1.2) var(--dx-tint-h)));
+    --dx-border-control: light-dark(oklch(.6 calc(var(--dx-tint-c) * 1.3) var(--dx-tint-h)), oklch(.57 calc(var(--dx-tint-c) * 1.2) var(--dx-tint-h)));
+    --dx-text: light-dark(oklch(.25 calc(var(--dx-tint-c) * 1.3) var(--dx-tint-h)), oklch(.92 calc(var(--dx-tint-c) * 0.6) var(--dx-tint-h)));
+    --dx-text-muted: light-dark(oklch(.44 calc(var(--dx-tint-c) * 1.6) var(--dx-tint-h)), oklch(.745 calc(var(--dx-tint-c) * 1) var(--dx-tint-h)));
+    --dx-text-subtle: light-dark(oklch(.51 calc(var(--dx-tint-c) * 1.8) var(--dx-tint-h)), oklch(.675 calc(var(--dx-tint-c) * 1) var(--dx-tint-h)));
+
+    --dx-accent: light-dark(oklch(.52 var(--dx-accent-c) var(--dx-accent-h)), oklch(.72 calc(var(--dx-accent-c) * .85) var(--dx-accent-h)));
+    --dx-accent-text: light-dark(oklch(.47 var(--dx-accent-c) var(--dx-accent-h)), oklch(.78 calc(var(--dx-accent-c) * .8) var(--dx-accent-h)));
+    --dx-accent-soft: light-dark(oklch(.945 calc(var(--dx-accent-c) * .22) var(--dx-accent-h)), oklch(.29 calc(var(--dx-accent-c) * .35) var(--dx-accent-h)));
+    --dx-on-accent: light-dark(#fff, oklch(.18 0 0));
+    --dx-ok: light-dark(oklch(.5 .11 150), oklch(.75 .12 150));
+    --dx-on-ok: light-dark(#fff, oklch(.18 0 0));
+    --dx-ok-text: color-mix(in oklab, var(--dx-ok) 72%, var(--dx-text));
+    --dx-ok-soft: light-dark(color-mix(in oklab, var(--dx-ok) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-ok) var(--dx-soft-dark), transparent));
+    --dx-warn: light-dark(oklch(.66 .15 60), oklch(.76 .13 65));
+    --dx-on-warn: oklch(.2 .03 60);
+    --dx-warn-text: color-mix(in oklab, var(--dx-warn) 52%, var(--dx-text));
+    --dx-warn-soft: light-dark(color-mix(in oklab, var(--dx-warn) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-warn) var(--dx-soft-dark), transparent));
+    --dx-bad: light-dark(oklch(.52 .17 25), oklch(.7 .15 25));
+    --dx-on-bad: light-dark(#fff, oklch(.18 0 0));
+    --dx-bad-text: light-dark(oklch(.47 .16 25), color-mix(in oklab, var(--dx-bad) 60%, var(--dx-text)));
+    --dx-bad-soft: light-dark(color-mix(in oklab, var(--dx-bad) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-bad) var(--dx-soft-dark), transparent));
+
+    --dx-hue-slate: oklch(.65 .015 260);
+    --dx-hue-slate-text: color-mix(in oklab, var(--dx-hue-slate) 50%, var(--dx-text));
+    --dx-hue-slate-soft: light-dark(color-mix(in oklab, var(--dx-hue-slate) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-slate) var(--dx-soft-dark), transparent));
+    --dx-hue-red: oklch(.58 .17 25);
+    --dx-hue-red-text: color-mix(in oklab, var(--dx-hue-red) 50%, var(--dx-text));
+    --dx-hue-red-soft: light-dark(color-mix(in oklab, var(--dx-hue-red) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-red) var(--dx-soft-dark), transparent));
+    --dx-hue-orange: oklch(.66 .14 50);
+    --dx-hue-orange-text: color-mix(in oklab, var(--dx-hue-orange) 50%, var(--dx-text));
+    --dx-hue-orange-soft: light-dark(color-mix(in oklab, var(--dx-hue-orange) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-orange) var(--dx-soft-dark), transparent));
+    --dx-hue-amber: oklch(.7 .13 70);
+    --dx-hue-amber-text: color-mix(in oklab, var(--dx-hue-amber) 50%, var(--dx-text));
+    --dx-hue-amber-soft: light-dark(color-mix(in oklab, var(--dx-hue-amber) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-amber) var(--dx-soft-dark), transparent));
+    --dx-hue-green: oklch(.6 .11 150);
+    --dx-hue-green-text: color-mix(in oklab, var(--dx-hue-green) 50%, var(--dx-text));
+    --dx-hue-green-soft: light-dark(color-mix(in oklab, var(--dx-hue-green) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-green) var(--dx-soft-dark), transparent));
+    --dx-hue-teal: oklch(.62 .09 190);
+    --dx-hue-teal-text: color-mix(in oklab, var(--dx-hue-teal) 50%, var(--dx-text));
+    --dx-hue-teal-soft: light-dark(color-mix(in oklab, var(--dx-hue-teal) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-teal) var(--dx-soft-dark), transparent));
+    --dx-hue-blue: oklch(.6 .12 250);
+    --dx-hue-blue-text: color-mix(in oklab, var(--dx-hue-blue) 50%, var(--dx-text));
+    --dx-hue-blue-soft: light-dark(color-mix(in oklab, var(--dx-hue-blue) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-blue) var(--dx-soft-dark), transparent));
+    --dx-hue-indigo: oklch(.55 .14 275);
+    --dx-hue-indigo-text: color-mix(in oklab, var(--dx-hue-indigo) 50%, var(--dx-text));
+    --dx-hue-indigo-soft: light-dark(color-mix(in oklab, var(--dx-hue-indigo) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-indigo) var(--dx-soft-dark), transparent));
+    --dx-hue-purple: oklch(.58 .14 300);
+    --dx-hue-purple-text: color-mix(in oklab, var(--dx-hue-purple) 50%, var(--dx-text));
+    --dx-hue-purple-soft: light-dark(color-mix(in oklab, var(--dx-hue-purple) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-purple) var(--dx-soft-dark), transparent));
+    --dx-hue-pink: oklch(.62 .15 350);
+    --dx-hue-pink-text: color-mix(in oklab, var(--dx-hue-pink) 50%, var(--dx-text));
+    --dx-hue-pink-soft: light-dark(color-mix(in oklab, var(--dx-hue-pink) var(--dx-soft-light), transparent), color-mix(in oklab, var(--dx-hue-pink) var(--dx-soft-dark), transparent));
+
+    --dx-shadow-1: 0 1px 2px light-dark(rgb(20 18 15 / .07), rgb(0 0 0 / .25));
+    --dx-font: Inter, "Inter Variable", system-ui, sans-serif;
+    --dx-type-micro: 11px/14px;
+    --dx-type-caption: 12.5px/17px;
+    --dx-type-ui: 13.5px/19px;
+    --dx-radius-tag: 4px;
+    --dx-radius-control: 8px;
+    --dx-height-small: 26px;
+    --dx-height-default: 32px;
+    --dx-height-field: 36px;
+    --dx-touch: 44px;
+    --dx-fast: 120ms cubic-bezier(.2, 0, 0, 1);
+    color: var(--dx-text);
+  }
+}

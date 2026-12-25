@@ -21,6 +21,7 @@ desktop = ["dioxus/desktop", "dxcomp/desktop", "dxhighlight/desktop", "dxterm/de
 
 [dependencies]
 dioxus = { workspace = true, default-features = true, features = ["router"] }
+dioxus-icons.workspace = true
 dxcomp = { workspace = true, features = ["dxform"] }
 dxeditor = { workspace = true, default-features = false, features = ["markdown"] }
 dxgraph.workspace = true

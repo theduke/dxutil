@@ -282,3 +282,72 @@ test('manual fields preserve accessibility and controlled actions handle obsolet
   await expect(alert).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+test('core button: pending, blocked, toggle, link, form and focus', async ({ page }) => {
+  await openStory(page, 'core-button', 'Core button');
+  const story = page.locator('.core-ground');
+  const status = story.getByRole('status');
+  const save = story.getByRole('button', { name: 'Save changes' });
+  const width = async () => (await save.boundingBox())!.width;
+  const before = await width();
+  await save.click();
+  await expect(save).toHaveAttribute('aria-busy', 'true');
+  await expect(save).toBeFocused();
+  expect(await width()).toBeCloseTo(before, 1);
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('Clicks: 1,');
+  await story.getByRole('button', { name: 'Finish' }).click();
+
+  // Reachable, since it says why, but without effect.
+  const share = story.getByRole('button', { name: 'Share' });
+  await share.focus();
+  await expect(share).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('Clicks: 1,');
+
+  await story.getByRole('button', { name: 'Watching' }).click();
+  await expect(story.getByRole('button', { name: 'Pinned' })).toHaveAttribute('aria-pressed', 'true');
+
+  await story.getByRole('button', { name: 'Focus Send' }).click();
+  await expect(story.getByRole('button', { name: 'Send', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('sent: 1');
+
+  await expect(story.getByRole('link', { name: 'Not for you' })).not.toHaveAttribute('href', /./);
+  await story.getByRole('link', { name: 'Badges' }).click();
+  await expect(page.getByRole('heading', { name: 'Badge and count', level: 1 })).toBeVisible();
+});
+
+test('segmented: keys, refusal, links and scrolling into view', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openStory(page, 'core-segmented', 'Segmented');
+  const story = page.locator('.core-ground');
+  const status = story.getByRole('status');
+  const six = story.getByRole('radiogroup', { name: 'Six' });
+  await six.getByRole('radio', { name: 'Table' }).focus();
+  await page.keyboard.press('End');
+  const last = six.getByRole('radio', { name: 'Gallery' });
+  await expect(last).toBeFocused();
+  await expect(last).toHaveAttribute('aria-checked', 'true');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('ArrowRight');
+  await expect(status).toContainText('Cards');
+
+  const counts = story.getByRole('radiogroup', { name: 'Counts' });
+  await counts.getByRole('radio', { name: 'Waiting' }).click();
+  await page.keyboard.press('ArrowRight');
+  await expect(status).toContainText('Table');
+
+  // A refused change is not shown, and can be asked for again.
+  await story.getByRole('button', { name: 'Locked' }).click();
+  await six.getByRole('radio', { name: 'List' }).click();
+  await expect(six.getByRole('radio', { name: 'List' })).toHaveAttribute('aria-checked', 'false');
+  await story.getByRole('button', { name: 'Locked' }).click();
+  await six.getByRole('radio', { name: 'List' }).click();
+  await expect(status).toContainText('List');
+
+  const links = story.getByRole('navigation', { name: 'Stories' });
+  await expect(links.getByRole('link', { name: 'Segmented' })).toHaveAttribute('aria-current', 'page');
+  await links.getByRole('link', { name: 'Buttons' }).click();
+  await expect(page.getByRole('heading', { name: 'Core button', level: 1 })).toBeVisible();
+});
