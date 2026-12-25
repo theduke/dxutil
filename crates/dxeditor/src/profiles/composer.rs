@@ -4,6 +4,7 @@ use crate::engine::{
     EditorEngine, EditorSelection, InlineContainerRef, TextPoint, TextRange, model,
     text::common_ends,
 };
+use crate::styles::{self, Style};
 use crate::{ComponentDocumentV2, ComponentNode, PastedFile, SuggestionItem, SuggestionRegistry};
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -433,7 +434,7 @@ fn native_editor(
     });
     use_drop(move || alive.set(false));
     rsx! {
-        style { {include_str!("composer.css")} }
+        Style { css: styles::COMPOSER }
         div { class: "dx-composer-editor dx-composer-editor--fallback",
             textarea {
                 class: "dx-composer-content", value: composer_plain_text(&current.read()), placeholder, aria_label, disabled,
@@ -736,7 +737,7 @@ mod web {
                 format!("left:{x}px;top:{y}px;")
             };
         rsx! {
-            style { {include_str!("composer.css")} }
+            Style { css: styles::COMPOSER }
             div { class: "dx-composer-editor", "data-dxeditor-profile": "composer",
                 div { "data-dxeditor-host": "", class: "dxeditor__document",
                     onmounted: move |event| {

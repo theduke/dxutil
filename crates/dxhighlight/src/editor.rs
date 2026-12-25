@@ -1,4 +1,4 @@
-use crate::{CodeSelection, LineTarget, view::CSS};
+use crate::{CodeSelection, LineTarget, styles::Style};
 use dioxus::prelude::*;
 
 /// A plain textarea for source text, styled like [`crate::CodeView`]. Text is
@@ -25,7 +25,7 @@ pub fn TextEditor(
     }));
     let selection_id = id.clone();
     rsx! {
-        style { "{CSS}" }
+        Style {}
         textarea {
             id,
             class: "dxhighlight-editor",

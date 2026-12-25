@@ -9,6 +9,8 @@ mod highlight;
 mod languages;
 mod search;
 mod session;
+#[cfg(feature = "viewer")]
+mod styles;
 mod tokens;
 #[cfg(feature = "viewer")]
 mod view;
@@ -20,6 +22,8 @@ pub use languages::{Language, language_for_path, language_named, languages};
 pub use search::{FindQuery, FindSummary, MAX_FIND_MATCHES, find_matches};
 use serde::{Deserialize, Serialize};
 pub use session::{HighlightSession, TextEdit};
+#[cfg(feature = "viewer")]
+pub use styles::{CSS, HostStyles};
 pub use tokens::{TokenKind, TokenSpan};
 #[cfg(feature = "viewer")]
 pub use view::{

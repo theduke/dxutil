@@ -31,6 +31,7 @@ pub mod migrate;
 pub mod profiles;
 pub mod protocol;
 mod render_v2;
+mod styles;
 pub mod suggestion;
 pub mod ui;
 
@@ -74,6 +75,7 @@ pub use migrate::{
     MigrationError, MigrationOptions, migrate_v1_to_v2, migrate_v1_to_v2_with, migrate_v2_to_v1,
 };
 pub use protocol::{EngineEvent, HistoryPolicy, MentionSuggestion};
+pub use styles::{CSS, HostStyles};
 pub use suggestion::{
     SuggestionItem, SuggestionProvider, SuggestionQueryContext, SuggestionRegistry,
 };

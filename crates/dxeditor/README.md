@@ -28,7 +28,8 @@ fn App() -> Element {
 }
 ```
 
-Editor components include their styles.
+Editor components include their styles. A host that loads them itself, for instance in a
+cascade layer, renders `dxeditor::CSS` once and provides the context `dxeditor::HostStyles`.
 
 ## Editor APIs
 
