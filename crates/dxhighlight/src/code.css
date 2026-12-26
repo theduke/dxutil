@@ -30,7 +30,7 @@ html[data-theme=dark] :is(.dxhighlight, .dxhighlight-find, .dxhighlight-find-ope
 .dxhighlight-line[data-target=true] { background: var(--code-active-line); }
 .dxhighlight-number {
   display: inline-block; position: sticky; left: 0; min-width: 4em;
-  padding: 0 1em 0 .5em; text-align: right; user-select: none;
+  padding: 0 1em 0 .5em; text-align: right; -webkit-user-select: none; user-select: none;
   color: var(--code-muted); background: var(--code-gutter);
   border-right: 1px solid var(--code-border); margin-right: 1em;
 }
@@ -93,7 +93,7 @@ html[data-theme=dark] :is(.dxhighlight, .dxhighlight-find, .dxhighlight-find-ope
   background: var(--code-background); border-right: 1px solid var(--code-border);
 }
 .dxhighlight-window { position: absolute; left: 0; right: 0; margin: 0; font: inherit; }
-.dxhighlight-count { height: 20px; padding-right: 10px; text-align: right; color: var(--code-muted); user-select: none; }
+.dxhighlight-count { height: 20px; padding-right: 10px; text-align: right; color: var(--code-muted); -webkit-user-select: none; user-select: none; }
 .dxhighlight-count[data-marked=true] { color: var(--code-invalid); font-weight: 700; box-shadow: inset 3px 0 var(--code-invalid); }
 .dxhighlight-ground { position: relative; margin-left: 10px; }
 .dxhighlight-ground .dxhighlight-line { position: relative; }

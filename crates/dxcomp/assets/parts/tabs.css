@@ -54,7 +54,7 @@
     white-space: nowrap;
     appearance: none;
     cursor: pointer;
-    user-select: none;
+    -webkit-user-select: none; user-select: none;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     transition: color var(--dx-fast);

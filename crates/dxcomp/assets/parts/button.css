@@ -33,7 +33,7 @@
     white-space: nowrap;
     appearance: none;
     cursor: pointer;
-    user-select: none;
+    -webkit-user-select: none; user-select: none;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     transition: background-color var(--dx-fast), color var(--dx-fast), box-shadow var(--dx-fast);

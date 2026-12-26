@@ -33,6 +33,15 @@ pub(super) fn set_focused(node: Option<NodeRef>, unless: Option<NodeRef>) {
     });
 }
 
+/// Scrolls the part with the focus into view, for when an on-screen keyboard has made the window
+/// smaller. Does nothing in the browser, which does so by itself.
+pub async fn reveal_focused() {
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    if let Some(node) = FOCUSED.get() {
+        node.scroll_into_view().await;
+    }
+}
+
 struct Open {
     id: u64,
     close: Callback<()>,

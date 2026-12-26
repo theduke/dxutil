@@ -38,7 +38,7 @@
   width: max-content;
   cursor: grab;
   outline: none;
-  user-select: none;
+  -webkit-user-select: none; user-select: none;
   border-radius: 8px;
 }
 .dxgraph-node:focus-visible,
@@ -144,7 +144,8 @@
   stroke: var(--primary, var(--dx-accent, #6366f1));
 }
 .dxgraph-arrow {
-  /* Arrowheads follow the colour of the edge that references them. */
+  /* Arrowheads follow the colour of the edge that references them. WebKit cannot do that. */
+  fill: var(--dx-text-subtle, currentColor);
   fill: context-stroke;
 }
 .dxgraph-edge[data-selected="true"] {
