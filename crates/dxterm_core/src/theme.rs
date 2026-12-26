@@ -18,22 +18,22 @@ impl TerminalTheme {
     pub fn background(&self) -> String {
         self.background
             .clone()
-            .unwrap_or_else(|| "var(--terminal-background, #111820)".into())
+            .unwrap_or_else(|| "var(--terminal-background, var(--dx-term-bg, #111820))".into())
     }
     pub fn foreground(&self) -> String {
         self.foreground
             .clone()
-            .unwrap_or_else(|| "var(--terminal-foreground, #dce5ed)".into())
+            .unwrap_or_else(|| "var(--terminal-foreground, var(--dx-term-text, #dce5ed))".into())
     }
     pub fn cursor(&self) -> String {
         self.cursor
             .clone()
-            .unwrap_or_else(|| "var(--terminal-cursor, #dce5ed)".into())
+            .unwrap_or_else(|| "var(--terminal-cursor, var(--dx-term-cursor, #dce5ed))".into())
     }
     pub fn selection_background(&self) -> String {
         self.selection_background
             .clone()
-            .unwrap_or_else(|| "var(--terminal-selection, #45556b)".into())
+            .unwrap_or_else(|| "var(--terminal-selection, var(--dx-selection, #45556b))".into())
     }
     pub fn palette(&self, index: u8) -> String {
         const KEYS: [&str; 16] = [

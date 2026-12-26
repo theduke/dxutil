@@ -125,15 +125,30 @@ pub(crate) fn clear_textarea(id: &str) {
             element.set_value("");
         }
     }
-    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-    {
-        // Generated ids contain only a fixed ASCII prefix and a counter.
-        let _ =
-            dioxus::prelude::document::eval(&format!("document.getElementById('{id}').value = ''"));
-    }
-    #[cfg(not(any(
-        all(feature = "web", target_arch = "wasm32"),
-        all(feature = "desktop", not(target_arch = "wasm32"))
-    )))]
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
     let _ = id;
+}
+
+/// What the empty input holds: a window without `web-sys` can only be told a value that differs
+/// from the one it was told before, so two values that look empty take turns.
+#[cfg(all(any(feature = "web", feature = "desktop"), not(feature = "native")))]
+pub(crate) fn blank(turn: bool) -> &'static str {
+    if turn && !cfg!(target_arch = "wasm32") {
+        BLANK
+    } else {
+        ""
+    }
+}
+
+#[cfg(all(any(feature = "web", feature = "desktop"), not(feature = "native")))]
+const BLANK: &str = "\u{200b}";
+
+/// The text that was typed into the empty input.
+#[cfg(all(any(feature = "web", feature = "desktop"), not(feature = "native")))]
+pub(crate) fn typed(value: String) -> String {
+    if cfg!(target_arch = "wasm32") {
+        value
+    } else {
+        value.replace(BLANK, "")
+    }
 }

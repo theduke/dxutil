@@ -3023,11 +3023,13 @@ dependencies = [
  "futures",
  "gloo-timers 0.3.0",
  "serde",
- "serde_json",
  "thiserror 2.0.21",
  "tree-sitter",
  "tree-sitter-md",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]
