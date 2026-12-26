@@ -157,6 +157,10 @@ pub fn AlertDialog(
     /// The main button cannot be used yet, for example until a name is typed.
     #[props(default)]
     disabled: bool,
+    /// A third answer that loses something, between the other two: "Discard changes" beside
+    /// "Keep editing" and "Save".
+    #[props(default)]
+    discard: Option<(String, Callback<()>)>,
     /// What happens, and any details.
     children: Element,
 ) -> Element {
@@ -183,6 +187,13 @@ pub fn AlertDialog(
                 }
                 div { class: "dxc-panel-foot",
                     Button { look: Look::Ghost, disabled: pending, onclick: move |_| close.call(()), "{cancel}" }
+                    if let Some((label, on_discard)) = discard {
+                        Button {
+                            look: Look::DangerGhost, disabled: pending,
+                            onclick: move |_| on_discard.call(()),
+                            "{label}"
+                        }
+                    }
                     Button {
                         look: if danger { Look::Danger } else { Look::Primary },
                         pending, disabled,

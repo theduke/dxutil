@@ -666,7 +666,7 @@ test('dialog: focus, a refused close, messages in it, failure and retry', async 
 
   await name.fill('Kitchen');
   await page.keyboard.press('Escape');
-  const question = page.getByRole('alertdialog', { name: 'Leave without saving?' });
+  const question = page.getByRole('alertdialog', { name: 'Save the new name?' });
   await expect(question).toBeVisible();
   // A press outside is no answer.
   await page.mouse.click(5, 400);
@@ -676,7 +676,7 @@ test('dialog: focus, a refused close, messages in it, failure and retry', async 
   await expect(name).toBeFocused();
   await expect(name).toHaveValue('Kitchen');
   await page.mouse.click(5, 400);
-  await question.getByRole('button', { name: 'Leave' }).click();
+  await question.getByRole('button', { name: 'Discard' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(edit).toBeFocused();
 

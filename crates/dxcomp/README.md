@@ -212,7 +212,8 @@ fn Limits() -> Element {
   letters typed since. The fields here only write a value that comes from elsewhere. A plain
   `input { value, oninput }` still loses letters there, so use these. To refuse a letter, set
   another value than the one typed; leaving the value as it is does not take the letter back.
-- `Input` has `kind` for the keyboard of a touch device, for search, and for code. `PasswordInput`
+- `Input` has `kind` for the keyboard of a touch device, for search, for code and for the name of
+  an account. A form for sign-in gives its fields a `name` and `Size::Large`. `PasswordInput`
   and `TextArea { secret: true }` hide their text; `Autofill::Off` keeps password managers away.
 - `NumberInput` tells each allowed number while it is typed, and moves a number into the range
   when the user leaves. `Stepper` is one with two buttons. `TimeInput` uses the browser's.

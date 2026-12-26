@@ -95,7 +95,7 @@ pub fn Fields() -> Element {
                 }
             }
             Stack { title: "Sizes, disabled, beside the label",
-                for size in [Size::Small, Size::Default, Size::Field] {
+                for size in [Size::Small, Size::Default, Size::Field, Size::Large] {
                     div { class: "core-row",
                         div { class: "core-short", Input { label: "Text", value: name(), on_input: move |text| name.set(text), size, unit: "beds" } }
                         div { class: "core-short", Input { label: "Text, disabled", value: name(), on_input: |_| {}, size, disabled: true } }

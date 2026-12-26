@@ -114,13 +114,17 @@ fn Form() -> Element {
             }
         }
         AlertDialog {
-            open: asking, title: "Leave without saving?", confirm: "Leave", danger: true, cancel: "Stay",
+            open: asking, title: "Save the new name?", confirm: "Save", cancel: "Keep editing",
             on_close: move |()| asking.set(false),
             on_confirm: move |()| {
                 asking.set(false);
-                name.set("Garden".into());
                 close.call(());
             },
+            discard: ("Discard".to_string(), Callback::new(move |()| {
+                asking.set(false);
+                name.set("Garden".into());
+                close.call(());
+            })),
             "The new name will be lost."
         }
     }

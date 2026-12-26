@@ -20,6 +20,7 @@
 
     &[data-size="small"] { --s-height: var(--dx-height-small); }
     &[data-size="field"] { --s-height: var(--dx-height-field); }
+    &[data-size="large"] { --s-height: 44px; }
     &[data-wide] { display: block; width: 100%; }
     &:is([data-before], [data-after]) {
       --s-before: 0px;

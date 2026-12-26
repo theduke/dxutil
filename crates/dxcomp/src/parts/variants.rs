@@ -69,8 +69,10 @@ pub enum Size {
     Default,
     /// 36 px, next to a query field.
     Field,
+    /// 44 px with larger text, for the one form of a page, such as sign-in.
+    Large,
 }
-names!(Size { Small => "small", Default => "default", Field => "field" });
+names!(Size { Small => "small", Default => "default", Field => "field", Large => "large" });
 
 /// How much an action stands out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

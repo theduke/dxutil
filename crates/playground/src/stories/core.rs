@@ -17,10 +17,11 @@ const LOOKS: [(Look, &str); 6] = [
     (Look::Danger, "Delete note"),
     (Look::DangerGhost, "Delete"),
 ];
-const SIZES: [(Size, &str); 3] = [
+const SIZES: [(Size, &str); 4] = [
     (Size::Small, "Small, 26"),
     (Size::Default, "Default, 32"),
     (Size::Field, "Field, 36"),
+    (Size::Large, "Large, 44"),
 ];
 const PLUS: Icon = Icon(|| rsx! { Plus {} });
 const DOWN: Icon = Icon(|| rsx! { ChevronDown {} });

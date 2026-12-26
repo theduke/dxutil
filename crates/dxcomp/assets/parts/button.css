@@ -40,6 +40,7 @@
 
     &[data-size="small"] { --b-height: var(--dx-height-small); --b-pad: 9px; gap: 6px; }
     &[data-size="field"] { --b-height: var(--dx-height-field); --b-pad: 14px; }
+    &[data-size="large"] { --b-height: 44px; --b-pad: 18px; font-size: 15px; }
     &[data-wide] { display: flex; width: 100%; }
 
     /* The side of an icon looks wider than the side of a text. */

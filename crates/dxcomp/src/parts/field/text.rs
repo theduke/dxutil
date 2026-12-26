@@ -19,13 +19,15 @@ pub enum InputKind {
     Phone,
     /// A name, path or key that is not a word: no corrections, letters of equal width.
     Code,
+    /// The name of an account: no corrections and no capital letter at the start.
+    Account,
 }
 
 impl InputKind {
     const fn html(self) -> &'static str {
         match self {
             // `search` has a button of its own, which cannot be named.
-            Self::Text | Self::Search | Self::Code => "text",
+            Self::Text | Self::Search | Self::Code | Self::Account => "text",
             Self::Email => "email",
             Self::Url => "url",
             Self::Phone => "tel",
@@ -93,6 +95,10 @@ pub fn Input(
     /// The HTML value of `autocomplete`, such as `username`. Off by default.
     #[props(default)]
     autocomplete: Option<String>,
+    /// Its name in the form around it. Password managers look at it, and the event of the form
+    /// has the value under it.
+    #[props(default)]
+    name: Option<String>,
     #[props(default)] node: Option<NodeRef>,
     #[props(default)] onkeydown: Option<Callback<KeyboardEvent>>,
 ) -> Element {
@@ -107,6 +113,7 @@ pub fn Input(
         attr("placeholder", placeholder),
         attr("maxlength", max_length.map(|max| max.to_string())),
         attr("autocomplete", autocomplete.unwrap_or_else(|| "off".into())),
+        attr("name", name),
         attr("autocapitalize", plain.then_some("none")),
         attr("autocorrect", plain.then_some("off")),
         attr("spellcheck", plain.then_some("false")),
@@ -226,6 +233,9 @@ pub fn PasswordInput(
     on_input: Callback<String>,
     #[props(default)] on_change: Option<Callback<String>>,
     #[props(default)] autofill: Autofill,
+    /// Its name in the form around it, see [`Input`].
+    #[props(default)]
+    name: Option<String>,
     #[props(default)] size: Size,
     #[props(default)] placeholder: Option<String>,
     #[props(default)] disabled: bool,
@@ -240,6 +250,7 @@ pub fn PasswordInput(
     let shown = use_signal(|| false);
     let mut attributes = vec![
         attr("placeholder", placeholder),
+        attr("name", name),
         attr("autocapitalize", "none"),
         attr("autocorrect", "off"),
         attr("spellcheck", "false"),
