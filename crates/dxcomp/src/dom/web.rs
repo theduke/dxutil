@@ -8,6 +8,7 @@ use web_sys::wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlDialogElement, HtmlElement, Node};
 
 use super::{NodeRef, OverlayEvents, Rect};
+use crate::parts::{DragId, PointerNews};
 
 const TABBABLE: &str = "a[href], button:not(:disabled), input:not(:disabled), \
     select:not(:disabled), textarea:not(:disabled), summary, [contenteditable=true], \
@@ -321,6 +322,165 @@ impl Drop for Page {
     fn drop(&mut self) {
         LAYERS.with_borrow_mut(|layers| {
             layers.retain(|(layer, _)| !layer.is_same_node(Some(&self.layer)));
+        });
+    }
+}
+
+pub(super) fn raise(node: &MountedData) {
+    if let Some(element) = html(node) {
+        let _ = element.show_popover();
+    }
+}
+
+/// The elements at this place that are drop targets, the innermost first.
+pub(crate) fn drop_targets_at(x: f64, y: f64) -> Vec<(DragId, Rect)> {
+    let mut found = Vec::new();
+    let mut at = document().and_then(|document| document.element_from_point(x as f32, y as f32));
+    while let Some(element) = at {
+        let id = element.get_attribute("data-dxc-drop");
+        if let Some(id) = id.as_deref().and_then(DragId::parse) {
+            found.push((id, rect(&element.get_bounding_client_rect())));
+        }
+        at = element.parent_element();
+    }
+    found
+}
+
+/// How close to the edge of something that scrolls the pointer has to be.
+const EDGE: f64 = 44.0;
+
+/// Scrolls what is below the pointer if that is near an edge of it. Returns whether it moved.
+pub(crate) fn scroll_at_edge(x: f64, y: f64) -> bool {
+    // Faster towards the edge, and at the edge 14 px each time.
+    let speed = |at: f64, start: f64, end: f64| {
+        let edge = EDGE.min((end - start) / 4.0);
+        if at < start + edge {
+            -((start + edge - at) / edge).min(1.0) * 14.0
+        } else if at > end - edge {
+            ((at - end + edge) / edge).min(1.0) * 14.0
+        } else {
+            0.0
+        }
+    };
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let mut at = document().and_then(|document| document.element_from_point(x as f32, y as f32));
+    while let Some(element) = at {
+        let (wide, high) = (
+            element.scroll_width() > element.client_width(),
+            element.scroll_height() > element.client_height(),
+        );
+        let style = (wide || high)
+            .then(|| window.get_computed_style(&element).ok().flatten())
+            .flatten();
+        if let Some(style) = style {
+            let scrolls = |name: &str| {
+                let value = style.get_property_value(name).unwrap_or_default();
+                value == "auto" || value == "scroll"
+            };
+            let bounds = rect(&element.get_bounding_client_rect());
+            let dx = if wide && scrolls("overflow-x") {
+                speed(x, bounds.x, bounds.right())
+            } else {
+                0.0
+            };
+            let dy = if high && scrolls("overflow-y") {
+                speed(y, bounds.y, bounds.bottom())
+            } else {
+                0.0
+            };
+            if dx != 0.0 || dy != 0.0 {
+                let before = (element.scroll_left(), element.scroll_top());
+                element.scroll_by_with_x_and_y(dx, dy);
+                if before != (element.scroll_left(), element.scroll_top()) {
+                    return true;
+                }
+            }
+        }
+        at = element.parent_element();
+    }
+    false
+}
+
+/// Follows the pointer in the whole window, and beyond it, while a button is pressed.
+pub(crate) struct DragWatch(Vec<EventListener>);
+
+impl DragWatch {
+    pub(crate) fn start(tell: Callback<PointerNews>) -> Option<Self> {
+        let window = web_sys::window()?;
+        let mut listeners = Vec::new();
+        let mut listen = |name: &str, handler: Box<dyn FnMut(web_sys::Event)>| {
+            listeners.extend(EventListener::new(&window, name, true, handler).ok());
+        };
+        let copies = |event: &web_sys::MouseEvent| event.ctrl_key() || event.alt_key();
+        listen(
+            "pointermove",
+            Box::new(move |event| {
+                let Some(event) = event.dyn_ref::<web_sys::MouseEvent>() else {
+                    return;
+                };
+                tell.call(if event.buttons() == 0 {
+                    PointerNews::Cancel
+                } else {
+                    PointerNews::Move {
+                        x: event.client_x().into(),
+                        y: event.client_y().into(),
+                        copy: copies(event),
+                    }
+                });
+            }),
+        );
+        listen(
+            "pointerup",
+            Box::new(move |event| {
+                let copy = event.dyn_ref().is_some_and(copies);
+                tell.call(PointerNews::Up { copy });
+            }),
+        );
+        for name in ["pointercancel", "blur"] {
+            listen(
+                name,
+                Box::new(move |event| {
+                    // Also that of a field, on its way through the window.
+                    let window = event
+                        .target()
+                        .is_some_and(|t| t.has_type::<web_sys::Window>());
+                    if event.type_() != "blur" || window {
+                        tell.call(PointerNews::Cancel);
+                    }
+                }),
+            );
+        }
+        for name in ["keydown", "keyup"] {
+            listen(
+                name,
+                Box::new(move |event| {
+                    if let Some(event) = event.dyn_ref::<web_sys::KeyboardEvent>() {
+                        tell.call(PointerNews::Copy(event.ctrl_key() || event.alt_key()));
+                    }
+                }),
+            );
+        }
+        // A picture or a link would start a drag of the browser, which ends the events.
+        listen("dragstart", Box::new(|event| event.prevent_default()));
+        Some(Self(listeners))
+    }
+
+    /// The click that follows the end of a drag goes nowhere.
+    pub(crate) fn swallow_click(self) {
+        drop(self.0);
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let guard = EventListener::new(&window, "click", true, |event| {
+            event.prevent_default();
+            event.stop_immediate_propagation();
+        });
+        // The click comes in the same turn as the end of the press, or not at all.
+        dioxus::core::spawn_forever(async move {
+            dioxus_sdk_time::sleep(std::time::Duration::from_millis(30)).await;
+            drop(guard);
         });
     }
 }
