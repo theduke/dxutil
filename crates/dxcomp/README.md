@@ -146,7 +146,8 @@ fn Rename() -> Element {
 `Dialog`, `AlertDialog` and `Sheet` are shown while `open` is set, and `on_close` only asks:
 the owner may keep them open. A `Sheet` with `SheetLimit::Half` and without `modal` leaves the
 page usable and tells with `on_free_height` how much of it stays visible. The browser disables
-everything outside of a modal dialog, so an open one also shows the messages.
+everything outside of a modal dialog, so an open one also shows the messages. `FinderDialog` is
+one with a field and what it finds, without a title; on a phone it fills the window.
 
 `dom::dismiss_top` closes the innermost overlay, for the back button of a device, and
 `dom::use_dismiss` gives something else a place in that order.

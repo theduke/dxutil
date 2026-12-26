@@ -4,9 +4,9 @@ use std::time::Duration;
 use dioxus::prelude::*;
 use dxcomp::dom::Axis;
 use dxcomp::parts::{
-    AlertDialog, Badge, Button, Dialog, DialogSize, Field, Input, Look, MenuAction, MenuButton,
-    MenuItem, Sheet, SheetLimit, SheetSide, Size, SplitPane, SplitSide, Toast, ToastProvider,
-    use_toasts,
+    AlertDialog, Badge, Button, Dialog, DialogSize, Field, FinderDialog, Input, Look, MenuAction,
+    MenuButton, MenuItem, Sheet, SheetLimit, SheetSide, Size, SplitPane, SplitSide, Toast,
+    ToastProvider, use_toasts,
 };
 
 use super::core::{Block, Ground};
@@ -28,6 +28,29 @@ pub fn Dialogs() -> Element {
                 Block { title: "A question that fails the first time", Question {} }
                 Block { title: "200 rows between title and footer", Long {} }
                 Block { title: "With a list of sections, and as large as the window", Large {} }
+                Block { title: "A field with what it finds, and nothing else", Finder {} }
+            }
+        }
+    }
+}
+
+#[component]
+fn Finder() -> Element {
+    let open = use_signal(|| false);
+    let mut text = use_signal(String::new);
+    let close = closer(open);
+    let found = ["Apple", "Apricot", "Banana", "Cherry"]
+        .into_iter()
+        .filter(|name| name.to_lowercase().contains(&text.read().to_lowercase()));
+    rsx! {
+        Button { look: Look::Outline, onclick: show(open), "Find a fruit" }
+        FinderDialog {
+            open, label: "Find a fruit", on_close: close,
+            head: rsx! {
+                Input { label: "Fruit", autofocus: true, value: text(), on_input: move |next| text.set(next) }
+            },
+            for name in found {
+                Button { key: "{name}", look: Look::Ghost, onclick: move |_| close.call(()), "{name}" }
             }
         }
     }

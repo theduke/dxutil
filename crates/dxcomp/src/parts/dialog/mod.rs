@@ -98,6 +98,43 @@ pub fn Dialog(
     }
 }
 
+/// A field over the page with what it finds below, such as a command palette. On a phone it fills
+/// the window above the keyboard.
+///
+/// It has no title and no room of its own: `head` holds the field, with `autofocus`, and for
+/// fingers a button that closes it; `children` scroll by themselves. Focus and closing are those
+/// of [`Dialog`].
+#[component]
+pub fn FinderDialog(
+    open: ReadSignal<bool>,
+    /// What it is, for those who cannot see it.
+    label: String,
+    /// Asks to close it: Escape, the back button or a press outside.
+    on_close: Callback<()>,
+    head: Element,
+    #[props(default)] footer: Option<Element>,
+    children: Element,
+) -> Element {
+    let node = use_node_ref();
+    rsx! {
+        if open() {
+            Frame {
+                place: Place::Center,
+                size: "660",
+                modal: true,
+                role: "dialog",
+                label,
+                on_close,
+                on_outside: on_close,
+                node,
+                {head}
+                {children}
+                {footer}
+            }
+        }
+    }
+}
+
 /// A question that must be answered, such as before something is deleted.
 ///
 /// A press outside does not close it. While `pending` it cannot be left, and an `error` is

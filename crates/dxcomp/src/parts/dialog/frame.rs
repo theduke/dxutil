@@ -31,7 +31,7 @@ impl Place {
 #[component]
 pub(super) fn Frame(
     place: Place,
-    /// `400`, `520`, `720` or `full`.
+    /// `400`, `520`, `660`, `720` or `full`.
     #[props(default)]
     size: Option<&'static str>,
     #[props(default)] half: bool,
@@ -41,7 +41,10 @@ pub(super) fn Frame(
     #[props(default)]
     keep_selection: bool,
     role: &'static str,
-    labelledby: String,
+    #[props(default)] labelledby: Option<String>,
+    /// Its name, if nothing in it shows one.
+    #[props(default)]
+    label: Option<String>,
     #[props(default)] describedby: Option<String>,
     /// Escape and the back button.
     on_close: Callback<()>,
@@ -114,6 +117,7 @@ pub(super) fn Frame(
             open: !dom::TOP_LAYER,
             role,
             aria_modal: modal.then_some("true"),
+            aria_label: label,
             aria_labelledby: labelledby,
             aria_describedby: describedby,
             "data-place": place.name(),

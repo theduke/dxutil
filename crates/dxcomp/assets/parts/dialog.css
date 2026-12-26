@@ -47,6 +47,7 @@
     [data-dragging] > & { transition: none; }
     [data-size="400"] > & { width: min(400px, 100%); }
     [data-size="520"] > & { width: min(520px, 100%); }
+    [data-size="660"] > & { width: min(660px, 100%); }
     [data-size="720"] > & { width: min(720px, 100%); }
     [data-size="full"] > & { width: 100%; height: 100%; }
     :is([data-place="right"], [data-place="left"]) > & { width: min(420px, 100%); height: 100%; border-width: 0 0 0 1px; border-radius: 0; --d-from: 24px 0; }
@@ -145,6 +146,7 @@
       border-radius: 2px;
       background: var(--dx-border-strong);
     }
+    .dxc-stage[data-size="660"] > .dxc-panel { height: 100%; max-height: 100%; padding-top: env(safe-area-inset-top); border-width: 0; border-radius: 0; }
     .dxc-panel-main { flex-direction: column; }
     .dxc-panel-side { flex: none; max-height: 34%; padding: 0 12px 8px; border-inline-end: 0; border-bottom: 1px solid var(--dx-border); }
     .dxc-panel-side + .dxc-panel-body { padding-top: 16px; }
