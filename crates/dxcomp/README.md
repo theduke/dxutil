@@ -227,6 +227,25 @@ fn Limits() -> Element {
 - On desktop and Android an overlay gives the focus back to the part that had it. An element of
   your own takes part with `NodeRef::note_focus` in `onfocus` and `note_blur` in `onblur`.
 
+### Choosing and dates
+
+`Select` is for some fixed choices, `Combobox` for many or for those of a server, `MultiSelect`
+shows several as chips, and `SuggestInput` proposes text without insisting. All of them draw
+`PickList`, which also works alone in a `Popover` or as `MenuItem::Custom`. Options are
+`PickOption::new(value, label)` with `detail`, `icon`, `hue`, `end`, `group`, `section`, `words`
+and `blocked(reason)`.
+
+- Without `on_search` the list searches by itself, best match first. With it the owner gets the
+  text 150 ms after the last letter and hands in all `options` that fit, with `loading`, `error`
+  and `on_retry`. `on_open` is the moment to load the first ones.
+- `on_create` adds a row that makes something new out of the text; `sections` are a rail beside
+  the rows that the Tab key goes through; `lead` draws a picture in place of the icon.
+- Rows are drawn in pieces of 100, so thousands of options are fine.
+
+`DatePicker` and `DateTimePicker` are typed in the notation of the device and open a `Calendar`
+with the button or Alt and the down key. dxcomp does not know the zone of the user: pass `today`,
+and `zone` as text. `HoverCard` shows a preview after a rest of the pointer.
+
 ## Features
 
 No features are enabled by default. Choose the feature matching your renderer:

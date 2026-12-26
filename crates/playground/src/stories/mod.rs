@@ -5,6 +5,7 @@ mod core;
 mod core_dialog;
 mod core_field;
 mod core_overlay;
+mod core_pick;
 mod editor;
 mod form;
 mod form_fields;
@@ -32,6 +33,9 @@ pub fn render(id: &str) -> Element {
         "core-slider" => rsx! { core_field::Sliders {} },
         "core-tabs" => rsx! { core_field::TabsStory {} },
         "core-files" => rsx! { core_field::FilesStory {} },
+        "core-pick" => rsx! { core_pick::Picks {} },
+        "core-date" => rsx! { core_pick::Dates {} },
+        "core-hover-card" => rsx! { core_pick::Cards {} },
         "core-tooltip" => rsx! { core_overlay::Tooltips {} },
         "inputs" => rsx! { components::Inputs {} },
         "dialog" => rsx! { components::DialogStory {} },
@@ -59,6 +63,7 @@ pub fn source(id: &str) -> &'static str {
             include_str!("core_field.rs")
         }
         "core-popover" | "core-menu" | "core-tooltip" => include_str!("core_overlay.rs"),
+        "core-pick" | "core-date" | "core-hover-card" => include_str!("core_pick.rs"),
         id if id.starts_with("core-") => include_str!("core.rs"),
         "markdown" | "composer" => include_str!("editor.rs"),
         "graph" => include_str!("graph.rs"),

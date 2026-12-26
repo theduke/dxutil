@@ -73,6 +73,10 @@ pub fn Floating(
     keep_selection: bool,
     #[props(default)] tab_end: TabEnd,
     #[props(default = true)] sheet: bool,
+    /// Catches a press outside where the page cannot be asked. Off for what only the pointer
+    /// has opened.
+    #[props(default = true)]
+    scrim: bool,
     /// The id of the active row, for a surface with rows.
     #[props(default)]
     active: Option<String>,
@@ -166,14 +170,16 @@ pub fn Floating(
                     event.stop_propagation();
                 }
             },
-            div {
-                class: "dxc-scrim",
-                onmousedown: keep,
-                onclick: move |_| on_close.call(()),
-                oncontextmenu: move |event| {
-                    event.prevent_default();
-                    on_close.call(());
-                },
+            if scrim {
+                div {
+                    class: "dxc-scrim",
+                    onmousedown: keep,
+                    onclick: move |_| on_close.call(()),
+                    oncontextmenu: move |event| {
+                        event.prevent_default();
+                        on_close.call(());
+                    },
+                }
             }
             if sentinel.is_some() { div { tabindex: "0", onfocus: at_start } }
             div {
