@@ -153,6 +153,13 @@ pub(super) fn Level(
                     run.call(());
                 }
             }
+            Some(MenuItem::Action(MenuAction {
+                explain: Some(explain),
+                ..
+            })) => {
+                on_done.call(());
+                explain.call(());
+            }
             _ => {}
         }
     });
@@ -528,6 +535,7 @@ fn ActionRow(
                 onclick: move |event| {
                     if action.disabled {
                         event.prevent_default();
+                        on_run.call(index);
                     } else {
                         if on_beside.call((index, event.modifiers())) {
                             event.prevent_default();

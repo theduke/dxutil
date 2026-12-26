@@ -13,7 +13,7 @@ mod overlay;
 mod web;
 
 pub(crate) use overlay::*;
-pub use overlay::{dismiss_top, use_dismiss};
+pub use overlay::{dismiss_top, use_dismiss, watch_overlays};
 
 /// Position and size in CSS pixels, relative to the viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

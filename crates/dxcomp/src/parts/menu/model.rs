@@ -18,6 +18,7 @@ pub struct MenuAction {
     pub(super) to: Option<NavigationTarget>,
     pub(super) run: Option<Callback<()>>,
     pub(super) beside: Option<Callback<()>>,
+    pub(super) explain: Option<Callback<()>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,12 +65,19 @@ impl MenuAction {
             to: None,
             run: None,
             beside: None,
+            explain: None,
         }
     }
 
     /// Tells it from another row with the same label.
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = key.into();
+        self
+    }
+
+    /// What a link does besides, for example to note where it leads.
+    pub fn run(mut self, run: Callback<()>) -> Self {
+        self.run = Some(run);
         self
     }
 
@@ -119,6 +127,12 @@ impl MenuAction {
     pub fn disabled(mut self, reason: Option<String>) -> Self {
         self.disabled = true;
         self.detail = reason.or(self.detail);
+        self
+    }
+
+    /// After [`Self::disabled`]: picking the row says more about the reason.
+    pub fn explain(mut self, explain: Callback<()>) -> Self {
+        self.explain = Some(explain);
         self
     }
 

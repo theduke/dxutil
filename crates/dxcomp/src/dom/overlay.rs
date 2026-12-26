@@ -17,6 +17,7 @@ thread_local! {
     /// The open overlays, innermost last.
     static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
     static NEXT: Cell<u64> = const { Cell::new(0) };
+    static WATCH: RefCell<Option<Rc<dyn Fn(bool)>>> = const { RefCell::new(None) };
     /// The part with the focus, where the renderer cannot be asked.
     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
     static FOCUSED: Cell<Option<NodeRef>> = const { Cell::new(None) };
@@ -51,6 +52,23 @@ pub fn dismiss_top() -> bool {
         close.call(());
     }
     top.is_some()
+}
+
+/// Runs `on_change` with `true` when the first overlay opens and with `false` when the last one
+/// has closed, for a device whose back button must be claimed before it is pressed. A later
+/// watcher takes the place of an earlier one.
+pub fn watch_overlays(on_change: impl Fn(bool) + 'static) {
+    WATCH.set(Some(Rc::new(on_change)));
+}
+
+/// Tells the watcher if there were none before, or are none any more.
+fn tell_watcher(before: usize) {
+    let now = OPEN.with_borrow(Vec::len);
+    if (before == 0) != (now == 0)
+        && let Some(watch) = WATCH.with_borrow(Clone::clone)
+    {
+        watch(now > 0);
+    }
 }
 
 /// What an overlay wants to hear from the page around it.
@@ -103,6 +121,7 @@ struct Entry {
 impl Entry {
     fn new(on_close: Callback<()>) -> Self {
         let id = NEXT.with(|next| next.replace(next.get() + 1));
+        let before = OPEN.with_borrow(Vec::len);
         OPEN.with_borrow_mut(|open| {
             open.push(Open {
                 id,
@@ -113,6 +132,7 @@ impl Entry {
                 surface: None,
             });
         });
+        tell_watcher(before);
         Self {
             id,
             #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -134,7 +154,9 @@ impl Entry {
 
 impl Drop for Entry {
     fn drop(&mut self) {
+        let before = OPEN.with_borrow(Vec::len);
         OPEN.with_borrow_mut(|open| open.retain(|open| open.id != self.id));
+        tell_watcher(before);
     }
 }
 
