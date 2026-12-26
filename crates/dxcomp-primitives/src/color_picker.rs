@@ -263,9 +263,12 @@ pub fn ColorArea(props: ColorAreaProps) -> Element {
                 let mut movement = movement;
                 movement.set_mounted(e.data()).await;
             },
-            onresize: move |_| async move {
-                let mut movement = movement;
-                movement.refresh_rect().await;
+            onresize: move |event| {
+                event.stop_propagation();
+                async move {
+                    let mut movement = movement;
+                    movement.refresh_rect().await;
+                }
             },
             onpointerdown: move |e| {
                 if !movement.start_pointer(&e) {

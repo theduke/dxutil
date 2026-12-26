@@ -127,7 +127,10 @@ pub(super) fn Strip(
     });
     let content = rsx! {
         div { class: track, role: (kind == StripKind::Tabs && !links).then_some("presentation"),
-            onresize: move |_| measure(),
+            onresize: move |event| {
+                event.stop_propagation();
+                measure();
+            },
             {items}
         }
     };

@@ -188,7 +188,10 @@ pub fn Floating(
                 "data-placing": placement().is_none().then_some("true"),
                 style: style(placement(), width, anchor_width),
                 onmounted: move |event| panel.set(event),
-                onresize: move |_| update.call(()),
+                onresize: move |event| {
+                    event.stop_propagation();
+                    update.call(());
+                },
                 onmousedown: keep,
                 onpointerenter: move |_| if let Some(on_enter) = on_enter { on_enter.call(()) },
                 {children}

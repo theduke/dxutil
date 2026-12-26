@@ -165,7 +165,10 @@ pub(super) fn Frame(
                 class: "dxc-panel",
                 tabindex: "-1",
                 onmounted: move |event| node.set(event),
-                onresize: move |_| update.call(()),
+                onresize: move |event| {
+                    event.stop_propagation();
+                    update.call(());
+                },
                 onmousedown: keep,
                 {children}
             }

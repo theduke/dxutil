@@ -123,6 +123,7 @@ pub(crate) fn NodeView<N: Clone + PartialEq + 'static>(props: NodeViewProps<N>) 
         props.on_pointer.call((pointer_id.clone(), event));
     };
     let on_resize = move |event: ResizeEvent| {
+        event.stop_propagation();
         if let Some(size) = node_border_box(&event) {
             props
                 .on_measure
