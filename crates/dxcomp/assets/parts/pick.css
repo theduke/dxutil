@@ -67,8 +67,10 @@
   }
 
   /* --- The list --- */
-  .dxc-floating:has(> .dxc-picks) { display: flex; flex-direction: column; overflow: hidden; --f-max-width: 460px; min-width: max(200px, var(--f-min-width, 0px)); }
-  .dxc-popover-body:has(> .dxc-picks) { display: flex; flex-direction: column; min-height: 0; padding: 0; }
+  /* The list gets lower where there is little room, so that its foot stays in view. */
+  .dxc-floating:has(> .dxc-picks, > .dxc-popover-body > .dxc-picks) { display: flex; flex-direction: column; overflow: hidden; }
+  .dxc-floating:has(> .dxc-picks) { --f-max-width: 460px; min-width: max(200px, var(--f-min-width, 0px)); }
+  .dxc-popover-body:has(> .dxc-picks) { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0; }
   .dxc-picks { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; color: var(--dx-text); font: 450 var(--dx-type-ui) var(--dx-font); }
   .dxc-picks-search {
     display: flex;
@@ -82,7 +84,7 @@
     & > .dxc-spinner { width: 14px; height: 14px; color: var(--dx-text-subtle); }
     @media (pointer: coarse) { --i-height: var(--dx-touch); }
   }
-  .dxc-picks-body { display: grid; flex: 1 1 auto; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
+  .dxc-picks-body { display: grid; flex: 1 1000 auto; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
   .dxc-picks-list {
     box-sizing: border-box;
     min-height: 0;
@@ -96,7 +98,7 @@
     &:empty { display: none; }
     &[data-stale] { opacity: .6; }
   }
-  .dxc-picks[data-rail] > .dxc-picks-body { grid-template-columns: auto minmax(0, 1fr); min-height: 220px; & > .dxc-picks-say { grid-column: 2; } }
+  .dxc-picks[data-rail] > .dxc-picks-body { grid-template-columns: auto minmax(0, 1fr); min-height: 160px; & > .dxc-picks-say { grid-column: 2; } }
   .dxc-picks-rail {
     display: flex;
     grid-row: 1 / 3;
@@ -206,7 +208,7 @@
     .dxc-picks-list:not(:empty) + & { border-top: 1px solid var(--dx-border); }
   }
   .dxc-picks-error { display: flex; gap: 6px; color: var(--dx-bad-text); & > .dxc-icon { width: 15px; height: 15px; margin-top: 2px; } }
-  .dxc-picks-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px; border-top: 1px solid var(--dx-border); }
+  .dxc-picks-foot { display: flex; flex: 0 1 auto; overflow: auto; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px; border-top: 1px solid var(--dx-border); }
 
   @media (max-width: 759.98px) {
     .dxc-layer[data-sheet] .dxc-picks-list { max-height: none; }

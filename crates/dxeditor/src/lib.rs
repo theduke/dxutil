@@ -26,6 +26,8 @@ pub mod islands;
 #[cfg(feature = "markdown")]
 pub mod markdown;
 #[cfg(feature = "markdown")]
+mod markdown_events;
+#[cfg(feature = "markdown")]
 pub mod markdown_v2;
 pub mod migrate;
 pub mod profiles;

@@ -1,7 +1,8 @@
 //! What a menu holds, and which row a key goes to.
 use dioxus::prelude::*;
 
-use super::super::Icon;
+use super::super::{FileRules, Icon};
+use dioxus::html::FileData;
 
 /// One row of a menu that does something.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +20,7 @@ pub struct MenuAction {
     pub(super) run: Option<Callback<()>>,
     pub(super) beside: Option<Callback<()>>,
     pub(super) explain: Option<Callback<()>>,
+    pub(super) files: Option<(FileRules, Callback<Vec<FileData>>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +53,18 @@ impl MenuAction {
         }
     }
 
+    /// A row that lets the reader choose files. The menu closes once they are chosen.
+    pub fn files(
+        label: impl Into<String>,
+        rules: FileRules,
+        on_files: Callback<Vec<FileData>>,
+    ) -> Self {
+        Self {
+            files: Some((rules, on_files)),
+            ..Self::blank(label.into())
+        }
+    }
+
     fn blank(label: String) -> Self {
         Self {
             key: label.clone(),
@@ -66,6 +80,7 @@ impl MenuAction {
             run: None,
             beside: None,
             explain: None,
+            files: None,
         }
     }
 

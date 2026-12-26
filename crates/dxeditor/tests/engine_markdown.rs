@@ -39,6 +39,7 @@ const CORPUS: &[&str] = &[
     "# h1\n\n###### h6\n\n---",
     "- parent\n  - child\n    3. nested\n    4. next\n- sibling",
     "- [x] done\n  - [ ] subtask\n- [ ] pending",
+    "- `a.rs`: **bold** and [a link](https://example.com), *all* in one line\n  - ~~nested~~ `code`\n- [x] with `code`",
     "3. third\n4. fourth\n\n   another paragraph",
     "> quote\n>\n> - list\n>   - child\n>\n> > nested quote",
     "> # heading first\n>\n> quote paragraph",

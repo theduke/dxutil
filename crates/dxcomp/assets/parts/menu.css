@@ -30,6 +30,7 @@
     }
   }
 
+  .dxc-menu-row[data-files] { position: relative; }
   a.dxc-menu-row[href] { cursor: pointer; }
   .dxc-menu-text { flex: 1; min-width: 0; display: grid; }
   .dxc-menu-label { overflow-wrap: anywhere; }

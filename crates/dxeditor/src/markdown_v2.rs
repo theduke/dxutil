@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, VecDeque},
-    ops::Range,
-};
+use std::collections::{BTreeMap, VecDeque};
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Map, Value, json};
@@ -23,6 +20,7 @@ use crate::{
         DecodeOptions, DecodedDocument, DocumentFormat, EncodeOptions, EncodedPayload, Fidelity,
         FormatDescriptor, FormatError,
     },
+    markdown_events::{RangedEvent, with_item_paragraphs},
 };
 
 /// Native Markdown codec for the v2 editor document. The legacy v1 Markdown codec remains a
@@ -152,8 +150,6 @@ impl DocumentFormat for MarkdownDocumentFormat {
     }
 }
 
-type RangedEvent = (Event<'static>, Range<usize>);
-
 struct MarkdownV2Parser<'a> {
     source: &'a str,
     events: VecDeque<RangedEvent>,
@@ -167,10 +163,11 @@ impl<'a> MarkdownV2Parser<'a> {
             Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
         Self {
             source,
-            events: Parser::new_ext(source, options)
-                .into_offset_iter()
-                .map(|(event, range)| (event.into_static(), range))
-                .collect(),
+            events: with_item_paragraphs(
+                Parser::new_ext(source, options)
+                    .into_offset_iter()
+                    .map(|(event, range)| (event.into_static(), range)),
+            ),
             next_id: 1,
             task_markers: Vec::new(),
         }

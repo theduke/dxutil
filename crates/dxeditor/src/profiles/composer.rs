@@ -56,12 +56,16 @@ impl PartialEq for ComposerHandle {
     }
 }
 #[derive(Clone)]
+// Only the browser has suggestions.
+#[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
 enum HandleCommand {
     Chip(ComposerChip),
     Text(String),
     Value(ComposerValue),
     Focus,
     Clear,
+    AcceptSuggestion(usize),
+    DismissSuggestions,
 }
 impl ComposerHandle {
     pub fn insert_chip(&self, chip: ComposerChip) {
@@ -78,6 +82,31 @@ impl ComposerHandle {
     }
     pub fn set_value(&self, value: ComposerValue) {
         (self.run)(HandleCommand::Value(value));
+    }
+}
+
+/// What is suggested at the caret, for a host that draws the list itself: a listbox with the id
+/// `listbox_id` whose options have the ids of [`Self::option_id`]. The focus stays in the text
+/// and the editor handles the keys, so the list must not take the focus.
+#[derive(Clone, PartialEq)]
+pub struct ComposerSuggestions {
+    pub listbox_id: String,
+    pub items: Vec<SuggestionItem>,
+    pub active_index: usize,
+    pub searching: bool,
+    handle: ComposerHandle,
+}
+impl ComposerSuggestions {
+    pub fn option_id(&self, index: usize) -> String {
+        format!("{}-{index}", self.listbox_id)
+    }
+    /// Takes an item, unless it is disabled.
+    pub fn accept(&self, index: usize) {
+        (self.handle.run)(HandleCommand::AcceptSuggestion(index));
+    }
+    /// Closes the list until something else is typed.
+    pub fn dismiss(&self) {
+        (self.handle.run)(HandleCommand::DismissSuggestions);
     }
 }
 
@@ -326,6 +355,10 @@ pub fn ComposerEditor(
     #[props(default)] submit_on: SubmitKey,
     #[props(default)] disabled: bool,
     #[props(default = 5000)] max_inline_paste_chars: usize,
+    /// Draws the suggestions in place of the built-in list, for example in a layer above the
+    /// page. Only called while there is something to show.
+    #[props(default)]
+    suggestion_list: Option<Callback<ComposerSuggestions, Element>>,
 ) -> Element {
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
     {
@@ -341,11 +374,17 @@ pub fn ComposerEditor(
             submit_on,
             disabled,
             max_inline_paste_chars,
+            suggestion_list,
         )
     }
     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
     {
-        let _ = (triggers, suggestions, max_inline_paste_chars);
+        let _ = (
+            triggers,
+            suggestions,
+            max_inline_paste_chars,
+            suggestion_list,
+        );
         native_editor(
             value,
             on_change,
@@ -406,6 +445,7 @@ fn native_editor(
                         let mut writer = current;
                         writer.set(value);
                     }
+                    HandleCommand::AcceptSuggestion(_) | HandleCommand::DismissSuggestions => {}
                     _ if *is_disabled.peek() => {}
                     HandleCommand::Clear => {
                         let mut writer = current;
@@ -465,6 +505,13 @@ mod web {
 
     type Runtime = Rc<RefCell<Option<Host>>>;
 
+    fn is_disabled(item: &SuggestionItem) -> bool {
+        item.data
+            .get("disabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn editor(
         value: ComposerValue,
@@ -478,6 +525,7 @@ mod web {
         submit_on: SubmitKey,
         disabled: bool,
         max_inline_paste_chars: usize,
+        suggestion_list: Option<Callback<ComposerSuggestions, Element>>,
     ) -> Element {
         let engine = use_hook(|| {
             let mut engine = EditorEngine::new(
@@ -693,6 +741,22 @@ mod web {
                     }
                     HandleCommand::Text(text) => DomHost::run(&host, Command::InsertText(text)),
                     HandleCommand::Focus => DomHost::run(&host, Command::Focus),
+                    HandleCommand::DismissSuggestions => {
+                        DomHost::run(&host, Command::DismissSuggestion)
+                    }
+                    HandleCommand::AcceptSuggestion(index) => {
+                        let engine = host.borrow().engine.clone();
+                        let enabled = engine
+                            .borrow()
+                            .suggestion
+                            .items
+                            .get(index)
+                            .is_some_and(|item| !is_disabled(item));
+                        if enabled {
+                            engine.borrow_mut().suggestion.active_index = index;
+                            DomHost::run(&host, Command::AcceptSuggestion);
+                        }
+                    }
                     HandleCommand::Clear => {
                         DomHost::run(&host, Command::SelectAll);
                         DomHost::run(&host, Command::SelectAll);
@@ -712,6 +776,20 @@ mod web {
         } else {
             None
         };
+        let (listbox, drawn) = match (listbox, suggestion_list) {
+            (Some(suggestion), Some(draw)) => {
+                let drawn = draw.call(ComposerSuggestions {
+                    listbox_id: suggestion.listbox_id,
+                    items: suggestion.items,
+                    active_index: suggestion.active_index,
+                    searching: suggestion.searching,
+                    handle: handle.clone(),
+                });
+                (None, Some(drawn))
+            }
+            (listbox, _) => (listbox, None),
+        };
+        let list_handle = handle.clone();
         let list_style =
             if current.geometry.viewport.width <= 640. && current.geometry.viewport.width > 0. {
                 format!(
@@ -765,17 +843,11 @@ mod web {
                                 div {
                                     id: format!("{}-{index}", suggestion.listbox_id), role: "option",
                                     aria_selected: index == suggestion.active_index,
-                                    aria_disabled: item.data.get("disabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                                    aria_disabled: is_disabled(item),
                                     onmousedown: move |event| event.prevent_default(),
                                     onclick: {
-                                        let runtime = runtime.clone(); let disabled = item.data.get("disabled").and_then(serde_json::Value::as_bool).unwrap_or(false);
-                                        move |_| {
-                                            if disabled { return; }
-                                            if let Some(host) = runtime.borrow().clone() {
-                                                host.borrow().engine.borrow_mut().suggestion.active_index = index;
-                                                DomHost::run(&host, Command::AcceptSuggestion);
-                                            }
-                                        }
+                                        let handle = list_handle.clone();
+                                        move |_| (handle.run)(HandleCommand::AcceptSuggestion(index))
                                     },
                                     strong { "{item.label}" }
                                     if let Some(description) = &item.description { small { "{description}" } }
@@ -784,6 +856,7 @@ mod web {
                         }
                     }
                 }
+                {drawn}
                 div { class: "dxeditor__live", aria_live: "polite", role: "status" }
             }
         }

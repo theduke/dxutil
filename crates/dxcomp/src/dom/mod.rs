@@ -143,6 +143,15 @@ impl NodeRef {
         }
     }
 
+    /// Opens the chooser of the file field in the element, for a key. Only in the browser;
+    /// elsewhere only a press on the field does it.
+    pub(crate) fn choose_files(self) {
+        #[cfg(all(feature = "web", target_arch = "wasm32"))]
+        if let Some(node) = self.peek() {
+            web::choose_files(&node);
+        }
+    }
+
     /// For `onfocus` of an element that may open an overlay. Outside of the browser nobody can
     /// be asked what has the focus, so an overlay that closes gives it to the element that has
     /// told so. The parts of this crate do it by themselves.

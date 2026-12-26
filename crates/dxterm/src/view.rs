@@ -192,6 +192,14 @@ pub fn TerminalView(
                     }
                 }
             }
+            if pending.focus {
+                let target = focus_target.peek().clone();
+                #[cfg(not(feature = "native"))]
+                let target = target.or_else(|| host.peek().clone());
+                if let Some(target) = target {
+                    let _ = target.set_focus(true).await;
+                }
+            }
             let mut completions = Vec::with_capacity(pending.frames.len());
             let mut events = model.write().drain_events();
             for frame in pending.frames {

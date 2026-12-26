@@ -9,6 +9,7 @@ use dioxus_sdk_time::sleep;
 use dxutil::id::use_unique_id;
 use dxutil::time::now_ms;
 
+use super::super::drop_zone::Files;
 use super::super::link::{follow, go, href};
 use super::super::{Align, Anchor, Floating, IconSlot, Side, TabEnd};
 use super::model::{Active, Check, MenuAction, MenuItem, Submenu, entry_keys, step, type_ahead};
@@ -144,6 +145,12 @@ pub(super) fn Level(
         match rows.get(index) {
             Some(MenuItem::Submenu(submenu)) if !submenu.disabled => {
                 open_submenu(index, Start::First);
+            }
+            // The chooser belongs to the row, so the menu waits for it.
+            Some(MenuItem::Action(action)) if !action.disabled && action.files.is_some() => {
+                if let Some(node) = nodes.peek().get(&index) {
+                    node.choose_files();
+                }
             }
             Some(MenuItem::Action(action)) if !action.disabled => {
                 if !action.keep_open {
@@ -381,7 +388,7 @@ pub(super) fn Level(
                 ActionRow {
                     key: "{key}",
                     id: row_id, index, action: action.clone(), active: is_active, has_icons,
-                    on_hover: hover, on_run: activate, on_beside: beside, on_node,
+                    on_hover: hover, on_run: activate, on_beside: beside, on_done, on_node,
                 }
             },
             MenuItem::Submenu(submenu) => {
@@ -490,6 +497,7 @@ fn ActionRow(
     on_hover: Callback<usize>,
     on_run: Callback<usize>,
     on_beside: Callback<(usize, Modifiers), bool>,
+    on_done: Callback<()>,
     on_node: Callback<(usize, NodeRef)>,
 ) -> Element {
     let onmounted = use_row_node(index, on_node);
@@ -549,6 +557,24 @@ fn ActionRow(
                     }
                 },
                 {content}
+            }
+        };
+    }
+    if let Some((rules, on_files)) = action.files.filter(|_| !action.disabled) {
+        return rsx! {
+            div {
+                class: "dxc-menu-row", id, role, tabindex: "-1",
+                "data-active": active.then_some("true"), "data-files": "true",
+                onmounted, onpointermove,
+                {content}
+                // It covers the row, so a press opens the chooser on every platform.
+                Files {
+                    rules, disabled: false,
+                    on_files: move |files| {
+                        on_done.call(());
+                        on_files.call(files);
+                    },
+                }
             }
         };
     }

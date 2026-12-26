@@ -8,6 +8,7 @@ use crate::document::{
     COMPONENT_LIST, COMPONENT_LIST_ITEM, COMPONENT_MENTION, COMPONENT_PARAGRAPH, COMPONENT_QUOTE,
     COMPONENT_TABLE, EditorDocument, InlineNode, Mark, NodeContent, TableCell, TableNode, TableRow,
 };
+use crate::markdown_events::with_item_paragraphs;
 
 const COMPONENT_IMAGE: &str = "image";
 const COMPONENT_RAW_HTML: &str = "raw_html";
@@ -26,9 +27,14 @@ impl MarkdownParser {
         let options =
             Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
         Self {
-            events: Parser::new_ext(markdown, options)
-                .map(Event::into_static)
-                .collect(),
+            events: with_item_paragraphs(
+                Parser::new_ext(markdown, options)
+                    .into_offset_iter()
+                    .map(|(event, range)| (event.into_static(), range)),
+            )
+            .into_iter()
+            .map(|(event, _)| event)
+            .collect(),
             block_index: 1,
             inline_index: 1,
         }

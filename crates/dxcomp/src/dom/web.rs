@@ -72,6 +72,15 @@ pub(super) fn focus_last(node: &MountedData) -> bool {
         .is_some_and(|element| focus(&element))
 }
 
+pub(super) fn choose_files(node: &MountedData) {
+    let field = html(node)
+        .and_then(|element| element.query_selector("input[type=file]").ok()?)
+        .and_then(|field| field.dyn_into::<HtmlElement>().ok());
+    if let Some(field) = field {
+        field.click();
+    }
+}
+
 pub(super) fn focus_is_visible() -> bool {
     active().is_some_and(|element| element.matches(":focus-visible").unwrap_or(true))
 }

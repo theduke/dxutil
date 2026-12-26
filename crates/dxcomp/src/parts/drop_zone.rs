@@ -211,7 +211,7 @@ pub fn FileButton(
 
 /// The input of the browser, which has the focus but is not seen.
 #[component]
-fn Files(
+pub(super) fn Files(
     rules: FileRules,
     disabled: bool,
     #[props(default)] id: Option<String>,
