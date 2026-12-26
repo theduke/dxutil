@@ -669,13 +669,14 @@ fn InputSurface(
 ) -> Element {
     let input_id = id.clone();
     let end_id = id.clone();
+    let mut turn = use_signal(|| false);
     rsx! {textarea {
-        id, class:"dxterm-input",style,aria_label:"Terminal input",spellcheck:"false",autocapitalize:"off",autocomplete:"off",
+        id,value:platform::blank(turn()), class:"dxterm-input",style,aria_label:"Terminal input",spellcheck:"false",autocapitalize:"off",autocomplete:"off",
         onmounted:move |event|focus_target.set(Some(event.data())),
         oncompositionstart:move |_|composing.set(true),
         oncompositionupdate:move |event|preedit.set(event.data().data()),
-        oncompositionend:move |event| {composing.set(false);preedit.set(String::new());emit(on_input,event.data().data().into_bytes());platform::clear_textarea(&end_id);},
-        oninput:move |event| {if !*composing.peek() {let text=event.value();if !text.is_empty() {emit(on_input,text.into_bytes());}platform::clear_textarea(&input_id);}},
+        oncompositionend:move |event| {composing.set(false);preedit.set(String::new());emit(on_input,event.data().data().into_bytes());platform::clear_textarea(&end_id);if !cfg!(target_arch="wasm32") {turn.toggle();}},
+        oninput:move |event| {if !*composing.peek() {let text=platform::typed(event.value());if !text.is_empty() {emit(on_input,text.into_bytes());}platform::clear_textarea(&input_id);if !cfg!(target_arch="wasm32") {turn.toggle();}}},
         onpaste:move |event| {if let Some(text)=platform::paste(&event) {event.prevent_default();emit(on_input,model.peek().paste(&text));}},
     }}
 }

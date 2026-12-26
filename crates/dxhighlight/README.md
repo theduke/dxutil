@@ -1,7 +1,7 @@
 # dxhighlight
 
 Tree-sitter highlighting in Rust, a read-only Dioxus code viewer with
-document find, and a plain-text editor. No JavaScript bundle, Node build step or
+document find, a field for code, and a plain-text editor. No script, JavaScript bundle, Node build step or
 runtime grammar download is required.
 
 ## Use
@@ -40,9 +40,10 @@ The default viewport is 120 fixed-height rows plus overscan. Scroll events adapt
 the window to the visible height. Give the viewer a bounded parent height and
 keep rows at 20 px without wrapping. `viewport_lines: Some(n)` sets the initial
 window; `None` renders all lines for SSR, export or renderers without scroll
-events. Selection is limited to currently rendered lines. With `dom`,
+events. Selection is limited to currently rendered lines. With `web`,
 `on_selection` reports selected text and one-based line bounds on mouse release
-or keyboard selection; line numbers are excluded.
+or keyboard selection; line numbers are excluded. Without it, it reports the whole
+lines between press and release.
 
 ## Find
 
@@ -67,9 +68,28 @@ be used on its own next to a `CodeView`. Override
 `TextEditor { value, on_input, on_save, goto, on_selection, read_only, wrap, label }`
 is a styled textarea with the viewer's font and line height. It keeps source
 text verbatim except for the browser's LF normalization, so callers restore
-CRLF or a BOM on save. Ctrl/Cmd+S calls `on_save`. With `dom`, `goto` moves the
-caret and scrolls, and `on_selection` reports the selection; without `dom` they
-do nothing.
+CRLF or a BOM on save. Ctrl/Cmd+S calls `on_save`. With `web`, `goto` moves the
+caret and scrolls, and `on_selection` reports the selection; without it `goto`
+only scrolls.
+
+## Field for code
+
+`CodeInput { value, on_input, language, marks, find, on_find, handle, … }` is a
+textarea with the colours painted behind it, line numbers and marks at lines. It
+grows with its text within `lines: (least, most)`, parses only what has changed and
+draws only the lines in view, so 5,000 lines are fine; above 512 KiB it has no
+colours. `onkeydown` gets each key first.
+
+`use_code_input()` gives a handle that tells the caret, moves it (`go_to`), and types
+over a range (`type_over`) so that it can be undone. For a list of suggestions, call
+`mark_caret` and hang the list on what `at_caret` draws. With `web`, Tab and
+Shift+Tab move lines in and out, and after Escape they move the focus. Without `web`
+nobody tells the caret: the end of the last change stands in for it.
+
+## Colours
+
+`--code-…` on `:root` holds the colours. They follow the tokens `--dx-code-…`,
+`--dx-fill`, `--dx-border` and `--dx-selection` of the host where there are any.
 
 ## Highlight API
 

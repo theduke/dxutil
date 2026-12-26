@@ -1,22 +1,29 @@
+/* The colours come from the tokens of the host (`--dx-…`). `--code-…` is for hosts without them, and
+   for those that want other colours here. */
 :root {
-  --code-text: #29292e; --code-background: #fff; --code-gutter: #f5f5f7;
-  --code-muted: #60606b; --code-border: #dedee4; --code-active-line: #00000008;
-  --code-selection: #d4deef; --code-keyword: #7c3fad; --code-string: #377d30;
-  --code-number: #a04725; --code-comment: #60606b; --code-type: #916918;
-  --code-name: #205e9c; --code-punctuation: #555561; --code-invalid: #c52c40;
+  --code-text: var(--dx-code-text, light-dark(#29292e, #d4d4d8));
+  --code-background: var(--dx-code-bg, light-dark(#fff, #18181b));
+  --code-gutter: var(--dx-fill, light-dark(#f5f5f7, #202023));
+  --code-muted: var(--dx-text-subtle, light-dark(#60606b, #9a9aa5));
+  --code-border: var(--dx-border, light-dark(#dedee4, #33333b));
+  --code-active-line: var(--dx-fill, light-dark(#00000008, #ffffff08));
+  --code-selection: var(--dx-selection, light-dark(#4b7bd43d, #6f9be85c));
+  --code-keyword: var(--dx-code-keyword, light-dark(#7c3fad, #c792ea));
+  --code-string: var(--dx-code-string, light-dark(#377d30, #c3e88d));
+  --code-number: var(--dx-code-number, light-dark(#a04725, #f78c6c));
+  --code-comment: var(--dx-code-comment, light-dark(#60606b, #9a9aa5));
+  --code-type: var(--dx-code-type, light-dark(#8a6110, #ffcb6b));
+  --code-name: var(--dx-code-property, light-dark(#205e9c, #82aaff));
+  --code-punctuation: var(--dx-code-operator, light-dark(#555561, #b4b4bf));
+  --code-invalid: var(--dx-code-invalid, light-dark(#c52c40, #ff7086));
+  --code-font: 12px/20px var(--dx-font-mono, ui-monospace, SFMono-Regular, monospace);
 }
+html[data-theme=dark] :is(.dxhighlight, .dxhighlight-find, .dxhighlight-find-open, .dxhighlight-editor) { color-scheme: dark; }
 .dxhighlight {
   height: 100%; min-height: 0; overflow: auto;
-  font: 12px/20px ui-monospace, SFMono-Regular, monospace;
+  font: var(--code-font);
   color: var(--code-text); background: var(--code-background);
   tab-size: 4;
-}
-html[data-theme=dark] {
-  --code-text: #d4d4d8; --code-background: #18181b; --code-gutter: #202023;
-  --code-muted: #858590; --code-border: #33333b; --code-active-line: #ffffff08;
-  --code-selection: #435774; --code-keyword: #c792ea; --code-string: #c3e88d;
-  --code-number: #f78c6c; --code-comment: #858590; --code-type: #ffcb6b;
-  --code-name: #82aaff; --code-punctuation: #b4b4bf; --code-invalid: #ff5370;
 }
 .dxhighlight-lines { margin: 0; font: inherit; min-width: max-content; }
 .dxhighlight-line { height: 20px; white-space: pre; outline: none; }
@@ -40,15 +47,13 @@ html[data-theme=dark] {
 .dxhighlight .tok-emphasis { font-style: italic; }
 .dxhighlight .tok-link { text-decoration: underline; }
 .dxhighlight .dxhighlight-match {
-  background: var(--dxhighlight-match-background, #f7e27a80);
+  background: var(--dxhighlight-match-background, light-dark(#f7e27a80, #a98b1a66));
   border-radius: 2px;
 }
 .dxhighlight .dxhighlight-match[data-active=true] {
-  background: var(--dxhighlight-match-active-background, #f0a83c);
+  background: var(--dxhighlight-match-active-background, light-dark(#f0a83c, #b9741e));
   color: var(--dxhighlight-match-active-text, inherit);
 }
-html[data-theme=dark] .dxhighlight .dxhighlight-match { background: var(--dxhighlight-match-background, #a98b1a66); }
-html[data-theme=dark] .dxhighlight .dxhighlight-match[data-active=true] { background: var(--dxhighlight-match-active-background, #b9741e); }
 .dxhighlight-searchable {
   position: relative; display: flex; flex-direction: column;
   height: 100%; min-height: 0;
@@ -56,7 +61,7 @@ html[data-theme=dark] .dxhighlight .dxhighlight-match[data-active=true] { backgr
 .dxhighlight-searchable > .dxhighlight { flex: 1; }
 .dxhighlight-find {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px;
-  font: 12px/20px system-ui, sans-serif; color: var(--code-text);
+  font: 12px/20px var(--dx-font, system-ui, sans-serif); color: var(--code-text);
   background: var(--code-gutter); border-bottom: 1px solid var(--code-border);
 }
 .dxhighlight-find input { flex: 1 1 10em; min-width: 6em; font: inherit; }
@@ -69,12 +74,41 @@ html[data-theme=dark] .dxhighlight .dxhighlight-match[data-active=true] { backgr
 .dxhighlight-find-note { flex-basis: 100%; color: var(--code-muted); }
 .dxhighlight-find-open {
   position: absolute; top: 4px; right: 12px; z-index: 1;
-  font: 12px/20px system-ui, sans-serif; color: var(--code-muted);
+  font: 12px/20px var(--dx-font, system-ui, sans-serif); color: var(--code-muted);
   background: var(--code-background); opacity: .8;
 }
 .dxhighlight-editor {
   box-sizing: border-box; width: 100%; height: 100%; min-height: 0; margin: 0;
   padding: 0 .5em; resize: none; border: 0; outline: none;
-  font: 12px/20px ui-monospace, SFMono-Regular, monospace; tab-size: 4;
+  font: var(--code-font); tab-size: 4;
   color: var(--code-text); background: var(--code-background);
 }
+
+/* The field: a sheet as large as the text, numbers that stay at the left, the painted lines in view,
+   and over them a text area whose letters are not visible. */
+.dxhighlight-field { height: auto; overscroll-behavior: contain; scroll-padding-left: 6em; }
+.dxhighlight-sheet { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.dxhighlight-gutter {
+  position: sticky; left: 0; z-index: 1; box-sizing: border-box;
+  background: var(--code-background); border-right: 1px solid var(--code-border);
+}
+.dxhighlight-window { position: absolute; left: 0; right: 0; margin: 0; font: inherit; }
+.dxhighlight-count { height: 20px; padding-right: 10px; text-align: right; color: var(--code-muted); user-select: none; }
+.dxhighlight-count[data-marked=true] { color: var(--code-invalid); font-weight: 700; box-shadow: inset 3px 0 var(--code-invalid); }
+.dxhighlight-ground { position: relative; margin-left: 10px; }
+.dxhighlight-ground .dxhighlight-line { position: relative; }
+.dxhighlight-line[data-marked=true] { background: color-mix(in srgb, var(--code-invalid) 9%, transparent); }
+.dxhighlight-wrong {
+  position: absolute; bottom: 1px; height: 3px; pointer-events: none;
+  background: linear-gradient(135deg, transparent 40%, var(--code-invalid) 40% 60%, transparent 60%) 0 0 / 4px 3px repeat-x;
+}
+.dxhighlight-area {
+  position: absolute; inset: 0; display: block; box-sizing: border-box; width: 100%; height: 100%; margin: 0;
+  border: 0; border-radius: 0; outline: 0; overflow: hidden; resize: none; white-space: pre; font: inherit; tab-size: inherit;
+  letter-spacing: 0; color: transparent; caret-color: var(--code-text); background: transparent; box-shadow: none;
+}
+.dxhighlight-area::selection { color: transparent; background: var(--code-selection); }
+.dxhighlight-caret { position: absolute; width: 1px; height: 20px; pointer-events: none; }
+/* Smaller letters make a phone zoom in. */
+@media (pointer: coarse) { .dxhighlight-field { font-size: 16px; } }
+@media (forced-colors: active) { .dxhighlight-area { color: transparent; forced-color-adjust: none; } }

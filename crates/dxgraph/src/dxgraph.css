@@ -6,8 +6,8 @@
   width: 100%;
   height: 100%;
   min-height: 320px;
-  background: var(--background, #fff);
-  color: var(--foreground, #222);
+  background: var(--background, var(--dx-surface, #fff));
+  color: var(--foreground, var(--dx-text, #222));
   outline: none;
 }
 .dxgraph-background {
@@ -15,7 +15,7 @@
   inset: 0;
   pointer-events: none;
   background-image: radial-gradient(
-    var(--border, #cbd5e1) 1px,
+    var(--border, var(--dx-border, #cbd5e1)) 1px,
     transparent 1px
   );
   background-size: calc(var(--dxg-zoom) * 20px) calc(var(--dxg-zoom) * 20px);
@@ -43,7 +43,7 @@
 }
 .dxgraph-node:focus-visible,
 .dxgraph-node[data-selected="true"] {
-  box-shadow: 0 0 0 3px var(--primary, #6366f1);
+  box-shadow: 0 0 0 3px var(--primary, var(--dx-accent, #6366f1));
 }
 .dxgraph-node[data-draggable="false"] {
   cursor: default;
@@ -55,9 +55,9 @@
   cursor: grabbing;
 }
 .dxgraph-placeholder {
-  border: 1px solid var(--border, #cbd5e1);
+  border: 1px solid var(--border, var(--dx-border, #cbd5e1));
   border-radius: 8px;
-  background: var(--muted, #e2e8f0);
+  background: var(--muted, var(--dx-fill, #e2e8f0));
 }
 .dxgraph-edges {
   position: absolute;
@@ -69,14 +69,14 @@
   pointer-events: none;
 }
 .dxgraph-edge {
-  stroke: var(--muted-foreground, #64748b);
+  stroke: var(--muted-foreground, var(--dx-text-subtle, #64748b));
   stroke-width: 1.5;
 }
 .dxgraph-edge-label {
-  fill: var(--muted-foreground, #64748b);
+  fill: var(--muted-foreground, var(--dx-text-subtle, #64748b));
   font-size: 11px;
   paint-order: stroke;
-  stroke: var(--background, #fff);
+  stroke: var(--background, var(--dx-surface, #fff));
   stroke-width: 4px;
   stroke-linejoin: round;
 }
@@ -96,10 +96,10 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--border, #cbd5e1);
+  border: 1px solid var(--border, var(--dx-border, #cbd5e1));
   border-radius: 10px;
-  background: var(--background, #fff);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--foreground, #222) 8%, transparent);
+  background: var(--background, var(--dx-surface, #fff));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--foreground, var(--dx-text, #222)) 8%, transparent);
 }
 .dxgraph-controls > button {
   display: inline-grid;
@@ -110,17 +110,17 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--foreground, #222);
+  color: var(--foreground, var(--dx-text, #222));
   font: inherit;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 .dxgraph-controls > button:hover {
-  background: var(--muted, #e2e8f0);
+  background: var(--muted, var(--dx-fill, #e2e8f0));
 }
 .dxgraph-controls > button:focus-visible {
-  outline: 2px solid var(--primary, #6366f1);
+  outline: 2px solid var(--primary, var(--dx-accent, #6366f1));
   outline-offset: 1px;
 }
 .dxgraph-controls__zoom {
@@ -141,40 +141,40 @@
 }
 .dxgraph-edge:hover > path:not(.dxgraph-edge-hit),
 .dxgraph-edge:has(> .dxgraph-edge-hit:focus-visible) > path:not(.dxgraph-edge-hit) {
-  stroke: var(--primary, #6366f1);
+  stroke: var(--primary, var(--dx-accent, #6366f1));
 }
 .dxgraph-arrow {
   /* Arrowheads follow the colour of the edge that references them. */
   fill: context-stroke;
 }
 .dxgraph-edge[data-selected="true"] {
-  stroke: var(--primary, #6366f1);
+  stroke: var(--primary, var(--dx-accent, #6366f1));
   stroke-width: 2.5;
 }
 .dxgraph-edge-pill {
   position: absolute;
   transform: translate(-50%, -50%);
-  border: 1px solid var(--border, #cbd5e1);
+  border: 1px solid var(--border, var(--dx-border, #cbd5e1));
   border-radius: 999px;
-  background: var(--background, #fff);
+  background: var(--background, var(--dx-surface, #fff));
   padding: 2px 7px;
   font-size: 11px;
   cursor: pointer;
 }
 .dxgraph-edge-pill[data-selected="true"] {
-  outline: 2px solid var(--primary, #6366f1);
+  outline: 2px solid var(--primary, var(--dx-accent, #6366f1));
 }
 .dxgraph-marquee {
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
-  border: 1px solid var(--primary, #6366f1);
+  background: color-mix(in srgb, var(--primary, var(--dx-accent, #6366f1)) 14%, transparent);
+  border: 1px solid var(--primary, var(--dx-accent, #6366f1));
 }
 .dxgraph-guides line {
-  stroke: var(--primary, #6366f1);
+  stroke: var(--primary, var(--dx-accent, #6366f1));
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 .dxgraph-connect-preview {
-  stroke: var(--primary, #6366f1);
+  stroke: var(--primary, var(--dx-accent, #6366f1));
   stroke-width: 2;
   stroke-dasharray: 5 4;
   vector-effect: non-scaling-stroke;
@@ -184,8 +184,8 @@
 }
 .dxgraph-node[data-connect-target="true"] {
   box-shadow:
-    0 0 0 3px var(--primary, #6366f1),
-    0 0 0 8px color-mix(in srgb, var(--primary, #6366f1) 22%, transparent);
+    0 0 0 3px var(--primary, var(--dx-accent, #6366f1)),
+    0 0 0 8px color-mix(in srgb, var(--primary, var(--dx-accent, #6366f1)) 22%, transparent);
 }
 /* Reduced detail keeps the Full layout size so edges meet the border. */
 .dxgraph-node[data-detail="compact"],
@@ -202,9 +202,9 @@
   width: 12px;
   height: 12px;
   padding: 0;
-  border: 2px solid var(--background, #fff);
+  border: 2px solid var(--background, var(--dx-surface, #fff));
   border-radius: 50%;
-  background: var(--primary, #6366f1);
+  background: var(--primary, var(--dx-accent, #6366f1));
   cursor: crosshair;
   touch-action: none;
 }
@@ -230,18 +230,18 @@
   bottom: 12px;
   width: 160px;
   height: 100px;
-  border: 1px solid var(--border, #cbd5e1);
+  border: 1px solid var(--border, var(--dx-border, #cbd5e1));
   border-radius: 6px;
-  background: var(--background, #fff);
+  background: var(--background, var(--dx-surface, #fff));
   touch-action: none;
   cursor: crosshair;
 }
 .dxgraph-minimap-node {
-  fill: var(--muted-foreground, #64748b);
+  fill: var(--muted-foreground, var(--dx-text-subtle, #64748b));
 }
 .dxgraph-minimap-viewport {
-  fill: color-mix(in srgb, var(--primary) 14%, transparent);
-  stroke: var(--primary, #6366f1);
+  fill: color-mix(in srgb, var(--primary, var(--dx-accent, #6366f1)) 14%, transparent);
+  stroke: var(--primary, var(--dx-accent, #6366f1));
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
@@ -252,12 +252,12 @@
   border-radius: 8px;
 }
 .dxgraph-drop-parent {
-  outline: 3px solid var(--primary);
+  outline: 3px solid var(--primary, var(--dx-accent, #6366f1));
   outline-offset: 3px;
-  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  background: color-mix(in srgb, var(--primary, var(--dx-accent, #6366f1)) 10%, transparent);
 }
 .dxgraph-drop-order {
-  background: var(--primary);
+  background: var(--primary, var(--dx-accent, #6366f1));
 }
 .dxgraph-connection {
   z-index: 20;

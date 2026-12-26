@@ -1,26 +1,16 @@
 use crate::{
-    CodeSelection, FindQuery, FindSummary, HighlightSession, LineTarget, language_for_path, search,
-    styles::Style,
+    CodeSelection, FindQuery, FindSummary, HighlightSession, LineTarget, browser,
+    language_for_path, search, styles::Style,
 };
 mod find;
-mod lines;
+use crate::lines::{self, Mark, Marks, RenderedLine};
 use dioxus::prelude::*;
 pub use find::{FindBar, FindBarProps, SearchableCodeView, SearchableCodeViewProps};
-use lines::{Mark, Marks, RenderedLine};
-use std::{
-    cell::OnceCell,
-    ops::Range,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{cell::OnceCell, ops::Range, rc::Rc};
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 const LINE_HEIGHT: usize = 20;
 const OVERSCAN: usize = 12;
 const DEFER_PARSE_BYTES: usize = 128 * 1024;
-
-pub(crate) fn next_id() -> String {
-    format!("dxhighlight-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed))
-}
 
 /// Document-wide find input for [`CodeView`]. `active` wraps modulo the match count.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -155,7 +145,8 @@ pub fn CodeView(
     #[props(default)] find: Option<CodeFind>,
     #[props(default)] on_find: Option<EventHandler<FindSummary>>,
 ) -> Element {
-    let id = use_hook(next_id);
+    let mut host = use_signal(|| None::<Rc<MountedData>>);
+    let mut pressed = use_hook(|| CopyValue::new(None::<usize>));
     let document = use_memo(use_reactive((&value, &path), |(value, path)| {
         Document::new(value, path)
     }));
@@ -249,12 +240,26 @@ pub fn CodeView(
         })
         .collect();
     let match_count = find.as_ref().map(|_| found.ranges.len().to_string());
-    let selection_id = id.clone();
-    let key_selection_id = id.clone();
+    // The row under the pointer tells its number, before the event comes to the whole.
+    let mut released = use_hook(|| CopyValue::new(None::<usize>));
+    let select = use_callback(move |()| {
+        let (from, to) = (pressed.take(), released.take());
+        if let Some(handler) = on_selection {
+            let document = document.peek();
+            let lines = |range: Range<usize>| {
+                let lines = &document.lines[range];
+                let (first, last) = (lines.first(), lines.last());
+                match (first, last) {
+                    (Some(first), Some(last)) => document.text[first.start..last.end].to_owned(),
+                    _ => String::new(),
+                }
+            };
+            report_selection(host.peek().clone(), from, to, lines, handler);
+        }
+    });
     rsx! {
         Style {}
         div {
-            id,
             class: "dxhighlight",
             role: "region",
             "aria-label": "Code viewer",
@@ -273,8 +278,9 @@ pub fn CodeView(
                     measured_rows.set(next_rows);
                 }
             },
-            onmouseup: move |_| selection(&selection_id, on_selection),
-            onkeyup: move |_| selection(&key_selection_id, on_selection),
+            onmounted: move |event| host.set(Some(event.data())),
+            onmouseup: move |_| select.call(()),
+            onkeyup: move |_| select.call(()),
             pre {
                 class: "dxhighlight-lines",
                 if start > 0 { div { "aria-hidden": "true", style: "height:{start * LINE_HEIGHT}px" } }
@@ -286,6 +292,8 @@ pub fn CodeView(
                         "data-target": if target { "true" } else { "false" },
                         "data-column": goto.as_ref().filter(|_| target).and_then(|t| t.column).map(|c| c.to_string()),
                         tabindex: "-1",
+                        onmousedown: move |_| pressed.set(Some(row.number)),
+                        onmouseup: move |_| released.set(Some(row.number)),
                         onmounted: move |event| async move {
                             if jumped && !jump.find && take_scroll(scrolled, jump.seq) {
                                 let _ = event.scroll_to_with_options(ScrollToOptions { behavior: ScrollBehavior::Instant, vertical: ScrollLogicalPosition::Center, horizontal: ScrollLogicalPosition::Nearest }).await;
@@ -329,38 +337,30 @@ fn take_scroll(mut scrolled: Signal<u64>, seq: u64) -> bool {
     true
 }
 
-#[cfg(not(feature = "dom"))]
-fn selection(_: &str, _: Option<EventHandler<CodeSelection>>) {}
-
-#[cfg(feature = "dom")]
-fn selection(id: &str, handler: Option<EventHandler<CodeSelection>>) {
-    let Some(handler) = handler else {
-        return;
-    };
-    let id = serde_json::to_string(id).expect("serialize viewer id");
-    // Selection is the only DOM-specific extra. Unsupported eval returns an
-    // error that is ignored; it never participates in rendering or scrolling.
-    let script = format!(
-        r#"
-const host = document.getElementById({id});
-const s = window.getSelection();
-const row = n => (n?.nodeType === 1 ? n : n?.parentElement)?.closest('[data-line]');
-const a = row(s?.anchorNode), b = row(s?.focusNode);
-if (host && s && !s.isCollapsed && a && b && host.contains(a) && host.contains(b)) {{
-    const range = s.getRangeAt(0).cloneContents();
-    range.querySelectorAll('.dxhighlight-number').forEach(n => n.remove());
-    dioxus.send({{start_line: Math.min(+a.dataset.line, +b.dataset.line), end_line: Math.max(+a.dataset.line, +b.dataset.line), text: range.textContent}});
-}} else {{ dioxus.send(null); }}
-"#
-    );
-    spawn(async move {
-        if let Ok(Some(selection)) = document::eval(&script)
-            .recv::<Option<CodeSelection>>()
-            .await
-        {
-            handler.call(selection);
+/// The marked text: exactly, where the page can be asked, else the lines between press and
+/// release of the pointer.
+fn report_selection(
+    host: Option<Rc<MountedData>>,
+    pressed: Option<usize>,
+    released: Option<usize>,
+    lines: impl FnOnce(Range<usize>) -> String,
+    handler: EventHandler<CodeSelection>,
+) {
+    let marked = match (host, pressed, released) {
+        (Some(host), ..) if browser::HERE => browser::marked_lines(&host),
+        (_, Some(from), Some(to)) if from != to => {
+            let (from, to) = (from.min(to), from.max(to));
+            Some(CodeSelection {
+                start_line: from as u32,
+                end_line: to as u32,
+                text: lines(from - 1..to),
+            })
         }
-    });
+        _ => None,
+    };
+    if let Some(marked) = marked {
+        handler.call(marked);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
