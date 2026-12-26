@@ -38,7 +38,7 @@ pub use dialog::*;
 pub use drop_zone::{DropZone, FileButton, FileRules};
 pub use field::{
     Autofill, Checkbox, Choice, Field, Input, InputKind, NumberInput, PasswordInput, RadioGroup,
-    Stepper, Switch, TextArea, TimeInput,
+    Stepper, Switch, TextArea, TimeInput, TypedValue, use_typed_value,
 };
 pub use floating::{Align, Anchor, Floating, Placement, Side, TabEnd, place};
 pub use menu::*;

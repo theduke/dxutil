@@ -12,6 +12,7 @@ mod raw;
 mod text;
 
 pub use choice::{Checkbox, Choice, RadioGroup, Switch};
+pub use echo::{TypedValue, use_typed_value};
 pub use number::{NumberInput, Stepper, TimeInput};
 pub(crate) use raw::{RawField, attr};
 pub use text::{Autofill, Input, InputKind, PasswordInput, TextArea};

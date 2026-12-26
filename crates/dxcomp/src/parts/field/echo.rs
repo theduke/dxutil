@@ -1,4 +1,29 @@
+use dioxus::prelude::*;
 use std::collections::VecDeque;
+
+/// What an `input` of your own does with its value, so that no letter is lost in a renderer that
+/// is apart from the page. The fields of this crate do it themselves.
+#[derive(Clone, Copy)]
+pub struct TypedValue(CopyValue<Echo>);
+
+impl TypedValue {
+    /// Call it in `oninput`, before the owner gets the value.
+    pub fn typed(mut self, value: &str) {
+        self.0.write().typed(value);
+    }
+}
+
+/// Draws `value`, but does not write back what was typed. Spread the second part over the
+/// `input` in place of `value`.
+pub fn use_typed_value(value: &str) -> (TypedValue, Vec<Attribute>) {
+    let mut echo = use_hook(|| CopyValue::new(Echo::new(value)));
+    let drawn = echo.write().draw(value);
+    if drawn.volatile {
+        dioxus::core::needs_update();
+    }
+    let attribute = Attribute::new("value", drawn.value, None, drawn.volatile);
+    (TypedValue(echo), vec![attribute])
+}
 
 /// Decides when the value of a text field is written into the page.
 ///

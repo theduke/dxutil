@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::Wiring;
-use super::echo::Echo;
+use super::echo::use_typed_value;
 use crate::dom::NodeRef;
 
 /// An attribute for [`RawField`].
@@ -9,7 +9,7 @@ pub(crate) fn attr(name: &'static str, value: impl dioxus::core::IntoAttributeVa
     Attribute::new(name, value, None, false)
 }
 
-/// The `input` or `textarea` of all fields. It never writes back what was typed, see [`Echo`].
+/// The `input` or `textarea` of all fields. It never writes back what was typed, see [`use_typed_value`].
 #[component]
 pub(crate) fn RawField(
     class: &'static str,
@@ -28,15 +28,10 @@ pub(crate) fn RawField(
     #[props(default)] onfocus: Option<Callback<()>>,
     #[props(default)] onblur: Option<Callback<()>>,
 ) -> Element {
-    let first = value.clone();
-    let mut echo = use_hook(move || CopyValue::new(Echo::new(&first)));
-    let drawn = echo.write().draw(&value);
-    if drawn.volatile {
-        dioxus::core::needs_update();
-    }
+    let (echo, drawn) = use_typed_value(&value);
 
     let mut attributes = attributes;
-    attributes.push(Attribute::new("value", drawn.value, None, drawn.volatile));
+    attributes.extend(drawn);
     attributes.extend(wiring.attributes());
     // Dioxus compares two draws in the order of the names.
     attributes.sort_by_key(|attribute| attribute.name);
@@ -50,7 +45,7 @@ pub(crate) fn RawField(
     };
     let oninput = move |event: FormEvent| {
         let value = event.value();
-        echo.write().typed(&value);
+        echo.typed(&value);
         on_input.call(value);
     };
     let onchange = move |event: FormEvent| {
