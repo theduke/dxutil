@@ -5,12 +5,15 @@
 //! platform code.
 use std::rc::Rc;
 
-use dioxus::html::geometry::PixelsVector2D;
+use dioxus::html::{ScrollLogicalPosition, ScrollToOptions, geometry::PixelsVector2D};
 use dioxus::prelude::*;
 
 mod overlay;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod web;
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub(crate) use web::{DragWatch, drop_targets_at, scroll_at_edge};
 
 pub(crate) use overlay::*;
 pub use overlay::{dismiss_top, overlay_open, use_dismiss, watch_overlays};
@@ -65,6 +68,14 @@ pub(crate) fn drags_files(event: &DragData) -> bool {
     ];
     let data = event.data_transfer();
     !data.files().is_empty() || OF_PAGES.iter().all(|kind| data.get_data(kind).is_none())
+}
+
+/// Puts a `popover` above everything else in the page. Outside of the browser the sheet does.
+pub(crate) fn raise(event: &MountedEvent) {
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    web::raise(event);
+    #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+    let _ = event;
 }
 
 /// Where the text caret is, or the marked text. Only in the browser, and only for text that
@@ -135,6 +146,17 @@ impl NodeRef {
     pub fn note_blur(self) {
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
         overlay::set_focused(None, Some(self));
+    }
+
+    /// Scrolls what is around the element until it is in view.
+    pub async fn scroll_into_view(self) {
+        let Some(node) = self.peek() else { return };
+        let options = ScrollToOptions {
+            behavior: ScrollBehavior::Instant,
+            vertical: ScrollLogicalPosition::Nearest,
+            horizontal: ScrollLogicalPosition::Nearest,
+        };
+        let _ = node.scroll_to_with_options(options).await;
     }
 
     /// Whether there is more before and after what a scrolling element shows.

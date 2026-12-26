@@ -14,6 +14,7 @@ mod button;
 mod colour;
 mod date;
 mod dialog;
+mod drag;
 mod drop_zone;
 mod field;
 mod floating;
@@ -39,6 +40,7 @@ pub use button::*;
 pub use colour::ColorField;
 pub use date::{Calendar, DatePicker, DatePreset, DateTimePicker};
 pub use dialog::*;
+pub use drag::*;
 pub use drop_zone::{DropZone, FileButton, FileRules};
 pub use field::{
     Autofill, Checkbox, Choice, Field, Input, InputKind, NumberInput, PasswordInput, RadioGroup,
@@ -74,6 +76,7 @@ pub const CSS: &str = concat!(
     include_str!("../../assets/parts/field.css"),
     include_str!("../../assets/parts/slider.css"),
     include_str!("../../assets/parts/files.css"),
+    include_str!("../../assets/parts/drag.css"),
     include_str!("../../assets/parts/floating.css"),
     include_str!("../../assets/parts/menu.css"),
     include_str!("../../assets/parts/pick.css"),

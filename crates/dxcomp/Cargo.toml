@@ -27,8 +27,8 @@ time = { workspace = true, features = ["macros"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { workspace = true, optional = true, features = [
-  "DataTransfer", "Document", "DomRect", "DomRectList", "DragEvent", "Element", "Event", "EventTarget", "FocusOptions", "HtmlDialogElement", "HtmlElement", "KeyboardEvent", "MouseEvent",
-  "Node", "NodeList", "Range", "Selection", "VisualViewport", "Window",
+  "CssStyleDeclaration", "DataTransfer", "Document", "DomRect", "DomRectList", "DragEvent", "Element", "Event", "EventTarget", "FocusOptions", "HtmlDialogElement", "HtmlElement", "KeyboardEvent", "MouseEvent",
+  "Node", "NodeList", "PointerEvent", "Range", "Selection", "VisualViewport", "Window",
 ] }
 
 [dev-dependencies]
