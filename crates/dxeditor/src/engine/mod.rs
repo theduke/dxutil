@@ -1636,7 +1636,7 @@ impl EditorEngine {
                 .iter()
                 .filter_map(|id| items.iter().find(|item| &item.id == id).cloned())
                 .map(|mut item| {
-                    item.data["group"] = serde_json::json!("Recent");
+                    item.data["group"] = serde_json::json!("suggested");
                     item
                 })
                 .collect::<Vec<_>>();

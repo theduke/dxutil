@@ -1,7 +1,13 @@
 use dioxus::prelude::*;
 
 pub(crate) const EDITOR: &str = include_str!("component.css");
-pub(crate) const BLOCKS: &str = include_str!("profiles/block_document.css");
+/// How the blocks of a document look, below an element with the class `dx-doc`. The editor brings
+/// it along. A page that only shows documents and draws the same elements mounts it itself.
+pub const BLOCK_STYLES: &str = include_str!("profiles/blocks.css");
+pub(crate) const BLOCKS: &str = concat!(
+    include_str!("profiles/blocks.css"),
+    include_str!("profiles/chrome.css")
+);
 pub(crate) const COMPOSER: &str = include_str!("profiles/composer.css");
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub(crate) const SURFACES: &str = include_str!("ui/surfaces.css");

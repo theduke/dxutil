@@ -38,7 +38,7 @@ pub(super) fn side_by_side(parts: &[Element]) -> bool {
 }
 
 /// The narrowest container in which columns stand side by side. The container
-/// query in `block_document.css` has the same number.
+/// query in `blocks.css` has the same number.
 const COLUMNS_FROM: f64 = 560.;
 
 /// Whether a column added beside this block would stand there, rather than

@@ -32,6 +32,10 @@ pub fn selected_uids(e: &EditorEngine) -> Vec<Uid> {
     }
     current_uid(e).into_iter().collect()
 }
+/// The selected blocks, without those that move along with another one.
+pub fn selected_blocks(e: &EditorEngine) -> Vec<Uid> {
+    top_level_selection(e, &selected_uids(e))
+}
 pub(super) fn tx(
     e: &mut EditorEngine,
     ops: Vec<Op>,

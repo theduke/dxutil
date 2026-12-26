@@ -1,16 +1,105 @@
 //! Block hit testing uses viewport geometry, including the document's gutter
 //! and gaps. The engine performs the move, preserving identities and history.
 use super::{
-    Host, clipboard,
+    DomHost, Host, clipboard,
     hit::{self, Hit},
 };
 use crate::engine::{
-    Uid,
-    commands::{BlockPlacement, blocks::can_move},
+    Command, Uid,
+    commands::{
+        BlockPlacement,
+        blocks::{can_move, selected_uids},
+    },
     model,
 };
-use wasm_bindgen::JsCast;
-use web_sys::DomRect;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{DomRect, Element, Event, EventTarget, PointerEvent};
+
+/// Takes hold of a block, with the others that are selected together with it.
+pub(super) fn begin(host: &Host, uid: &str) -> Vec<Uid> {
+    clipboard::cancel_drag(host);
+    let ids = {
+        let current = host.borrow();
+        let engine = current.engine.borrow();
+        let ids = selected_uids(&engine);
+        if ids.iter().any(|id| id == uid) {
+            ids
+        } else {
+            vec![uid.to_owned()]
+        }
+    };
+    let mut current = host.borrow_mut();
+    if !current.renderer.blocks.contains_key(uid) {
+        return Vec::new();
+    }
+    let _ = current.root.set_attribute("data-block-dragging", "true");
+    for block in ids.iter().filter_map(|id| current.renderer.blocks.get(id)) {
+        let _ = block.set_attribute("data-dragging", "true");
+    }
+    current.drag_uids = ids.clone();
+    ids
+}
+
+/// Lets the held blocks go at a point of the window.
+pub(super) fn finish(host: &Host, x: f64, y: f64) {
+    // Scrolling or the pointer may have changed since the last movement.
+    update_target(host, x, y);
+    let uids = host.borrow().drag_uids.clone();
+    let target = host.borrow().drop_target.clone();
+    clipboard::cancel_drag(host);
+    if let Some((target, placement)) = target {
+        DomHost::run(
+            host,
+            Command::MoveBlocks {
+                uids,
+                target,
+                placement,
+            },
+        );
+        DomHost::run(host, Command::Focus);
+    }
+}
+
+/// Browsers drag with a mouse only. A finger on the grip of a block moves it here.
+pub(super) fn attach_touch(host: &Host, wrapper: &EventTarget) -> Result<(), JsValue> {
+    let finger = |event: &Event| {
+        event
+            .dyn_ref::<PointerEvent>()
+            .filter(|pointer| pointer.is_primary() && pointer.pointer_type() != "mouse")
+            .map(|pointer| (f64::from(pointer.client_x()), f64::from(pointer.client_y())))
+    };
+    DomHost::listen(host, wrapper, "pointerdown", false, move |host, event| {
+        let grip = event
+            .target()
+            .and_then(|target| target.dyn_into::<Element>().ok())
+            .and_then(|target| target.closest("[data-dxeditor-touch-drag]").ok().flatten());
+        let Some(uid) = grip.and_then(|grip| grip.get_attribute("data-dxeditor-touch-drag")) else {
+            return;
+        };
+        if finger(&event).is_some() && !host.borrow().engine.borrow().read_only() {
+            event.prevent_default();
+            begin(host, &uid);
+        }
+    })?;
+    DomHost::listen(host, wrapper, "pointermove", false, move |host, event| {
+        let Some((x, y)) = finger(&event).filter(|_| !host.borrow().drag_uids.is_empty()) else {
+            return;
+        };
+        event.prevent_default();
+        autoscroll(host, x, y);
+        update_target(host, x, y);
+    })?;
+    DomHost::listen(host, wrapper, "pointerup", false, move |host, event| {
+        if let Some((x, y)) = finger(&event).filter(|_| !host.borrow().drag_uids.is_empty()) {
+            finish(host, x, y);
+        }
+    })?;
+    DomHost::listen(host, wrapper, "pointercancel", false, move |host, event| {
+        if finger(&event).is_some() {
+            clipboard::cancel_drag(host);
+        }
+    })
+}
 
 pub(super) fn clear_target(host: &Host) {
     let mut current = host.borrow_mut();

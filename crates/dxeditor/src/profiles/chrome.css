@@ -1,0 +1,214 @@
+/* What only the editor has: the text surface, handles in the gutter, selection, drop line, menus. */
+.dxeditor--blocks { width: 100%; max-width: none; border: 0; border-radius: 0; background: none; --e-row: 30px; --e-pop-shadow: var(--dx-shadow-3, 0 1px 2px rgb(20 18 15 / 6%), 0 12px 32px rgb(20 18 15 / 14%)); }
+.dxeditor.dxeditor--blocks[data-engine] .dxeditor__document { min-height: 0; padding: 0; background: none; }
+.dxeditor--blocks .dxeditor-engine__content { min-height: 0; line-height: inherit; }
+.dxeditor--blocks .dxeditor-engine__content > * { margin: 0; }
+.dxeditor--blocks .dxeditor-engine__content:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.dxeditor--blocks .dxeditor-engine__content[contenteditable=true] { caret-color: var(--e-accent); }
+
+/* Hints in empty blocks. That of a text shows only where one writes, or in an empty document. */
+.dxeditor--blocks .dx-block [data-placeholder]::before { content: attr(data-placeholder); position: absolute; color: color-mix(in oklab, var(--e-muted) 72%, transparent); pointer-events: none; user-select: none; -webkit-user-select: none; }
+.dxeditor--blocks .dx-block > p[data-placeholder]::before { content: none; }
+.dxeditor--blocks .dxeditor-engine__content:focus .dx-block[data-caret] > p[data-placeholder]::before, .dxeditor--blocks .dxeditor-engine__content[data-empty=true] .dx-block > p[data-placeholder]::before { content: attr(data-placeholder); }
+.dxeditor--blocks .dx-doc-image-caption[data-placeholder]::before { left: 0; right: 0; text-align: center; }
+.dxeditor--blocks .dx-block:not([data-caret]) .dx-doc-image-caption[data-placeholder]::before { content: none; }
+
+/* Selection: a tint that reaches a little past the text. */
+.dxeditor-link-selection { background: var(--dx-selection, color-mix(in oklab, var(--e-accent) 26%, transparent)); }
+.dxeditor--blocks .dx-block[data-selected]::after { content: ''; position: absolute; inset: 0 -6px; z-index: 0; border-radius: 6px; background: color-mix(in oklab, var(--e-accent) 13%, transparent); pointer-events: none; }
+.dxeditor--blocks .dx-block[data-block-kind=image][data-selected]::after { content: none; }
+.dxeditor--blocks .dx-block[data-block-kind=image][data-selected] .dx-doc-image img { outline: 2px solid var(--e-accent); outline-offset: 2px; }
+.dxeditor--blocks .dx-block[data-selected] > hr { border-top-color: var(--e-accent); }
+.dxeditor--blocks .dx-block[data-block-kind=divider] { cursor: pointer; }
+.dxeditor-island[data-selected] { outline: 2px solid var(--e-accent); outline-offset: 2px; border-radius: 10px; }
+.dxeditor-island-unsupported { min-height: 24px; padding: 16px; border: 1px dashed var(--e-strong); border-radius: 10px; color: var(--e-muted); }
+.dxeditor--blocks .dxeditor-engine__opaque { border: 1px dashed var(--e-strong); white-space: pre-wrap; }
+
+/* Handles, left of the first line. They fade in; the text never moves. */
+.dxeditor--blocks .dxeditor-engine__block-controls { display: flex; flex-direction: row; align-items: center; gap: 0; padding: 0; border: 0; background: none; box-shadow: none; user-select: none; -webkit-user-select: none; }
+.dxeditor--blocks .dxeditor-engine__block-controls .dxeditor-engine__button { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: none; width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--e-muted); animation: dx-fade 120ms ease-out; }
+@keyframes dx-fade { from { opacity: 0; } }
+.dxeditor--blocks .dxeditor-engine__block-controls .dxeditor-engine__button:is(:hover, [aria-expanded=true]) { color: var(--e-text); background: var(--e-fill-active); }
+.dxeditor--blocks .dxeditor-engine__block-controls .dxeditor-engine__button:focus-visible { outline: 2px solid var(--e-accent); outline-offset: 1px; }
+.dxeditor--blocks .dxeditor-block-grip { cursor: grab; touch-action: none; }
+.dxeditor--blocks .dxeditor-block-grip:active, .dxeditor--blocks:has([data-block-dragging]) .dxeditor-block-grip { cursor: grabbing; }
+.dx-block-drag-ghost { position: fixed; z-index: 1000; max-height: 120px; overflow: hidden; padding: 4px 12px; border-radius: 10px; opacity: .85; pointer-events: none; background: var(--dx-surface-pop, white); box-shadow: var(--dx-shadow-3, 0 12px 32px #0003); }
+.dx-block[data-dragging] { opacity: .35; }
+.dx-block-drop-indicator { position: fixed; z-index: 10000; height: 3px; border-radius: 2px; background: var(--dx-accent, #2f69b8); pointer-events: none; transform: translateY(-50%); }
+.dx-block-drop-indicator::before { content: ''; position: absolute; top: -2px; left: -3px; width: 7px; height: 7px; box-sizing: border-box; border: 2px solid var(--dx-accent, #2f69b8); border-radius: 50%; background: var(--dx-surface, white); }
+.dx-block-drop-indicator[style*=height]::before { left: -2px; }
+
+/* Every floating surface: one ground, one row, one highlight that follows pointer and keyboard. */
+.dxeditor--blocks .dxeditor-engine__surface { box-sizing: border-box; gap: 1px; max-width: calc(100vw - 16px); padding: 5px; border: 1px solid var(--e-border); border-radius: var(--dx-radius-menu, 12px); background: var(--e-pop); box-shadow: var(--e-pop-shadow); color: var(--e-text); font: 14px/20px var(--dx-font, system-ui, sans-serif); overscroll-behavior: contain; }
+.dxeditor--blocks .dxeditor-engine__button { border: 0; background: none; box-shadow: none; color: inherit; }
+.dxeditor--blocks :is(.dxeditor-engine__block-menu, .dxeditor-engine__table-menu, .dxeditor-tab-menu) { display: flex; flex-direction: column; width: 264px; overflow-y: auto; }
+.dxeditor--blocks :is(.dxeditor-menu__row, .dxeditor-engine__surface details > summary.dxeditor-menu__row) { display: flex; flex: none; box-sizing: border-box; align-items: center; gap: 10px; width: 100%; min-height: var(--e-row); padding: 0 8px; border-radius: 7px; outline: none; font-size: 14px; line-height: 20px; text-align: left; white-space: nowrap; list-style: none; cursor: pointer; }
+.dxeditor--blocks .dxeditor-menu__row::-webkit-details-marker { display: none; }
+.dxeditor--blocks .dxeditor-menu__row > svg { flex: none; color: var(--e-muted); }
+.dxeditor--blocks .dxeditor-menu__row > span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.dxeditor--blocks .dxeditor-menu__row > kbd { margin-left: 12px; font: inherit; font-size: 12px; color: var(--e-muted); }
+/* The pointer moves the focus to its row, so only the focus is marked. */
+.dxeditor--blocks .dxeditor-menu__row:hover { background: none; }
+.dxeditor--blocks .dxeditor-menu__row:is(:focus, :focus-visible) { background: var(--e-fill-active); outline: none; }
+.dxeditor--blocks .dxeditor-menu__row[aria-checked] > svg:last-child { width: 14px; height: 14px; color: var(--e-accent); visibility: hidden; }
+.dxeditor--blocks .dxeditor-menu__row[aria-checked=true] > svg:last-child { visibility: visible; }
+.dxeditor--blocks .dxeditor-menu__row--danger, .dxeditor--blocks .dxeditor-menu__row--danger > svg:first-child { color: var(--e-bad); }
+.dxeditor--blocks .dxeditor-menu__row--danger:is(:focus, :focus-visible) { background: var(--e-bad-soft); }
+.dxeditor--blocks .dxeditor-menu__separator { flex: none; height: 1px; margin: 4px 3px; background: var(--e-border); }
+.dxeditor--blocks .dxeditor-menu__head { padding: 5px 8px 3px; color: var(--e-muted); font-size: 12px; font-weight: 500; }
+.dxeditor--blocks summary.dxeditor-menu__row > svg:last-child { width: 14px; height: 14px; transition: transform 120ms ease-out; }
+.dxeditor--blocks details[open] > summary.dxeditor-menu__row > svg:last-child { transform: rotate(90deg); }
+.dxeditor--blocks :is(.dxeditor-engine__block-menu, .dxeditor-engine__table-menu) details { display: flex; flex: none; flex-direction: column; gap: 1px; }
+.dxeditor--blocks .dxeditor-menu__submenu { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 4px 16px; padding-left: 6px; border-left: 1px solid var(--e-border); }
+.dxeditor--blocks .dxeditor-tab-menu__actions { display: flex; flex-direction: column; gap: 1px; }
+/* With a pointer and room a group opens beside its menu. */
+@media (min-width: 720px) and (pointer: fine) {
+  .dxeditor--blocks :is(.dxeditor-engine__block-menu, .dxeditor-engine__table-menu):not([data-inline-groups]) { overflow: visible; }
+  .dxeditor--blocks :is(.dxeditor-engine__block-menu, .dxeditor-engine__table-menu):not([data-inline-groups]) details { position: relative; }
+  .dxeditor--blocks :not([data-inline-groups]) > details > .dxeditor-menu__submenu { position: absolute; z-index: 1; top: -6px; left: calc(100% + 9px); box-sizing: border-box; width: max-content; min-width: 224px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); margin: 0; padding: 5px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--e-border); border-radius: var(--dx-radius-menu, 12px); background: var(--e-pop); box-shadow: var(--e-pop-shadow); }
+  .dxeditor--blocks :not([data-inline-groups]) > details > .dxeditor-menu__submenu[data-side=start] { left: auto; right: calc(100% + 9px); }
+  .dxeditor--blocks :not([data-inline-groups]) > details[open] > summary.dxeditor-menu__row { background: var(--e-fill-active); }
+  .dxeditor--blocks :not([data-inline-groups]) > details[open] > summary.dxeditor-menu__row > svg:last-child { transform: none; }
+}
+
+/* Swatches */
+.dxeditor--blocks .dxeditor-bubble__heading { padding: 5px 8px 2px; color: var(--e-muted); font-size: 12px; font-weight: 500; }
+.dxeditor--blocks .dxeditor-bubble__swatches { display: flex; flex-wrap: wrap; gap: 3px; max-width: 292px; padding: 2px 6px 6px; }
+.dxeditor--blocks .dxeditor-bubble__swatch { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; min-width: 26px; min-height: 26px; padding: 0; border: 1px solid var(--e-border); border-radius: 7px; color: color-mix(in oklab, var(--e-tint, var(--e-text)) 62%, var(--e-text)); font-size: 13px; font-weight: 600; line-height: 1; }
+.dxeditor--blocks .dxeditor-bubble__swatch[data-kind=highlight] { color: inherit; background: color-mix(in oklab, var(--e-tint, transparent) 28%, transparent); }
+.dxeditor--blocks .dxeditor-bubble__swatch:is(:hover, :focus-visible) { border-color: var(--e-control); outline: none; }
+.dxeditor--blocks .dxeditor-bubble__swatch:focus-visible { box-shadow: 0 0 0 2px var(--e-accent); }
+.dxeditor--blocks .dxeditor-bubble__swatch[aria-pressed=true] { border-color: var(--e-accent); box-shadow: 0 0 0 1px var(--e-accent); }
+
+/* Insert and mention lists: the same rows, with an icon in a small tile. */
+.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) { display: flex; flex-direction: column; width: 304px; max-height: min(400px, var(--dx-room, 400px)) !important; overflow-y: auto; scroll-padding: 6px; }
+.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [role=option] { display: flex; flex: none; box-sizing: border-box; align-items: center; gap: 10px; width: 100%; min-height: var(--e-row); padding: 2px 8px 2px 5px; border-radius: 7px; text-align: left; outline: none; }
+.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [role=option] > svg { flex: none; box-sizing: border-box; width: 24px; height: 24px; padding: 4px; border-radius: 6px; background: var(--e-fill); color: var(--e-muted); }
+.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [role=option]:hover { background: none; }
+.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [aria-selected=true], .dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [aria-selected=true]:hover { background: var(--e-accent-soft); }
+.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [aria-selected=true] > svg { background: none; color: var(--e-accent-text); }
+.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [aria-disabled=true] { opacity: .5; cursor: default; }
+.dxeditor--blocks .dxeditor-slash-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.dxeditor--blocks .dxeditor-slash-copy > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dxeditor--blocks .dxeditor-slash-description { color: var(--e-muted); font-size: 12px; line-height: 16px; }
+.dxeditor--blocks .dxeditor-engine__surface [role=option] > kbd { flex: none; font: inherit; font-size: 12px; color: var(--e-muted); }
+.dxeditor--blocks .dxeditor-menu-group { flex: none; padding: 7px 8px 3px; color: var(--e-muted); font-size: 12px; font-weight: 500; line-height: 16px; text-transform: none; }
+.dxeditor--blocks .dxeditor-engine__surface > input[type=search] { flex: none; box-sizing: border-box; width: 100%; height: 32px; min-height: 32px; margin: 0 0 4px; padding: 0 10px; border: 0; border-radius: 7px; outline: none; box-shadow: none; background: var(--e-fill); color: inherit; font: inherit; }
+.dxeditor--blocks .dxeditor-engine__surface > input[type=search]::-webkit-search-cancel-button { display: none; }
+.dxeditor--blocks .dxeditor-engine__surface > [role=status] { flex: none; padding: 8px; color: var(--e-muted); font-size: 13px; }
+.dxeditor--blocks .dxeditor-slash-empty kbd { font: inherit; font-weight: 500; }
+
+/* Bar over marked text, over a link, an image */
+.dxeditor--blocks .dxeditor-engine__bubble { display: flex; align-items: center; gap: 1px; width: max-content; padding: 4px; overflow: visible; }
+.dxeditor--blocks .dxeditor-bubble__group { position: relative; display: flex; flex: none; }
+.dxeditor--blocks .dxeditor-bubble__separator { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--e-border); }
+.dxeditor--blocks .dxeditor-bubble__button { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 1px; width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; border-radius: 7px; outline: none; }
+.dxeditor--blocks .dxeditor-bubble__button--menu { width: auto; padding: 0 3px 0 6px; }
+.dxeditor--blocks .dxeditor-bubble__button--menu > svg:last-of-type { width: 14px; height: 14px; opacity: .6; }
+.dxeditor--blocks .dxeditor-bubble__button--text { gap: 4px; padding: 0 4px 0 8px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.dxeditor--blocks .dxeditor-bubble__button--text > svg:first-child { display: none; }
+.dxeditor--blocks .dxeditor-bubble__text { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+.dxeditor--blocks .dxeditor-bubble__button:hover { background: var(--e-fill-active); }
+.dxeditor--blocks .dxeditor-bubble__button:focus-visible { box-shadow: inset 0 0 0 2px var(--e-accent); }
+.dxeditor--blocks .dxeditor-bubble__button:is([aria-pressed=true], [aria-expanded=true]) { background: var(--e-accent-soft); color: var(--e-accent-text); }
+.dxeditor--blocks .dxeditor-bubble__button[data-swatch] > svg:first-child { color: color-mix(in oklab, var(--e-tint) 70%, var(--e-text)); }
+.dxeditor--blocks .dxeditor-bubble__menu { position: absolute; z-index: 1; top: calc(100% + 8px); left: -4px; display: flex; flex-direction: column; gap: 1px; min-width: 224px; padding: 5px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--e-border); border-radius: var(--dx-radius-menu, 12px); background: var(--e-pop); box-shadow: var(--e-pop-shadow); }
+.dxeditor--blocks .dxeditor-bubble__menu[data-side=top] { top: auto; bottom: calc(100% + 8px); }
+.dxeditor--blocks .dxeditor-bubble__menu[data-align=end] { left: auto; right: -4px; }
+.dxeditor--blocks .dxeditor-tooltip { position: absolute; z-index: 2; bottom: calc(100% + 8px); left: 50%; display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 7px; background: var(--e-text); color: var(--e-surface); font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; pointer-events: none; opacity: 0; transform: translate(-50%, 0); transition: opacity 100ms ease-out; }
+.dxeditor--blocks .dxeditor-tooltip kbd { font: inherit; opacity: .7; }
+.dxeditor--blocks :is(.dxeditor-bubble__button:hover, .dxeditor-bubble__button:focus-visible) > .dxeditor-tooltip { opacity: 1; transition-delay: 350ms; }
+.dxeditor--blocks .dxeditor-bubble__button[aria-expanded=true] > .dxeditor-tooltip { display: none; }
+.dxeditor--blocks [data-tooltips=bottom] .dxeditor-tooltip { top: calc(100% + 8px); bottom: auto; }
+.dxeditor--blocks .dxeditor-link-preview__url { overflow: hidden; max-width: 260px; padding: 0 6px 0 8px; color: var(--e-muted); font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.dxeditor--blocks .dxeditor-engine__link-popover { display: flex; flex-flow: row wrap; align-items: center; gap: 4px; width: min(360px, calc(100vw - 16px)); padding: 5px; }
+.dxeditor--blocks .dxeditor-engine__link-popover input { flex: 1; box-sizing: border-box; min-width: 0; height: 30px; min-height: 30px; margin: 0; padding: 0 9px; border: 0; border-radius: 7px; outline: none; box-shadow: none; background: var(--e-fill); color: inherit; font: inherit; }
+.dxeditor--blocks .dxeditor-engine__link-popover input:focus { box-shadow: inset 0 0 0 1.5px var(--e-accent); }
+.dxeditor--blocks .dxeditor-engine__link-popover input[aria-invalid=true] { box-shadow: inset 0 0 0 1.5px var(--e-bad); }
+.dxeditor--blocks .dxeditor-engine__link-popover .dxeditor-link-title { order: 5; flex-basis: 100%; }
+.dxeditor--blocks .dxeditor-engine__link-popover .dxeditor-bubble__button[hidden] { display: none; }
+.dxeditor--blocks .dxeditor-engine__link-popover [role=alert] { order: 6; flex-basis: 100%; padding: 2px 8px 4px; color: var(--e-bad); font-size: 12px; }
+.dxeditor--blocks .dxeditor-engine__link-popover [role=alert]:empty { display: none; }
+.dxeditor--blocks .dxeditor-image-menu { flex-wrap: nowrap; max-width: calc(100vw - 16px); }
+.dxeditor--blocks .dxeditor-image-menu > * { flex-shrink: 0; }
+.dxeditor--blocks .dxeditor-image-menu__width { min-width: 0; height: 28px; min-height: 28px; padding: 0 6px; border-radius: 7px; color: var(--e-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dxeditor--blocks .dxeditor-image-menu__width:hover { background: var(--e-fill-active); }
+.dxeditor--blocks .dxeditor-image-menu__width[aria-pressed=true] { background: var(--e-accent-soft); color: var(--e-accent-text); }
+.dxeditor--blocks .dxeditor-engine__surface input.dxeditor-image-menu__alt { box-sizing: border-box; width: 140px; height: 28px; min-height: 28px; padding: 0 9px; border: 0; border-radius: 7px; box-shadow: none; background: var(--e-fill); color: inherit; font: inherit; font-size: 13px; text-overflow: ellipsis; }
+.dxeditor--blocks .dxeditor-engine__surface input.dxeditor-image-menu__alt:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--e-accent); }
+
+/* An image that is on its way or missing */
+.dxeditor--blocks .dx-doc-image-upload { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; min-height: 96px; padding: 16px; border: 1px dashed var(--e-strong); border-radius: 10px; background: var(--e-side); color: var(--e-muted); font-size: 13px; }
+.dxeditor--blocks .dx-doc-image-upload[hidden] { display: none; }
+.dxeditor--blocks .dx-doc-image-upload progress { width: 100%; accent-color: var(--e-accent); }
+.dxeditor--blocks .dx-doc-image-caption { left: var(--dx-image-caption-left, 0px); width: var(--dx-image-caption-width, 100%); }
+
+/* Code language */
+.dxeditor--blocks .dx-code-language { position: absolute; z-index: 1; top: 4px; left: 6px; max-width: 10rem; field-sizing: content; height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--e-muted); font: 12px/1 var(--dx-font, system-ui, sans-serif); cursor: pointer; }
+.dxeditor--blocks .dx-code-language:hover { background: var(--e-fill-active); color: var(--e-text); }
+.dxeditor--blocks .dx-code-language:focus-visible { outline: 2px solid var(--e-accent); outline-offset: -2px; }
+
+/* Tables: handles on the edge, rails in the space that the block keeps free below. */
+.dxeditor--blocks .dxeditor-engine__content[contenteditable=true] .dx-block[data-block-kind=table] { padding-bottom: 14px; }
+.dxeditor--blocks .dx-table-wrapper { margin-top: 8px; margin-bottom: 0; }
+.dxeditor--blocks .dxeditor-table-edges { position: absolute; z-index: 3; pointer-events: none; }
+.dxeditor--blocks .dxeditor-table-edges[hidden] { display: none; }
+.dxeditor--blocks .dxeditor-table-handle { position: absolute; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 0; min-height: 0; padding: 0; border: 1px solid var(--e-border); border-radius: 5px; background: var(--e-pop); color: var(--e-muted); pointer-events: auto; }
+.dxeditor--blocks .dxeditor-table-handle--row { left: -8px; width: 16px; height: 24px; transform: translateY(-50%); touch-action: none; }
+.dxeditor--blocks .dxeditor-table-handle--column { top: -8px; width: 24px; height: 16px; transform: translateX(-50%); }
+.dxeditor--blocks .dxeditor-table-handle:is(:hover, [aria-expanded=true], :focus-visible) { border-color: var(--e-accent); background: var(--e-accent); color: var(--e-on-accent); outline: none; }
+.dxeditor--blocks .dxeditor-table-rail { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 0; min-height: 0; padding: 0; border-radius: 5px; background: none; color: var(--e-muted); pointer-events: auto; opacity: .6; }
+.dxeditor--blocks .dxeditor-table-rail > svg { width: 14px; height: 14px; }
+.dxeditor--blocks .dxeditor-table-rail--row { left: 0; top: calc(100% + 2px); width: 100%; height: 16px; }
+.dxeditor--blocks .dxeditor-table-rail--column { left: calc(100% + 2px); top: 0; width: 16px; height: 100%; }
+.dxeditor--blocks .dxeditor-table-rail:is(:hover, :focus-visible) { opacity: 1; background: var(--e-fill-active); outline: none; }
+.dxeditor--blocks .dxeditor-engine__content :is(td, th)[data-selected]::after { content: ''; position: absolute; inset: 0; background: color-mix(in oklab, var(--e-accent) 16%, transparent); pointer-events: none; }
+.dxeditor--blocks .dxeditor-table-cell-outline { position: absolute; box-sizing: border-box; border: 2px solid var(--e-accent); border-radius: 2px; pointer-events: none; }
+.dxeditor-column-border { position: absolute; z-index: 5; pointer-events: auto; cursor: col-resize; touch-action: none; outline: none; }
+.dxeditor-column-border::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: transparent; }
+.dxeditor-column-border:is(:hover, :active, :focus-visible)::before { background: var(--dx-accent, #2f69b8); }
+.dxeditor--blocks .dxeditor-engine__content[contenteditable=false] .dx-tab-bar__add { display: none; }
+/* The handles of the right column need the room between the columns. */
+.dxeditor--blocks .dx-block[data-container=columns] > .dx-block-group { gap: 54px; }
+
+/* The bar at the foot of the screen while the pointer is a finger. */
+/* Over the end of a selected block; a finger moves the block with it. */
+.dxeditor-touch-grip { position: absolute; z-index: 6; display: grid; place-items: center; width: 44px; height: 44px; transform: translate(-60%, -50%); border-radius: var(--dx-radius-control, 8px); color: var(--e-accent-text); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dxeditor-touch-grip > svg { box-sizing: border-box; width: 32px; height: 32px; padding: 6px; border: 1px solid var(--e-border); border-radius: inherit; background: var(--e-pop); stroke-width: 3; }
+.dxeditor-touch-bar { position: fixed; z-index: 60; left: var(--dx-touch-left, 0px); top: var(--dx-touch-bottom, 100dvh); width: var(--dx-touch-width, 100vw); transform: translateY(-100%); display: flex; box-sizing: border-box; height: 46px; border-top: 1px solid var(--e-border); background: var(--e-pop); color: var(--e-text); pointer-events: auto; user-select: none; -webkit-user-select: none; touch-action: pan-x; }
+.dxeditor-touch-bar[data-resting] { height: calc(46px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); }
+.dxeditor-touch-bar__scroll { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.dxeditor-touch-bar button { display: flex; flex: 1 0 46px; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; font: 500 11px/14px var(--dx-font, system-ui, sans-serif); }
+.dxeditor-touch-bar button > svg { width: 20px; height: 20px; }
+.dxeditor-touch-bar button:is([aria-pressed=true], [aria-expanded=true]) { background: var(--e-accent-soft); color: var(--e-accent-text); }
+.dxeditor-touch-bar button:disabled { opacity: .35; }
+.dxeditor-touch-bar button:focus-visible { outline: 2px solid var(--e-accent); outline-offset: -3px; }
+.dxeditor-touch-bar button[data-fixed] { flex: none; width: 50px; border-left: 1px solid var(--e-border); }
+.dxeditor-touch-bar button[data-danger] { color: var(--e-bad); }
+
+/* On a small screen or for a finger every menu is a sheet of at most half the height. */
+@media (max-width: 640px), (pointer: coarse) {
+  .dxeditor--blocks { --e-row: 46px; }
+  .dxeditor--blocks .dxeditor-sheet { position: fixed !important; z-index: 70 !important; left: var(--dx-touch-left, 0px) !important; right: auto !important; top: var(--dx-touch-bottom, 100dvh) !important; bottom: auto !important; width: var(--dx-touch-width, 100vw) !important; max-width: none !important; max-height: var(--dx-sheet-height, 50dvh) !important; transform: translateY(-100%) !important; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)) !important; border-width: 1px 0 0; border-radius: var(--dx-radius-sheet, 16px) var(--dx-radius-sheet, 16px) 0 0; overflow-y: auto; }
+  .dxeditor--blocks .dxeditor-sheet :is(.dxeditor-menu__row, [role=option]) { font-size: 16px; }
+  .dxeditor--blocks .dxeditor-sheet .dxeditor-menu__submenu { margin-left: 18px; }
+  .dxeditor--blocks .dxeditor-sheet .dxeditor-bubble__swatches { gap: 8px; max-width: none; padding: 6px 8px 10px; }
+  .dxeditor--blocks .dxeditor-sheet .dxeditor-bubble__swatch { width: 40px; height: 40px; }
+  .dxeditor--blocks .dxeditor-engine__surface > input[type=search], .dxeditor--blocks .dxeditor-engine__link-popover input, .dxeditor--blocks .dxeditor-engine__surface input.dxeditor-image-menu__alt { height: 40px; font-size: 16px; }
+  .dxeditor--blocks .dxeditor-image-menu { flex-wrap: wrap; row-gap: 2px; }
+  .dxeditor--blocks .dxeditor-image-menu :is(.dxeditor-bubble__button, .dxeditor-image-menu__width), .dxeditor--blocks .dxeditor-engine__link-popover .dxeditor-bubble__button, .dxeditor--blocks .dxeditor-engine__link-preview .dxeditor-bubble__button { min-width: 40px; height: 40px; }
+  .dxeditor--blocks .dx-block[data-container=columns] > .dx-block-group { gap: 24px; }
+}
+@media (pointer: coarse) {
+  .dxeditor--blocks .dxeditor-engine__block-controls { display: none; }
+  .dxeditor--blocks .dxeditor-tooltip { display: none; }
+  .dxeditor--blocks .dxeditor-table-handle--row { left: -12px; width: 24px; height: 36px; }
+  .dxeditor--blocks .dxeditor-table-handle--column { top: -12px; width: 36px; height: 24px; }
+  .dxeditor--blocks .dxeditor-table-rail--row { height: 24px; }
+  .dxeditor--blocks .dxeditor-table-rail--column { width: 24px; }
+  .dxeditor--blocks .dxeditor-engine__content[contenteditable=true] .dx-block[data-block-kind=table] { padding-bottom: 26px; }
+  .dxeditor--blocks .dx-block { -webkit-touch-callout: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dxeditor--blocks .dxeditor-engine__block-controls .dxeditor-engine__button { animation: none; }
+}

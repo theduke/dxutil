@@ -29,6 +29,8 @@ pub struct Geometry {
     /// The tab the caret is in, while its menu is open.
     pub tab: Option<Rect>,
     pub viewport: Rect,
+    /// The same in coordinates of the window, for what is docked to its edges.
+    pub screen: Rect,
     pub scale_x: f64,
     pub scale_y: f64,
 }
@@ -65,6 +67,8 @@ pub struct SelectionSummary {
     pub collapsed: bool,
     pub container: Option<InlineContainerRef>,
     pub uid: Option<Uid>,
+    /// The blocks that are selected as wholes, without those inside of others among them.
+    pub blocks: Vec<Uid>,
     pub kind: Option<String>,
     pub attrs: AttributeMap,
     pub active_marks: Vec<ComponentMark>,
@@ -306,6 +310,12 @@ impl EditorUiState {
                 uid,
                 kind: node.map(|n| n.kind.0.clone()),
                 attrs: node.map(|n| n.attrs.clone()).unwrap_or_default(),
+                blocks: match &engine.selection {
+                    EditorSelection::Blocks { .. } | EditorSelection::Node(_) => {
+                        super::commands::blocks::selected_blocks(engine)
+                    }
+                    _ => Vec::new(),
+                },
                 active_marks,
                 link,
             },

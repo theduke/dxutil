@@ -666,7 +666,7 @@ pub fn ComponentEditor(
     rsx! {
         Style { css: styles::EDITOR }
         Style { css: styles::BLOCKS }
-        div { class: "dxeditor dxeditor--blocks", "data-engine": "rust", "data-dxeditor-session": "{session}", "data-dxeditor-ready": ready().to_string(),
+        div { class: "dxeditor dxeditor--blocks dx-doc", "data-engine": "rust", "data-dxeditor-session": "{session}", "data-dxeditor-ready": ready().to_string(),
             ondragover: move |event: DragEvent| {
                 if !read_only {
                     if !event.data().files().is_empty() { event.prevent_default(); }

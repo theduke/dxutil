@@ -30,6 +30,8 @@ mod image_menu;
 mod slash;
 #[path = "table_menu.rs"]
 mod table_menu;
+#[path = "touch.rs"]
+mod touch;
 
 #[derive(Clone)]
 pub struct EngineHandle(Rc<dyn Fn(Command)>);
@@ -149,9 +151,93 @@ fn place_surface(
         1. / sx,
         1. / sy
     );
-    (style, placed)
+    (format!("{style};{}", docked(ui)), placed)
+}
+/// Where a sheet or a bar at the foot of the screen goes, for `chrome.css`. Only small screens and
+/// fingers get one.
+fn docked(ui: &EditorUiState) -> String {
+    let screen = ui.geometry.screen;
+    let half = (screen.height / 2.).max(200.).min(screen.height - 72.);
+    format!(
+        "--dx-touch-left:{}px;--dx-touch-width:{}px;--dx-touch-bottom:{}px;--dx-sheet-height:{half}px",
+        screen.x,
+        screen.width,
+        screen.y + screen.height
+    )
+}
+/// Whether menus may be docked to the window. An idea of a map lies in a world of its own scale,
+/// where nothing can.
+fn docks(ui: &EditorUiState) -> bool {
+    !matches!(
+        ui.profile,
+        crate::engine::Profile::GraphNode | crate::engine::Profile::Composer
+    )
+}
+/// Scrolls what a menu at the foot of the screen is about, so that it stays in view above it.
+fn keep_in_view(event: &MountedEvent, uid: Option<&str>) {
+    use dioxus::web::WebEventExt;
+    let Some(menu) = event.data().try_as_web_event() else {
+        return;
+    };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let sheet = menu.get_bounding_client_rect();
+    let fixed = window
+        .get_computed_style(&menu)
+        .ok()
+        .flatten()
+        .and_then(|style| style.get_property_value("position").ok())
+        .is_some_and(|position| position == "fixed");
+    if !fixed {
+        return;
+    }
+    let editor = menu.closest(".dxeditor").ok().flatten();
+    let block = uid.and_then(|uid| {
+        editor
+            .as_ref()?
+            .query_selector(&format!("[data-uid='{uid}']"))
+            .ok()?
+    });
+    let line = block.or_else(|| {
+        let node = window.get_selection().ok()??.focus_node()?;
+        node.dyn_ref::<web_sys::Element>()
+            .cloned()
+            .or_else(|| node.parent_element())?
+            .closest(".dx-block,[data-inline-container]")
+            .ok()?
+    });
+    let Some(line) = line else {
+        return;
+    };
+    let rect = line.get_bounding_client_rect();
+    // Of a long block its first lines are enough.
+    let mut hidden = rect.bottom().min(rect.top() + 120.) + 12. - sheet.top();
+    let mut ancestor = line.parent_element();
+    while let Some(element) = ancestor {
+        if hidden <= 0. {
+            return;
+        }
+        let before = element.scroll_top();
+        if element.scroll_height() > element.client_height() {
+            element.set_scroll_top(before + hidden.ceil() as i32);
+            hidden -= f64::from(element.scroll_top() - before);
+        }
+        ancestor = element.parent_element();
+    }
 }
 fn suggestion_style(ui: &EditorUiState) -> String {
+    if docks(ui) {
+        return style(
+            ui,
+            ui.geometry.suggestion_anchor.or(ui.geometry.caret),
+            Size {
+                width: 304.,
+                height: 360.,
+            },
+            Side::Bottom,
+        );
+    }
     let sx = if ui.geometry.scale_x > 0.0 {
         ui.geometry.scale_x
     } else {
@@ -435,7 +521,9 @@ pub fn EditorSurfaces(
     // while text inside one of its cells is formatted.
     let menu = ui.open_menu.clone();
     let contextual = menu.is_none() && !manual_suggestion && ui.image.is_none();
-    let block_controls = menu.is_none()
+    let touch = docks(&ui) && ui.profile.has_blocks() && ui.focused && touch::is_touch();
+    let block_controls = !touch
+        && menu.is_none()
         && ui
             .table
             .as_ref()
@@ -460,6 +548,8 @@ pub fn EditorSurfaces(
                 "bookmark" => rsx! { bubble::BookmarkPopover { ui: ui.clone(), handle: handle.clone() } },
                 "link" => rsx! { bubble::LinkPopover { ui: ui.clone(), handle: handle.clone() } },
                 "block" => rsx! { block_controls::BlockMenu { ui: ui.clone(), handle: handle.clone(), catalog: catalog.clone() } },
+                "turn-into" => rsx! { touch::TurnIntoSheet { ui: ui.clone(), handle: handle.clone(), catalog: catalog.clone() } },
+                "colour" => rsx! { touch::ColourSheet { ui: ui.clone(), handle: handle.clone() } },
                 "table" | "table-row" | "table-column" => rsx! {
                     table_menu::TableEdges { ui: ui.clone(), handle: handle.clone() }
                     table_menu::TableMenu { ui: ui.clone(), handle: handle.clone() }
@@ -476,7 +566,10 @@ pub fn EditorSurfaces(
         if contextual && ui.focused && ui.table.is_some() {
             table_menu::TableEdges { ui: ui.clone(), handle: handle.clone() }
         }
-        if contextual && text_selected {
+        if touch && menu.is_none() {
+            touch::TouchBar { ui: ui.clone(), handle: handle.clone(), catalog: catalog.clone() }
+        }
+        if contextual && text_selected && !touch {
             bubble::Bubble { ui: ui.clone(), handle: handle.clone(), catalog: catalog.clone() }
         } else if contextual && ui.suggestion.is_some() {
             slash::Suggestions { ui: ui.clone(), handle: handle.clone() }

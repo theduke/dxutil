@@ -530,30 +530,10 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         else {
             return;
         };
-        cancel_drag(host);
-        let ids = {
-            let h = host.borrow();
-            let e = h.engine.borrow();
-            let ids = commands::blocks::selected_uids(&e);
-            if ids.contains(&uid) {
-                ids
-            } else {
-                vec![uid.clone()]
-            }
-        };
-        if ids.is_empty() || !host.borrow().renderer.blocks.contains_key(&uid) {
+        let ids = super::block_drag::begin(host, &uid);
+        if ids.is_empty() {
             event.prevent_default();
             return;
-        }
-        host.borrow_mut().drag_uids = ids.clone();
-        {
-            let current = host.borrow();
-            let _ = current.root.set_attribute("data-block-dragging", "true");
-            for id in &ids {
-                if let Some(block) = current.renderer.blocks.get(id) {
-                    let _ = block.set_attribute("data-dragging", "true");
-                }
-            }
         }
         if let Some(data) = event.dyn_ref::<DragEvent>().and_then(|e| e.data_transfer()) {
             data.set_effect_allowed("move");
@@ -661,23 +641,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
         if !host.borrow().drag_uids.is_empty() {
             event.stop_propagation();
-            // Recompute on drop: scrolling or the pointer may have changed
-            // since the final dragover event.
-            super::block_drag::update_target(host, drag.client_x() as f64, drag.client_y() as f64);
-            let ids = host.borrow().drag_uids.clone();
-            let target = host.borrow().drop_target.clone();
-            cancel_drag(host);
-            if let Some((target, placement)) = target {
-                DomHost::run(
-                    host,
-                    Command::MoveBlocks {
-                        uids: ids,
-                        target,
-                        placement,
-                    },
-                );
-                DomHost::run(host, Command::Focus);
-            }
+            super::block_drag::finish(host, drag.client_x() as f64, drag.client_y() as f64);
             return;
         }
         if let Some(files) = data.files().filter(|f| f.length() > 0) {
@@ -768,6 +732,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             paste(host, &data);
         }
     })?;
+    super::block_drag::attach_touch(host, wrapper.as_ref())?;
     let document = root.owner_document().unwrap();
     DomHost::listen(host, document.as_ref(), "dragend", false, |host, _| {
         cancel_drag(host)

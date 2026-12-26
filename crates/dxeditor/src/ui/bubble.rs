@@ -6,6 +6,7 @@ use super::*;
 enum BubbleMenu {
     TurnInto,
     Colour,
+    More,
 }
 
 const BUBBLE: Size = Size {
@@ -211,25 +212,52 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
                     },
                 }
             }
-            if has("entity_link") {
-                IconButton {
-                    label: "Link to entity…",
-                    icon: "entity_embed",
-                    onclick: {
-                        let handle = handle.clone();
-                        move |_| handle.picker("link")
-                    },
-                }
-            }
-            if has("entity_embed") {
-                IconButton {
-                    label: "Create from selection…",
-                    icon: "create_entity",
-                    onclick: {
-                        let handle = handle.clone();
-                        let ui = ui.clone();
-                        move |_| handle.create(&ui, "selection", String::new())
-                    },
+            if has("entity_link") || has("entity_embed") {
+                span { class: "dxeditor-bubble__group",
+                    IconButton {
+                        label: "More",
+                        icon: "more",
+                        expanded: Some(open() == Some(BubbleMenu::More)),
+                        onclick: move |_| toggle(BubbleMenu::More),
+                    }
+                    if open() == Some(BubbleMenu::More) {
+                        div {
+                            class: "dxeditor-bubble__menu",
+                            role: "menu",
+                            aria_label: "More",
+                            onmounted: focus_first,
+                            "data-side": menu_attrs.0,
+                            "data-align": "end",
+                            style: "{menu_attrs.1}",
+                            if has("entity_link") {
+                                MenuRow {
+                                    label: "Link to entity…",
+                                    icon: "entity_embed",
+                                    onclick: {
+                                        let handle = handle.clone();
+                                        move |_| {
+                                            open.set(None);
+                                            handle.picker("link");
+                                        }
+                                    },
+                                }
+                            }
+                            if has("entity_embed") {
+                                MenuRow {
+                                    label: "Create from selection…",
+                                    icon: "create_entity",
+                                    onclick: {
+                                        let handle = handle.clone();
+                                        let ui = ui.clone();
+                                        move |_| {
+                                            open.set(None);
+                                            handle.create(&ui, "selection", String::new());
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -238,7 +266,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
 
 /// Sets a colour mark on the selection, or clears it for the default colour,
 /// remembering the last colour used.
-fn color_mark_command(kind: &str, color: Option<String>) -> Command {
+pub(super) fn color_mark_command(kind: &str, color: Option<String>) -> Command {
     let Some(color) = color else {
         return Command::UnsetMark(kind.into());
     };

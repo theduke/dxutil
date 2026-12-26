@@ -277,6 +277,7 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
                 .flatten()
                 .map(|tab| local(rect(tab.get_bounding_client_rect()))),
             viewport: local(viewport),
+            screen: viewport,
             scale_x: sx,
             scale_y: sy,
         }
