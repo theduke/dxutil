@@ -7,7 +7,7 @@
   .dxc-field-required { margin-inline-start: 3px; color: var(--dx-bad-text); }
   .dxc-field-from { color: var(--dx-text-muted); font: 450 var(--dx-type-caption) var(--dx-font); }
   .dxc-field-body { display: grid; gap: 6px; justify-items: start; min-width: 0; }
-  .dxc-field-body > :is(.dxc-input:not([data-narrow]), .dxc-slider, .dxc-drop-box, .dxc-colour) { justify-self: stretch; }
+  .dxc-field-body > :is(.dxc-input:not([data-narrow]), .dxc-picks, .dxc-slider, .dxc-drop-box, .dxc-colour) { justify-self: stretch; }
   .dxc-field-hint, .dxc-field-error { font: 450 var(--dx-type-caption) var(--dx-font); overflow-wrap: anywhere; }
   .dxc-field-hint { color: var(--dx-text-muted); }
   /* Or it reads as a part of the last option. */

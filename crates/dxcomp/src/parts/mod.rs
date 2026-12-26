@@ -12,14 +12,17 @@ use dioxus::prelude::*;
 mod badge;
 mod button;
 mod colour;
+mod date;
 mod dialog;
 mod drop_zone;
 mod field;
 mod floating;
+mod hover_card;
 /// For the links that an application draws itself.
 pub mod link;
 mod menu;
 mod pager;
+mod pick;
 mod popover;
 mod progress;
 mod segmented;
@@ -34,6 +37,7 @@ mod variants;
 pub use badge::*;
 pub use button::*;
 pub use colour::ColorField;
+pub use date::{Calendar, DatePicker, DatePreset, DateTimePicker};
 pub use dialog::*;
 pub use drop_zone::{DropZone, FileButton, FileRules};
 pub use field::{
@@ -41,8 +45,10 @@ pub use field::{
     Stepper, Switch, TextArea, TimeInput, TypedValue, use_typed_value,
 };
 pub use floating::{Align, Anchor, Floating, Placement, Side, TabEnd, place};
+pub use hover_card::HoverCard;
 pub use menu::*;
 pub use pager::Pager;
+pub use pick::{Combobox, MultiSelect, PickList, PickOption, PickSection, Select, SuggestInput};
 pub use popover::*;
 pub use progress::Progress;
 pub use segmented::*;
@@ -70,6 +76,8 @@ pub const CSS: &str = concat!(
     include_str!("../../assets/parts/files.css"),
     include_str!("../../assets/parts/floating.css"),
     include_str!("../../assets/parts/menu.css"),
+    include_str!("../../assets/parts/pick.css"),
+    include_str!("../../assets/parts/date.css"),
     include_str!("../../assets/parts/dialog.css"),
     include_str!("../../assets/parts/toast.css"),
     include_str!("../../assets/parts/split.css"),
