@@ -134,6 +134,15 @@ impl NodeRef {
         let _ = node.set_focus(true).await;
     }
 
+    /// Selects the text of a field, so that typing replaces it. Only in the browser; elsewhere
+    /// the field keeps its caret.
+    pub fn select_text(self) {
+        #[cfg(all(feature = "web", target_arch = "wasm32"))]
+        if let Some(node) = self.peek() {
+            web::select_text(&node);
+        }
+    }
+
     /// For `onfocus` of an element that may open an overlay. Outside of the browser nobody can
     /// be asked what has the focus, so an overlay that closes gives it to the element that has
     /// told so. The parts of this crate do it by themselves.

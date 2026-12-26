@@ -5,7 +5,7 @@ use dioxus::prelude::{Callback, DragData, Event, MountedData, MouseData};
 use dioxus::web::WebEventExt;
 use dxutil::web::EventListener;
 use web_sys::wasm_bindgen::JsCast;
-use web_sys::{Element, HtmlDialogElement, HtmlElement, Node};
+use web_sys::{Element, HtmlDialogElement, HtmlElement, HtmlInputElement, Node};
 
 use super::{NodeRef, OverlayEvents, Rect};
 use crate::parts::{DragId, PointerNews};
@@ -49,6 +49,14 @@ fn focus(element: &HtmlElement) -> bool {
 /// Focus without scrolling the page. `false` if the element is not one of the browser's.
 pub(super) fn focus_quietly(node: &MountedData) -> bool {
     html(node).is_some_and(|element| focus(&element))
+}
+
+/// Selects the text of a field.
+pub(super) fn select_text(node: &MountedData) {
+    let element = html(node);
+    if let Some(input) = element.and_then(|element| element.dyn_into::<HtmlInputElement>().ok()) {
+        input.select();
+    }
 }
 
 pub(super) fn focus_last(node: &MountedData) -> bool {
