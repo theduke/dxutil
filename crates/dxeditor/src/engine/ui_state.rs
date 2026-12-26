@@ -14,6 +14,8 @@ pub struct Rect {
 pub struct Geometry {
     pub selection: Option<Rect>,
     pub caret: Option<Rect>,
+    /// The mention whose preview is shown.
+    pub mention: Option<Rect>,
     /// The start of the trigger range, independent of its changing query.
     pub suggestion_anchor: Option<Rect>,
     pub link_selection: Vec<Rect>,

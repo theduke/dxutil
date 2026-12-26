@@ -209,6 +209,23 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
         .as_ref()
         .and_then(|el| first_line(&win, el))
         .map(local);
+    let mention = state.entity_preview.as_ref().and_then(|preview| {
+        let mentions = root
+            .query_selector_all("[data-semantic-mention],[data-entity-id]")
+            .ok()?;
+        let mentions = (0..mentions.length())
+            .filter_map(|at| mentions.item(at)?.dyn_into::<Element>().ok())
+            .filter(|el| {
+                let id = el.get_attribute("data-semantic-mention");
+                let id = id.or_else(|| el.get_attribute("data-entity-id"));
+                id.as_ref() == Some(&preview.entity_id)
+            })
+            .collect::<Vec<_>>();
+        // The same thing may be mentioned several times.
+        let pointed = |el: &&Element| el.matches(":hover, :focus").unwrap_or(false);
+        let mention = mentions.iter().find(pointed).or(mentions.first())?;
+        Some(local(rect(mention.get_bounding_client_rect())))
+    });
     let table = crate::engine::commands::blocks::current_uid(e)
         .and_then(|u| {
             root.query_selector(&format!("[data-uid='{u}'] table"))
@@ -256,6 +273,7 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
         Geometry {
             selection,
             caret: caret.or(block),
+            mention,
             suggestion_anchor,
             link_selection,
             block,

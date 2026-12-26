@@ -6,7 +6,7 @@ pub(super) fn EntityPreview(ui: EditorUiState, handle: EngineHandle) -> Element 
     };
     let placement = style(
         &ui,
-        ui.geometry.caret,
+        ui.geometry.mention.or(ui.geometry.caret),
         Size {
             width: 300.,
             height: 160.,

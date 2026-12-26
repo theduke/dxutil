@@ -179,7 +179,10 @@ pub fn ContextMenu(
         div {
             class: "dxc-context",
             oncontextmenu: move |event| {
-                if dom::is_on_text_field(&event) || event.modifiers().shift() {
+                // Shift with a click asks for the menu of the browser, Shift with F10 for ours.
+                let native = event.modifiers().shift()
+                    && event.trigger_button() == Some(MouseButton::Secondary);
+                if dom::is_on_text_field(&event) || native {
                     return;
                 }
                 event.prevent_default();

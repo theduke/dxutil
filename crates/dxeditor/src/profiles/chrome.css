@@ -9,7 +9,9 @@
 /* Hints in empty blocks. That of a text shows only where one writes, or in an empty document. */
 .dxeditor--blocks .dx-block [data-placeholder]::before { content: attr(data-placeholder); position: absolute; color: color-mix(in oklab, var(--e-muted) 72%, transparent); pointer-events: none; user-select: none; -webkit-user-select: none; }
 .dxeditor--blocks .dx-block > p[data-placeholder]::before { content: none; }
-.dxeditor--blocks .dxeditor-engine__content:focus .dx-block[data-caret] > p[data-placeholder]::before, .dxeditor--blocks .dxeditor-engine__content[data-empty=true] .dx-block > p[data-placeholder]::before { content: attr(data-placeholder); }
+.dxeditor--blocks .dxeditor-engine__content:focus .dx-block[data-caret] > p[data-placeholder]::before, .dxeditor--blocks .dxeditor-engine__content[data-empty=true] .dx-block > p[data-placeholder]::before { content: var(--e-hint, attr(data-placeholder)); }
+/* The app can name what goes into an empty document: `--e-hint: "Details"`. */
+.dxeditor--blocks .dxeditor-engine__content:not([data-empty=true]) { --e-hint: initial; }
 .dxeditor--blocks .dx-doc-image-caption[data-placeholder]::before { left: 0; right: 0; text-align: center; }
 .dxeditor--blocks .dx-block:not([data-caret]) .dx-doc-image-caption[data-placeholder]::before { content: none; }
 

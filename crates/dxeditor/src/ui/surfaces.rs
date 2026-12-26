@@ -272,12 +272,34 @@ fn suggestion_style(ui: &EditorUiState) -> String {
         )
     }
 }
+/// Closes the open group of a menu that `target` is in, and goes back to its title.
+fn leave_group(target: &web_sys::Element) -> bool {
+    let Ok(Some(group)) = target.closest("details[open]") else {
+        return false;
+    };
+    let Ok(Some(summary)) = group.query_selector(":scope > summary") else {
+        return false;
+    };
+    let _ = group.remove_attribute("open");
+    if let Ok(summary) = summary.dyn_into::<web_sys::HtmlElement>() {
+        let _ = summary.focus();
+    }
+    true
+}
 fn menu_keys(event: KeyboardEvent, handle: EngineHandle) {
     let key = event.key().to_string();
+    use dioxus::web::WebEventExt;
     if key == "Escape" {
         event.prevent_default();
         event.stop_propagation();
-        handle.close();
+        let in_group = event
+            .data()
+            .try_as_web_event()
+            .and_then(|web| web.target()?.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|target| leave_group(&target));
+        if !in_group {
+            handle.close();
+        }
         return;
     }
     if !matches!(
@@ -286,7 +308,6 @@ fn menu_keys(event: KeyboardEvent, handle: EngineHandle) {
     ) {
         return;
     }
-    use dioxus::web::WebEventExt;
     let Some(web) = event.data().try_as_web_event() else {
         return;
     };
@@ -350,13 +371,7 @@ fn menu_keys(event: KeyboardEvent, handle: EngineHandle) {
         event.stop_propagation();
         return;
     }
-    if key == "ArrowLeft"
-        && let Ok(Some(group)) = target.closest("details[open]")
-        && let Ok(Some(summary)) = group.query_selector(":scope > summary")
-        && let Ok(summary) = summary.dyn_into::<web_sys::HtmlElement>()
-    {
-        let _ = group.remove_attribute("open");
-        let _ = summary.focus();
+    if key == "ArrowLeft" && leave_group(&target) {
         event.prevent_default();
         event.stop_propagation();
         return;

@@ -511,7 +511,14 @@ pub fn ComponentEditor(
                             preview_cache
                                 .borrow_mut()
                                 .insert(entity_id.clone(), preview.clone());
-                            if let Some(engine) = handle.engine() {
+                            // The pointer may have gone on by now.
+                            let is_wanted = |engine: &EditorEngine| {
+                                let shown = engine.ui_state().entity_preview;
+                                shown.is_some_and(|shown| shown.entity_id == entity_id)
+                            };
+                            if let Some(engine) = handle.engine()
+                                && is_wanted(&engine.borrow())
+                            {
                                 let outputs = engine
                                     .borrow_mut()
                                     .set_entity_preview(entity_id, preview, false);

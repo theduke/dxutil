@@ -9,6 +9,28 @@ use crate::engine::{
 };
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, InputEvent, KeyboardEvent};
+/// Whether the pointer crosses the gap between a mention and its preview.
+fn near_preview(event: &web_sys::Event) -> bool {
+    const GAP: f64 = 14.;
+    let Some(pointer) = event.dyn_ref::<web_sys::MouseEvent>() else {
+        return false;
+    };
+    let (x, y) = (f64::from(pointer.client_x()), f64::from(pointer.client_y()));
+    let preview = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| {
+            let selector = ".dxeditor-engine__entity-preview";
+            document.query_selector(selector).ok().flatten()
+        });
+    preview.is_some_and(|preview| {
+        let bounds = preview.get_bounding_client_rect();
+        x >= bounds.left() - GAP
+            && x <= bounds.right() + GAP
+            && y >= bounds.top() - GAP
+            && y <= bounds.bottom() + GAP
+    })
+}
+
 /// Selected blocks and cells hide the native selection, which then no longer
 /// counts. While the pointer selects text and has crossed a border it does:
 /// the selection becomes text again when the pointer returns.
@@ -309,7 +331,13 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
         let root = host.borrow().root.clone();
         if inside_island(&event, &root) {
-            if key.key() == "Escape" {
+            // A dialog that an island has opened closes itself.
+            let in_dialog = || {
+                target_element(&event)
+                    .and_then(|el| el.closest(".dxeditor-island dialog[open]").ok().flatten())
+                    .is_some()
+            };
+            if key.key() == "Escape" && !in_dialog() {
                 if let Some(uid) = target_element(&event)
                     .and_then(|el| el.closest("[data-island-uid]").ok().flatten())
                     .and_then(|el| el.get_attribute("data-island-uid"))
@@ -981,6 +1009,29 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             }
         })?;
     }
+    // The preview goes with the pointer, unless that goes on to the preview.
+    DomHost::listen(host, doc.as_ref(), "mouseover", false, |host, event| {
+        let by_pointer = host
+            .borrow()
+            .engine
+            .borrow()
+            .ui_state()
+            .entity_preview
+            .is_some();
+        let Some(element) = target_element(&event).filter(|_| by_pointer) else {
+            return;
+        };
+        let on_it = element
+            .closest("[data-semantic-mention],[data-entity-id],.dxeditor-engine__entity-preview")
+            .ok()
+            .flatten()
+            .is_some();
+        if on_it || near_preview(&event) {
+            return;
+        }
+        let output = host.borrow().engine.borrow_mut().clear_entity_preview();
+        DomHost::publish(host, output);
+    })?;
     for name in ["resize", "scroll"] {
         DomHost::listen(host, window.as_ref(), name, true, |host, _| {
             if host.borrow().engine.borrow().ui_state().focused {

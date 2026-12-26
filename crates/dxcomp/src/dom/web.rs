@@ -94,9 +94,11 @@ pub(super) fn is_on_text_field(event: &Event<MouseData>) -> bool {
         .downcast::<web_sys::MouseEvent>()
         .and_then(|event| event.target()?.dyn_into::<Element>().ok())
         .and_then(|element| {
-            let selector = "input, textarea, select, [contenteditable=true]";
+            // The nearest one decides: a drawing inside of an editor is no text.
+            let selector = "input, textarea, select, [contenteditable]";
             element.closest(selector).ok()?
         })
+        .filter(|field| field.get_attribute("contenteditable").as_deref() != Some("false"))
         .is_some()
 }
 
