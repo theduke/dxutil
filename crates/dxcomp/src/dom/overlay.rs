@@ -54,6 +54,11 @@ pub fn dismiss_top() -> bool {
     top.is_some()
 }
 
+/// Whether an overlay is open that Escape would close. It has the focus or is about to take it.
+pub fn overlay_open() -> bool {
+    OPEN.with_borrow(|open| !open.is_empty())
+}
+
 /// Runs `on_change` with `true` when the first overlay opens and with `false` when the last one
 /// has closed, for a device whose back button must be claimed before it is pressed. A later
 /// watcher takes the place of an earlier one.
