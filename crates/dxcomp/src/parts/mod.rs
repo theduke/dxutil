@@ -47,7 +47,7 @@ pub use popover::*;
 pub use progress::Progress;
 pub use segmented::*;
 pub use slider::{Slider, SliderTrack};
-pub use split::{SplitPane, SplitSide};
+pub use split::{SplitDivider, SplitMove, SplitPane, SplitSide};
 pub use tabs::{Tab, TabLook, TabPanel, Tabs};
 pub use toast::{Toast, ToastId, ToastProvider, ToastTime, Toasts, use_toasts};
 pub use tooltip::Tooltip;

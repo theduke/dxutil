@@ -32,13 +32,13 @@
 
     &::before { content: ""; position: absolute; --grab: -4px; }
     &::after { content: ""; position: absolute; background: var(--dx-accent); opacity: 0; transition: opacity var(--dx-fast); }
-    [data-axis="horizontal"] > & {
+    &[data-axis="horizontal"] {
       width: 1px;
       cursor: col-resize;
       &::before { inset: 0 var(--grab); }
       &::after { inset: 0 -1px; }
     }
-    [data-axis="vertical"] > & {
+    &[data-axis="vertical"] {
       height: 1px;
       cursor: row-resize;
       &::before { inset: var(--grab) 0; }

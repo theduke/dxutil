@@ -46,22 +46,41 @@ pub fn SplitPane(
     pane: Element,
     children: Element,
 ) -> Element {
-    let root = use_node_ref();
+    let mut size = size;
     let pane_node = use_node_ref();
+    let rest_node = use_node_ref();
     let id = use_unique_id("dxc-pane");
+    let first = use_hook(|| *size.peek());
     let limits = Limits { min, max, min_rest };
+    let on_move = use_callback(move |next: SplitMove| {
+        if *size.peek() != next.size {
+            size.set(next.size);
+        }
+    });
+    let on_end = use_callback(move |end: SplitMove| {
+        on_move.call(end);
+        if let Some(on_resize) = on_resize {
+            on_resize.call(end.size);
+        }
+    });
+    let on_reset = use_callback(move |()| {
+        let size = default.unwrap_or(first);
+        on_end.call(SplitMove { size, room: size });
+    });
     let pane = rsx! {
         Pane { id: id.clone(), node: pane_node, size, limits, {pane} }
     };
     let divider = rsx! {
-        Divider { label, axis, side, size, default, limits, controls: id, root, pane: pane_node, on_resize }
+        SplitDivider {
+            label, axis, side, value: size, min, max, min_rest, controls: id,
+            pane: pane_node, rest: rest_node, on_move, on_end, on_reset,
+        }
     };
-    let rest = rsx! { div { class: "dxc-split-rest", {children} } };
+    let rest = rsx! { div { class: "dxc-split-rest", onmounted: move |event| rest_node.set(event), {children} } };
     rsx! {
         div {
             class: "dxc-split",
-            "data-axis": match axis { Axis::Horizontal => "horizontal", Axis::Vertical => "vertical" },
-            onmounted: move |event| root.set(event),
+            "data-axis": axis_name(axis),
             if side == SplitSide::Start {
                 {pane}
                 {divider}
@@ -72,6 +91,13 @@ pub fn SplitPane(
                 {pane}
             }
         }
+    }
+}
+
+fn axis_name(axis: Axis) -> &'static str {
+    match axis {
+        Axis::Horizontal => "horizontal",
+        Axis::Vertical => "vertical",
     }
 }
 
@@ -136,41 +162,63 @@ fn Pane(
 #[derive(Clone, Copy, PartialEq)]
 struct Drag {
     from: f64,
+    /// At the start, and now.
     size: f64,
+    now: f64,
     room: f64,
 }
 
+/// Where a [`SplitDivider`] was moved to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitMove {
+    /// Of the element on the side of the divider, in pixels.
+    pub size: f64,
+    /// Of both elements together.
+    pub room: f64,
+}
+
+/// The divider of a [`SplitPane`] for a layout of one's own, such as more than two panes in a
+/// row: it stands between two elements, measures them and tells where the user moves it. The
+/// owner changes their sizes.
 #[component]
-fn Divider(
+pub fn SplitDivider(
+    /// Names it, for example "Width of the sidebar".
     label: String,
-    axis: Axis,
+    #[props(default = Axis::Horizontal)] axis: Axis,
+    /// Which of the two elements is measured by `min` and `max`, and named by `controls`.
+    #[props(default)]
     side: SplitSide,
-    size: Signal<f64>,
-    default: Option<f64>,
-    limits: Limits,
+    /// The size of that element, for assistive technology.
+    value: ReadSignal<f64>,
+    #[props(default = 160.0)] min: f64,
+    #[props(default = f64::INFINITY)] max: f64,
+    /// What always remains for the other one.
+    #[props(default = 200.0)]
+    min_rest: f64,
+    /// The `id` of the element.
     controls: String,
-    root: NodeRef,
     pane: NodeRef,
-    on_resize: Option<Callback<f64>>,
+    /// The other element.
+    rest: NodeRef,
+    /// With every move of the pointer.
+    on_move: Callback<SplitMove>,
+    /// Once the pointer lets go, or after a key.
+    on_end: Callback<SplitMove>,
+    /// A double click.
+    on_reset: Callback<()>,
 ) -> Element {
+    let limits = Limits { min, max, min_rest };
     let mut drag = use_signal(|| None::<Drag>);
     let mut down = use_hook(|| CopyValue::new(false));
-    let first = use_hook(|| *size.peek());
     let length = move |rect: crate::dom::Rect| match axis {
         Axis::Horizontal => rect.width,
         Axis::Vertical => rect.height,
     };
     // The drawn size and the room, since the pane may be smaller than asked for.
-    let measure =
-        move || async move { Some((length(pane.rect().await?), length(root.rect().await?))) };
-    let finish = use_callback(move |next: f64| {
-        if *size.peek() != next {
-            size.set(next);
-        }
-        if let Some(on_resize) = on_resize {
-            on_resize.call(next);
-        }
-    });
+    let measure = move || async move {
+        let size = length(pane.rect().await?);
+        Some((size, size + length(rest.rect().await?)))
+    };
     let along = move |event: &PointerEvent| {
         let place = event.client_coordinates();
         match axis {
@@ -183,11 +231,11 @@ fn Divider(
         let was = *drag.peek();
         if let Some(was) = was {
             drag.set(None);
-            let now = *size.peek();
-            if now != was.size
-                && let Some(on_resize) = on_resize
-            {
-                on_resize.call(now);
+            if was.now != was.size {
+                on_end.call(SplitMove {
+                    size: was.now,
+                    room: was.room,
+                });
             }
         }
     };
@@ -195,12 +243,13 @@ fn Divider(
     rsx! {
         div {
             class: "dxc-split-divider",
+            "data-axis": axis_name(axis),
             role: "separator",
             tabindex: "0",
             aria_label: label,
             aria_controls: controls,
             aria_orientation: match axis { Axis::Horizontal => "vertical", Axis::Vertical => "horizontal" },
-            aria_valuenow: size().round().to_string(),
+            aria_valuenow: value().round().to_string(),
             aria_valuemin: limits.min.to_string(),
             aria_valuemax: max,
             "data-dragging": drag().is_some().then_some("true"),
@@ -216,7 +265,7 @@ fn Divider(
                     if let Some((size, room)) = measure().await
                         && *down.peek()
                     {
-                        drag.set(Some(Drag { from, size, room }));
+                        drag.set(Some(Drag { from, size, now: size, room }));
                     }
                 });
             },
@@ -230,13 +279,14 @@ fn Divider(
                 let moved = along(&event) - start.from;
                 let moved = if side == SplitSide::Start { moved } else { -moved };
                 let next = limits.clamp(start.size + moved, start.room);
-                if *size.peek() != next {
-                    size.set(next);
+                if start.now != next {
+                    drag.set(Some(Drag { now: next, ..start }));
+                    on_move.call(SplitMove { size: next, room: start.room });
                 }
             },
             onpointerup: move |_| release(),
             onpointercancel: move |_| release(),
-            ondoubleclick: move |_| finish.call(default.unwrap_or(first)),
+            ondoubleclick: move |_| on_reset.call(()),
             onkeydown: move |event| {
                 let key = event.key();
                 if !event.modifiers().is_empty() || limits.key(&key, axis, side, 0.0, 0.0).is_none() {
@@ -248,7 +298,7 @@ fn Divider(
                     if let Some((size, room)) = measure().await
                         && let Some(next) = limits.key(&key, axis, side, size, room)
                     {
-                        finish.call(next);
+                        on_end.call(SplitMove { size: next, room });
                     }
                 });
             },

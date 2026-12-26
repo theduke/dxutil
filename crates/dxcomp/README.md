@@ -152,7 +152,9 @@ everything outside of a modal dialog, so an open one also shows the messages.
 `dom::use_dismiss` gives something else a place in that order.
 
 `SplitPane` puts a divider between two areas. Its `size` is a signal that only the box around
-the pane reads, so moving the divider does not draw the content again.
+the pane reads, so moving the divider does not draw the content again. For a layout of your
+own, such as three panes in a row, put a `SplitDivider` between two elements: it measures them
+and tells where the user moves it.
 
 ### Tokens
 
