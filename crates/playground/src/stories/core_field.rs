@@ -196,6 +196,7 @@ pub fn Sliders() -> Element {
                     on_input: move |next| place.set(next), on_change: move |next| stored.set(next),
                 }
                 output { class: "core-text", "data-testid": "place", "At {clock(place())}, stored {clock(stored())}" }
+                Button { look: Look::Outline, onclick: move |_| place.set(60.0), "Skip to 1:00" }
             }
             Stack { title: "In a field, told only at the end",
                 Field { label: "Progress", hint: "{done()} %",
@@ -292,6 +293,7 @@ pub fn TabsStory() -> Element {
 pub fn FilesStory() -> Element {
     let mut files = use_signal(Vec::<String>::new);
     let mut refused = use_signal(|| None::<String>);
+    let mut touched = use_signal(|| 0_u32);
     let mut colour = use_signal(|| "#2f6bb8".to_string());
     let rules = FileRules {
         accept: vec![".csv".into(), "image/*".into()],
@@ -312,6 +314,32 @@ pub fn FilesStory() -> Element {
                     if let Some(reason) = refused() { span { class: "core-text", "{reason}" } }
                 }
                 output { class: "core-text", "data-testid": "files", {if files().is_empty() { "No files yet.".into() } else { files().join(", ") }} }
+            }
+            Stack { title: "Read only: they show their value and take nothing",
+                div { class: "core-fields",
+                    Field { label: "Volume", read_only: true,
+                        Slider { value: 30.0, on_input: move |_| touched += 1, on_change: move |_| touched += 1 }
+                    }
+                    Field { label: "Tint", read_only: true,
+                        ColorField { value: "#3f7d4e", on_change: move |_| touched += 1 }
+                    }
+                    Field { label: "Picture", read_only: true,
+                        DropZone { label: "Drop a picture", slim: true, on_files: move |_| touched += 1 }
+                    }
+                    Field { label: "Copies", read_only: true,
+                        Stepper { value: 3, on_change: move |_| touched += 1 }
+                    }
+                    Field { label: "Backups", read_only: true,
+                        Switch { label: "Every night", checked: true, on_change: move |_| touched += 1 }
+                    }
+                    Field { label: "Plan", read_only: true,
+                        RadioGroup {
+                            value: Some(1), options: vec![Choice::new(1, "Small"), Choice::new(2, "Large")],
+                            on_change: move |_| touched += 1,
+                        }
+                    }
+                }
+                output { class: "core-text", "data-testid": "touched", "Changes: {touched}" }
             }
             Stack { title: "Over a whole list",
                 DropZone { label: "Add to the list", rules, on_files: take,

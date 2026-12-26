@@ -79,6 +79,9 @@ pub fn Floating(
     /// Keys that nothing inside has handled.
     #[props(default)]
     onkeydown: Option<EventHandler<KeyboardEvent>>,
+    /// The pointer came onto the surface, or onto one that a row of it has opened.
+    #[props(default)]
+    on_enter: Option<Callback<()>>,
     /// The surface itself, for example to scroll in it.
     #[props(default)]
     node: Option<NodeRef>,
@@ -187,6 +190,7 @@ pub fn Floating(
                 onmounted: move |event| panel.set(event),
                 onresize: move |_| update.call(()),
                 onmousedown: keep,
+                onpointerenter: move |_| if let Some(on_enter) = on_enter { on_enter.call(()) },
                 {children}
             }
             if sentinel.is_some() { div { tabindex: "0", onfocus: at_end } }

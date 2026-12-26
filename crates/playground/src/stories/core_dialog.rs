@@ -281,7 +281,7 @@ pub fn Splits() -> Element {
             Block { title: "A sidebar, and a pane below. Drag, use the arrow keys, or double click.",
                 div { class: "core-split",
                     SplitPane {
-                        label: "Width of the sidebar", size: side, min: 120.0, max: 420.0, min_rest: 120.0,
+                        label: "Width of the sidebar", size: side, default: 200.0, min: 120.0, max: 420.0, min_rest: 120.0,
                         on_resize: move |size| stored.set(format!("sidebar {size}")),
                         pane: rsx! { Filled { name: "Sidebar" } },
                         SplitPane {

@@ -19,7 +19,7 @@ const STEP: f64 = 24.0;
 /// A pane with a size of its own beside the rest, with a divider between them.
 ///
 /// The divider moves by pointer, by arrow keys in steps of 24 px, and with Home, End and Enter
-/// for an even split. A double click sets the first size again. Only the box around `pane`
+/// for an even split. A double click sets `default` again. Only the box around `pane`
 /// follows `size`; neither `pane` nor `children` are drawn again.
 #[component]
 pub fn SplitPane(
@@ -31,6 +31,10 @@ pub fn SplitPane(
     #[props(default)] side: SplitSide,
     /// In pixels. It changes with every move of the pointer.
     size: Signal<f64>,
+    /// What a double click goes back to. Without it, the size at the start, which may be one that
+    /// the user chose earlier.
+    #[props(default)]
+    default: Option<f64>,
     #[props(default = 160.0)] min: f64,
     #[props(default = f64::INFINITY)] max: f64,
     /// What always remains for the rest.
@@ -50,7 +54,7 @@ pub fn SplitPane(
         Pane { id: id.clone(), node: pane_node, size, limits, {pane} }
     };
     let divider = rsx! {
-        Divider { label, axis, side, size, limits, controls: id, root, pane: pane_node, on_resize }
+        Divider { label, axis, side, size, default, limits, controls: id, root, pane: pane_node, on_resize }
     };
     let rest = rsx! { div { class: "dxc-split-rest", {children} } };
     rsx! {
@@ -142,6 +146,7 @@ fn Divider(
     axis: Axis,
     side: SplitSide,
     size: Signal<f64>,
+    default: Option<f64>,
     limits: Limits,
     controls: String,
     root: NodeRef,
@@ -231,7 +236,7 @@ fn Divider(
             },
             onpointerup: move |_| release(),
             onpointercancel: move |_| release(),
-            ondoubleclick: move |_| finish.call(first),
+            ondoubleclick: move |_| finish.call(default.unwrap_or(first)),
             onkeydown: move |event| {
                 let key = event.key();
                 if !event.modifiers().is_empty() || limits.key(&key, axis, side, 0.0, 0.0).is_none() {

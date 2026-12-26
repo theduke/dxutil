@@ -1,7 +1,8 @@
 //! The browser's side of [`super`], with `web-sys`.
 use std::rc::Rc;
 
-use dioxus::prelude::{Callback, Event, MountedData, MouseData};
+use dioxus::prelude::{Callback, DragData, Event, MountedData, MouseData};
+use dioxus::web::WebEventExt;
 use dxutil::web::EventListener;
 use web_sys::wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlDialogElement, HtmlElement, Node};
@@ -31,6 +32,11 @@ fn rect(rect: &web_sys::DomRect) -> Rect {
         width: rect.width(),
         height: rect.height(),
     }
+}
+
+pub(super) fn drags_files(event: &DragData) -> Option<bool> {
+    let data = event.try_as_web_event()?.data_transfer()?;
+    Some(data.types().includes(&"Files".into(), 0))
 }
 
 fn focus(element: &HtmlElement) -> bool {

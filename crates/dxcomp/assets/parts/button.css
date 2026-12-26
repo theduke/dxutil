@@ -24,7 +24,7 @@
     border: 0;
     border-radius: var(--dx-radius-control);
     background: var(--b-bg);
-    box-shadow: inset 0 0 0 1px var(--b-line);
+    box-shadow: inset 0 0 0 var(--b-line-width, 1px) var(--b-line);
     color: var(--b-text);
     font: 570 var(--dx-type-ui) var(--dx-font);
     letter-spacing: -.006em;
@@ -99,7 +99,8 @@
       --b-down: color-mix(in oklab, var(--dx-accent-soft) 85%, var(--dx-accent));
       --b-text: var(--dx-accent-text);
       --b-over-text: var(--dx-accent-text);
-      &:is([data-look="outline"], [data-look="soft"]) { --b-line: color-mix(in oklab, var(--dx-accent) 45%, transparent); }
+      /* A strong line, or it would look like a soft button. */
+      &:is([data-look="outline"], [data-look="soft"]) { --b-line: var(--dx-accent); --b-line-width: 1.5px; }
       &[data-look="primary"] { --b-bg: var(--dx-accent); --b-text: var(--dx-on-accent); }
     }
 

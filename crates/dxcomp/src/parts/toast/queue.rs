@@ -122,7 +122,7 @@ pub(super) struct Entry {
     pub(super) toast: Toast,
 }
 
-/// All messages, the oldest first. The first ones are shown and the others wait.
+/// All messages, the oldest first. The newest ones are shown and the others wait.
 #[derive(Default)]
 pub(super) struct Queue {
     entries: Vec<Entry>,
@@ -132,6 +132,8 @@ pub(super) struct Queue {
 
 /// More would cover the page.
 const SHOWN: usize = 3;
+/// Of these, how many may be of the kind that stays until somebody closes it.
+const LASTING: usize = 2;
 
 impl Queue {
     pub(super) fn push(&mut self, toast: Toast) -> ToastId {
@@ -170,12 +172,26 @@ impl Queue {
         self.entries.clear();
     }
 
-    pub(super) fn shown(&self) -> &[Entry] {
-        &self.entries[..self.entries.len().min(SHOWN)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
-    pub(super) fn waiting(&self) -> usize {
-        self.entries.len().saturating_sub(SHOWN)
+    /// The messages with a place, the oldest first, and how many wait. The newest one always
+    /// has a place, and lasting ones never take all of them. `all` gives each one a place.
+    pub(super) fn shown(&self, all: bool) -> (Vec<Entry>, usize) {
+        let mut newest: Vec<&Entry> = self.entries.iter().collect();
+        newest.sort_by_key(|entry| std::cmp::Reverse(entry.revision));
+        let mut lasting = 0;
+        newest.retain(|entry| {
+            let stays = entry.toast.duration().is_none();
+            lasting += usize::from(stays);
+            !stays || lasting <= LASTING
+        });
+        newest.truncate(SHOWN);
+        let has_place = |entry: &&Entry| all || newest.iter().any(|shown| shown.id == entry.id);
+        let shown: Vec<_> = self.entries.iter().filter(has_place).cloned().collect();
+        let waiting = self.entries.len() - newest.len();
+        (shown, waiting)
     }
 
     /// The one to read out, also while it waits.
@@ -191,24 +207,62 @@ mod tests {
     use super::*;
 
     fn texts(queue: &Queue) -> Vec<&str> {
-        queue
-            .shown()
+        let has_place = queue.shown(false).0;
+        let texts = queue
+            .entries
             .iter()
-            .map(|e| e.toast.text.as_str())
-            .collect()
+            .filter(|entry| has_place.contains(entry));
+        texts.map(|entry| entry.toast.text.as_str()).collect()
     }
 
     #[test]
-    fn later_messages_wait_for_a_place() {
+    fn the_newest_always_has_a_place() {
+        let info = |text: &str| Toast::info(text);
+        let undo = |text: &str| Toast::done(text).action("Undo", || {});
+        let error = |text: &str| Toast::error(text);
+        for (sent, expected, waiting) in [
+            (
+                vec![info("a"), info("b"), info("c"), info("d")],
+                vec!["b", "c", "d"],
+                1,
+            ),
+            (vec![error("a"), error("b"), error("c")], vec!["b", "c"], 1),
+            // Errors stay, but leave a place for what comes later.
+            (
+                vec![error("a"), error("b"), error("c"), undo("d")],
+                vec!["b", "c", "d"],
+                1,
+            ),
+            (
+                vec![undo("a"), error("b"), error("c"), error("d")],
+                vec!["a", "c", "d"],
+                1,
+            ),
+            // One that is told again counts as new.
+            (
+                vec![
+                    error("a").group("a"),
+                    error("b"),
+                    error("c"),
+                    error("a").group("a"),
+                ],
+                vec!["a", "c"],
+                1,
+            ),
+        ] {
+            let mut queue = Queue::default();
+            let count = sent.len();
+            let ids: Vec<_> = sent.into_iter().map(|toast| queue.push(toast)).collect();
+            assert_eq!((texts(&queue), queue.shown(false).1), (expected, waiting));
+            assert_eq!(queue.shown(true).0.len(), queue.entries.len());
+            assert_eq!(queue.newest().map(|entry| entry.id), Some(ids[count - 1]));
+        }
+        // A place that gets free is for one that waits.
         let mut queue = Queue::default();
-        let ids: Vec<ToastId> = ["a", "b", "c", "d", "e"]
-            .map(|text| queue.push(Toast::error(text)))
-            .to_vec();
-        assert_eq!((texts(&queue), queue.waiting()), (vec!["a", "b", "c"], 2));
-        assert!(queue.remove(ids[1]));
-        assert!(!queue.remove(ids[1]));
-        assert_eq!((texts(&queue), queue.waiting()), (vec!["a", "c", "d"], 1));
-        assert_eq!(queue.newest().map(|entry| entry.id), Some(ids[4]));
+        let ids = ["a", "b", "c"].map(|text| queue.push(Toast::error(text)));
+        assert!(queue.remove(ids[2]));
+        assert!(!queue.remove(ids[2]));
+        assert_eq!((texts(&queue), queue.shown(false).1), (vec!["a", "b"], 0));
     }
 
     #[test]
@@ -218,12 +272,12 @@ mod tests {
         queue.push(Toast::info("Other"));
         let again = queue.push(Toast::info("Saving").group("save"));
         assert_eq!(first, again);
-        assert_eq!(queue.shown()[0].count, 2);
-        let revision = queue.shown()[0].revision;
+        assert_eq!(queue.entries[0].count, 2);
+        let revision = queue.entries[0].revision;
         queue.push(Toast::done("Saved").group("save"));
         assert_eq!(texts(&queue), ["Saved", "Other"]);
-        assert_eq!(queue.shown()[0].count, 1);
-        assert_ne!(queue.shown()[0].revision, revision);
+        assert_eq!(queue.entries[0].count, 1);
+        assert_ne!(queue.entries[0].revision, revision);
     }
 
     #[test]

@@ -13,6 +13,14 @@
     max-width: 100%;
     margin-inline: auto;
     pointer-events: auto;
+    &[data-all] {
+      max-height: min(70dvh, 640px);
+      padding: 0 10px 12px;
+      overflow: auto;
+      overscroll-behavior: contain;
+      /* The large shadow would be cut off at the edge. */
+      & > .dxc-toast { box-shadow: 0 2px 8px rgb(0 0 0 / .3); }
+    }
   }
 
   /* Dark in both modes, so it stands out from any page. */

@@ -41,7 +41,8 @@ impl Toasts {
     }
 }
 
-/// Gives [`use_toasts`] to its children and shows the messages, at most three at a time.
+/// Gives [`use_toasts`] to its children and shows the messages: the newest three, and of those
+/// that stay the newest two. The others wait behind a line that opens the list.
 #[component]
 pub fn ToastProvider(children: Element) -> Element {
     let queue = use_signal(Queue::default);
@@ -87,7 +88,7 @@ fn Host(toasts: Toasts) -> Element {
         }
     });
     let is_mine = use_memo(move || toasts.hosts.read().last() == Some(&me));
-    let has_any = use_memo(move || !toasts.queue.read().shown().is_empty());
+    let has_any = use_memo(move || !toasts.queue.read().is_empty());
     rsx! {
         if is_mine() {
             Announcer { toasts }
@@ -158,10 +159,8 @@ fn List(toasts: Toasts) -> Element {
         hovered.set(false);
         toasts.dismiss(id);
     });
-    let (entries, waiting) = {
-        let queue = toasts.queue.read();
-        (queue.shown().to_vec(), queue.waiting())
-    };
+    let mut all = use_signal(|| false);
+    let (entries, waiting) = toasts.queue.read().shown(all());
     rsx! {
         div {
             class: "dxc-layer dxc-toasts",
@@ -171,6 +170,7 @@ fn List(toasts: Toasts) -> Element {
             onclick: move |event| event.stop_propagation(),
             div {
                 class: "dxc-toast-list",
+                "data-all": all().then_some("true"),
                 role: "region",
                 aria_label: "Notifications",
                 onpointermove: move |event| {
@@ -186,7 +186,11 @@ fn List(toasts: Toasts) -> Element {
                 }
                 if waiting > 0 {
                     div { class: "dxc-toast dxc-toast-more",
-                        span { class: "dxc-toast-text", "{waiting} more" }
+                        if !all() { span { class: "dxc-toast-text", "{waiting} more" } }
+                        Button {
+                            look: Look::Ghost, size: Size::Small, onclick: move |_| all.toggle(),
+                            if all() { "Show fewer" } else { "Show all" }
+                        }
                         Button { look: Look::Ghost, size: Size::Small, onclick: move |_| toasts.clear(), "Close all" }
                     }
                 }

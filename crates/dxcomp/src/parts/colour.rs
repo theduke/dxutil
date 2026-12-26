@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use dxutil::id::use_unique_id;
 use palette::{FromColor, Hsl, Srgb};
 
 use super::field::{Input, InputKind, Unlabelled, use_wiring};
@@ -23,7 +24,22 @@ pub fn ColorField(
 ) -> Element {
     let mut open = use_signal(|| false);
     let node = use_node_ref();
-    let disabled = use_wiring(None, disabled, false).disabled;
+    let button = use_unique_id("dxc-colour");
+    let wiring = use_wiring(label.clone(), disabled, false);
+    let disabled = wiring.disabled;
+    let read_only = wiring.read_only;
+    // Also of sliders that were open before.
+    let on_change = use_callback(move |next: String| {
+        if !disabled && !read_only {
+            on_change.call(next);
+        }
+    });
+    let name = match &wiring.label {
+        Some(label) => format!("{label}: choose a colour"),
+        None => "Choose a colour".into(),
+    };
+    // The label of the field, then its own.
+    let labelledby = wiring.labelledby.map(|label| format!("{label} {button}"));
     // A code that is not complete, with the value at that moment.
     let mut draft = use_signal(|| None::<(String, String)>);
     let shown = draft()
@@ -39,15 +55,18 @@ pub fn ColorField(
                     button {
                         class: "dxc-colour-button",
                         r#type: "button",
-                        aria_label: "Choose a colour",
+                        id: button,
+                        aria_label: name,
+                        aria_labelledby: labelledby,
                         aria_haspopup: "dialog",
                         aria_expanded: open().to_string(),
                         disabled,
+                        aria_disabled: read_only.then_some("true"),
                         style: colour.as_ref().map(|colour| format!("--c: {colour}")),
                         onmounted: move |event| node.set(event),
                         onfocus: move |_| node.note_focus(),
                         onblur: move |_| node.note_blur(),
-                        onclick: move |_| open.toggle(),
+                        onclick: move |_| if !read_only { open.toggle() },
                     }
                 },
                 Unlabelled { Mixer { value: colour.unwrap_or_else(|| "#808080".into()), samples, on_change } }

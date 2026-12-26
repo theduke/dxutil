@@ -538,6 +538,15 @@ test('menu: keys, typing, submenu, settings, reasons and context menu', async ({
   await page.waitForTimeout(400);
   await expect(sub).toBeVisible();
   await expect(page.getByRole('menu', { name: 'Projects' })).toBeVisible();
+  // So does the way onto its edge, where no row is.
+  await page.keyboard.press('Escape');
+  await page.mouse.move(from.x + from.width - 30, from.y + from.height + 6);
+  const edge = (await sub.boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + 2);
+  await page.waitForTimeout(400);
+  await expect(sub).toBeVisible();
+  await page.mouse.move(to.x + 20, to.y + 10);
+  await expect(page.getByRole('menu', { name: 'Projects' })).toBeVisible();
   for (const left of [2, 1, 0]) {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(left);
@@ -711,12 +720,23 @@ test('toast: time, pause, group, action and waiting ones', async ({ page }) => {
   await page.mouse.move(5, 500);
   await expect(list).toHaveCount(0);
 
+  // Errors stay, and leave a place for what comes later.
   await send('Five at once');
+  await expect(list.getByRole('group')).toHaveCount(2);
+  await expect(list).toContainText('File 5');
+  await expect(list).toContainText('3 more');
+  await send('Delete');
   await expect(list.getByRole('group')).toHaveCount(3);
-  await expect(list).toContainText('2 more');
+  await list.getByRole('button', { name: 'Undo' }).click();
+  await expect(story.getByText('Restored: 2')).toBeVisible();
   await page.waitForTimeout(500);
-  await list.getByRole('button', { name: 'Close', exact: true }).first().click();
-  await expect(list).toContainText('File 4');
+  await list.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await expect(list).toContainText('File 3');
+  await expect(list).toContainText('2 more');
+  await list.getByRole('button', { name: 'Show all' }).click();
+  await expect(list.getByRole('group')).toHaveCount(4);
+  await list.getByRole('button', { name: 'Show fewer' }).click();
+  await expect(list.getByRole('group')).toHaveCount(2);
   await list.getByRole('button', { name: 'Close all' }).click();
   await expect(list).toHaveCount(0);
 });
@@ -750,7 +770,7 @@ test('split: drag, keys and double click do not draw the content again', async (
   await page.keyboard.press('Home');
   await expect(status).toHaveText('Stored: sidebar 120');
   await side.dblclick();
-  await expect(status).toHaveText('Stored: sidebar 220');
+  await expect(status).toHaveText('Stored: sidebar 200');
 
   const output = story.getByRole('separator', { name: 'Height of the output' });
   await drag(output, 0, -30);
@@ -952,6 +972,30 @@ test('slider: keys, drag and release apart', async ({ page }) => {
   await expect(story.locator('.dxc-slider-bubble').first()).toHaveText('2:00');
   await page.mouse.up();
   await expect(place).toHaveText('At 2:00, stored 2:00');
+  // The owner moves on while the thumb is held: the drag wins, and is over once it is let go.
+  const skip = story.getByRole('button', { name: 'Skip to 1:00' });
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 8, y, { steps: 5 });
+  await expect(place).toHaveText('At 4:00, stored 2:00');
+  await skip.dispatchEvent('click');
+  await expect(place).toHaveText('At 1:00, stored 2:00');
+  await expect(slider).toHaveValue('240');
+  await page.mouse.up();
+  await expect(place).toHaveText('At 1:00, stored 4:00');
+  await expect(slider).toHaveValue('60');
+  // Back to where it was, for which the browser tells no change. The drag is over all the same.
+  await page.keyboard.press('End');
+  await expect(place).toHaveText('At 4:00, stored 4:00');
+  const end = box.x + box.width - 8;
+  await page.mouse.move(end, y);
+  await page.mouse.down();
+  await page.mouse.move(end - 60, y, { steps: 3 });
+  await page.mouse.move(end, y, { steps: 3 });
+  await expect(place).toHaveText('At 4:00, stored 4:00');
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  await skip.dispatchEvent('click');
+  await expect(slider).toHaveValue('60');
 
   // Without `on_input` the owner hears of it at the end, and the thumb moves all the same.
   const done = story.getByRole('slider', { name: 'Progress' });
@@ -1029,6 +1073,17 @@ test('files: choose, drop, refuse, and the same file twice', async ({ page }) =>
   await expect(files).toHaveText('beds.csv, beds.csv');
   // Over a list the zone shows only while something is dragged.
   const list = story.locator('.dxc-drop-area');
+  // A row or a link is not for it, and goes on to what is around.
+  const passed = await list.getByText('Row 2').evaluate(row => ['dragover', 'drop'].map(name => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/plain', 'a task');
+    let reached = false;
+    document.body.addEventListener(name, () => { reached = true; }, { once: true });
+    const free = row.dispatchEvent(new DragEvent(name, { dataTransfer, bubbles: true, cancelable: true }));
+    return free && reached;
+  }));
+  expect(passed).toEqual([true, true]);
+  await expect(list.getByText('Add to the list')).toHaveCount(0);
   data = await drop(list.getByText('Row 2'), 'more.csv');
   await expect(list.getByText('Add to the list')).toBeVisible();
   await list.locator('.dxc-drop-cover').dispatchEvent('drop', { dataTransfer: data });
@@ -1045,7 +1100,7 @@ test('colour: code, sliders and samples', async ({ page }) => {
   await page.keyboard.type('0');
   await page.keyboard.press('Tab');
   await expect(code).toHaveValue('#ffaa00');
-  await story.getByRole('button', { name: 'Choose a colour' }).first().click();
+  await story.getByRole('button', { name: 'Accent Choose a colour' }).click();
   const popover = page.getByRole('dialog', { name: 'Colour' });
   await popover.getByRole('slider', { name: 'Strength' }).fill('0');
   await expect(code).toHaveValue('#808080');
@@ -1056,4 +1111,34 @@ test('colour: code, sliders and samples', async ({ page }) => {
   await expect(code).toHaveValue('#3f7d4e');
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
+});
+
+test('read only: no input of a field changes its value', async ({ page }) => {
+  await openStory(page, 'core-files', 'Files and colours');
+  const story = page.locator('.core-ground');
+  const touched = story.getByTestId('touched');
+  const slider = story.getByRole('slider', { name: 'Volume' });
+  const box = (await slider.boundingBox())!;
+  await page.mouse.click(box.x + box.width - 10, box.y + box.height / 2);
+  await slider.focus();
+  await page.keyboard.press('End');
+  await expect(slider).toHaveValue('30');
+  await expect(slider).toHaveAttribute('aria-readonly', 'true');
+  // Assistive technology sets a value without a key or a pointer.
+  await slider.evaluate((input: HTMLInputElement) => {
+    input.value = '80';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(slider).toHaveValue('30');
+
+  await story.getByRole('button', { name: 'Tint Choose a colour' }).click({ force: true });
+  await expect(page.getByRole('dialog', { name: 'Colour' })).toHaveCount(0);
+  await expect(story.getByLabel('Drop a picture')).toBeDisabled();
+  const copies = story.getByRole('spinbutton', { name: 'Copies' });
+  await copies.focus();
+  await page.keyboard.press('ArrowUp');
+  await story.getByRole('switch', { name: 'Backups' }).click();
+  await story.getByRole('radio', { name: 'Large' }).click();
+  await expect(touched).toHaveText('Changes: 0');
 });

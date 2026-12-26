@@ -10,6 +10,8 @@
   .dxc-field-body > :is(.dxc-input:not([data-narrow]), .dxc-slider, .dxc-drop-box, .dxc-colour) { justify-self: stretch; }
   .dxc-field-hint, .dxc-field-error { font: 450 var(--dx-type-caption) var(--dx-font); overflow-wrap: anywhere; }
   .dxc-field-hint { color: var(--dx-text-muted); }
+  /* Or it reads as a part of the last option. */
+  .dxc-radios ~ .dxc-field-hint { margin-top: 4px; }
   .dxc-field-error {
     display: flex;
     gap: 5px;

@@ -4,6 +4,7 @@ use dioxus_icons::lucide::{CircleAlert, Upload};
 
 use super::field::use_wiring;
 use super::{Icon, IconSlot, Look, Size};
+use crate::dom;
 
 /// Which files are taken.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -76,7 +77,8 @@ fn size_text(bytes: u64) -> String {
 
 /// Takes files that are dropped on it, or chosen after a press.
 ///
-/// It refuses the wrong ones by itself and says why. With `children` it lies over them only
+/// It refuses the wrong ones by itself and says why. Whatever else is dragged, such as a row or
+/// a link, passes to what is around it. With `children` it lies over them only
 /// while files are dragged there, for a whole page or list; such a page needs a [`FileButton`]
 /// too, since dragging is not possible for everybody.
 #[component]
@@ -93,7 +95,7 @@ pub fn DropZone(
     #[props(default)] children: Option<Element>,
 ) -> Element {
     let wiring = use_wiring(None, disabled, false);
-    let disabled = wiring.disabled;
+    let disabled = wiring.disabled || wiring.read_only;
     let mut over = use_signal(|| false);
     let mut refused = use_signal(|| None::<String>);
     let take = {
@@ -107,7 +109,7 @@ pub fn DropZone(
         })
     };
     let ondragover = move |event: DragEvent| {
-        if !disabled {
+        if !disabled && dom::drags_files(&event) {
             event.prevent_default();
             event.stop_propagation();
             if !*over.peek() {
@@ -116,7 +118,7 @@ pub fn DropZone(
         }
     };
     let ondrop = move |event: DragEvent| {
-        if !disabled {
+        if !disabled && dom::drags_files(&event) {
             event.prevent_default();
             event.stop_propagation();
             over.set(false);

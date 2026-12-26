@@ -94,7 +94,7 @@ pub(super) fn Level(
     on_close: Callback<()>,
     /// Closes the whole menu.
     on_done: Callback<()>,
-    /// The pointer is on a row of this level.
+    /// The pointer is on this level or on one that it has opened.
     #[props(default)]
     on_enter: Option<Callback<()>>,
 ) -> Element {
@@ -256,6 +256,7 @@ pub(super) fn Level(
 
     // Whoever has the focus reaches the drawn level through `keys`, a handle to outside.
     let row_id = active.map(|index| format!("{menu_id}-{index}"));
+    let own_active = row_id.clone();
     use_effect(use_reactive!(|row_id| {
         let mut keys = keys;
         if *keys.active.peek() != row_id {
@@ -292,6 +293,13 @@ pub(super) fn Level(
         keys.menu.set(Some(own_id.clone()));
     });
     let submenu_open = submenu.read().is_some();
+    // Not from `keys`, which gets it only after this is drawn.
+    let active_id = (!nested && !keep_selection)
+        .then(|| {
+            let below = submenu_open.then(|| sub_keys.active()).flatten();
+            below.or(own_active)
+        })
+        .flatten();
     use_effect(use_reactive!(|submenu_open| {
         let mut keys = keys;
         keys.submenu.set(submenu_open.then_some(sub_keys));
@@ -307,14 +315,8 @@ pub(super) fn Level(
                 picked.set(row);
             }
         }
-        if let Some(on_enter) = on_enter {
-            on_enter.call(());
-        }
     });
     let hover = use_callback(move |index: usize| {
-        if let Some(on_enter) = on_enter {
-            on_enter.call(());
-        }
         let rows = current.peek().clone();
         if find(&rows, picked.peek().as_ref()) == Some(index)
             && picked.peek().is_some()
@@ -437,7 +439,8 @@ pub(super) fn Level(
             keep_selection: keep_selection || nested,
             sheet: !keep_selection,
             tab_end: TabEnd::Close,
-            active: if nested || keep_selection { None } else { keys.active() },
+            active: active_id,
+            on_enter,
             on_close,
             onkeydown: move |event: KeyboardEvent| {
                 if nested || keep_selection || event.is_composing() {

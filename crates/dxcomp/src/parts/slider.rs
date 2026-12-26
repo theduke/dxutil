@@ -1,4 +1,7 @@
+use std::time::Duration;
+
 use dioxus::prelude::*;
+use dioxus_sdk_time::sleep;
 
 use super::field::{RawField, attr, use_wiring};
 use crate::dom::{Axis, NodeRef, use_node_ref};
@@ -15,11 +18,15 @@ pub enum SliderTrack {
     Colours(Vec<String>),
 }
 
+/// How long after the pointer let go the change may still come.
+const CHANGE_FOLLOWS: Duration = Duration::from_millis(60);
+
 /// A value in a range where the place matters more than the number.
 ///
 /// `on_input` follows the pointer, `on_change` comes once it lets go, and after each key. With
 /// only `on_change` the slider shows the way in between by itself. Arrow keys go one step,
-/// Page Up and Page Down further, Home and End to the ends.
+/// Page Up and Page Down further, Home and End to the ends. While the user moves it, a new
+/// `value` waits, so an owner that ticks does not take the thumb away.
 #[component]
 pub fn Slider(
     /// Names it outside of a [`Field`](super::Field).
@@ -50,23 +57,57 @@ pub fn Slider(
     let own_node = use_node_ref();
     let node = node.unwrap_or(own_node);
     let wiring = use_wiring(label, disabled, false);
+    let read_only = wiring.read_only;
     // Where the thumb is until the owner has the value.
     let mut moving = use_signal(|| None::<f64>);
+    let mut inputs = use_hook(|| CopyValue::new(0_u32));
     let shown = moving().unwrap_or(value);
     let said = text.map(|text| text.call(shown));
 
     let input = use_callback(move |raw: String| {
         if let Ok(next) = raw.parse::<f64>() {
+            inputs += 1;
             moving.set(Some(next));
+            if read_only {
+                // Only assistive technology gets here. The page shows the value again once it
+                // has drawn this one.
+                spawn(async move {
+                    sleep(Duration::from_millis(1)).await;
+                    moving.set(None);
+                });
+                return;
+            }
             if let Some(on_input) = on_input {
                 on_input.call(next);
             }
         }
     });
     let change = use_callback(move |raw: String| {
+        if read_only {
+            return;
+        }
         moving.set(None);
         if let (Some(on_change), Ok(next)) = (on_change, raw.parse::<f64>()) {
             on_change.call(next);
+        }
+    });
+
+    // A browser tells no change if the thumb came back to where it was. It tells one right after
+    // this, so this waits for it.
+    let let_go = use_callback(move |()| {
+        let now = *inputs.peek();
+        if moving.peek().is_some() {
+            spawn(async move {
+                sleep(CHANGE_FOLLOWS).await;
+                if *inputs.peek() == now && moving.peek().is_some() {
+                    moving.set(None);
+                }
+            });
+        }
+    });
+    let onkeydown = use_callback(move |event: KeyboardEvent| {
+        if read_only && event.key() != Key::Tab {
+            event.prevent_default();
         }
     });
 
@@ -78,6 +119,8 @@ pub fn Slider(
         attr("step", step.to_string()),
         attr("aria-valuetext", said.clone()),
         attr("aria-orientation", vertical.then_some("vertical")),
+        // `readonly` means nothing for this input.
+        attr("aria-readonly", read_only.then_some("true")),
     ];
     let part = |value: f64| {
         let part = (value - min) / (max - min);
@@ -100,15 +143,19 @@ pub fn Slider(
             class: "dxc-slider",
             "data-vertical": vertical.then_some("true"),
             "data-disabled": off,
+            "data-readonly": read_only.then_some("true"),
             "data-track": match track { SliderTrack::Fill => "fill", SliderTrack::Hue => "hue", SliderTrack::Colours(_) => "colours" },
             style,
+            onpointerup: move |_| let_go.call(()),
+            onpointercancel: move |_| let_go.call(()),
+            onfocusout: move |_| let_go.call(()),
             div { class: "dxc-slider-track",
                 if buffered.is_some() { div { class: "dxc-slider-buffered" } }
                 if track == SliderTrack::Fill { div { class: "dxc-slider-fill" } }
             }
             RawField {
-                class: "dxc-range", kind: "range", value: value.to_string(), wiring, node, attributes,
-                on_input: input, on_change: change,
+                class: "dxc-range", kind: "range", value: shown.to_string(), wiring, node, attributes,
+                on_input: input, on_change: change, onkeydown,
             }
             if bubble {
                 output { class: "dxc-slider-bubble", aria_hidden: "true", {said.unwrap_or_else(|| shown.to_string())} }

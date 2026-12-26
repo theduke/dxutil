@@ -77,6 +77,8 @@
 
     [data-vertical] > & { writing-mode: vertical-lr; direction: rtl; touch-action: pan-x; }
     &:disabled { cursor: not-allowed; }
+    /* The keys still reach it, to read the value. */
+    [data-readonly] > & { pointer-events: none; }
     &::-webkit-slider-runnable-track { appearance: none; background: transparent; }
     &::-moz-range-track { background: transparent; }
     &::-webkit-slider-thumb {
@@ -168,6 +170,7 @@
     forced-color-adjust: none;
     &:focus-visible { outline: 2px solid var(--dx-accent); outline-offset: 2px; }
     &:disabled { cursor: not-allowed; opacity: .5; }
+    &[aria-disabled="true"] { cursor: default; }
     @media (pointer: coarse) {
       &::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: var(--dx-touch); height: var(--dx-touch); translate: -50% -50%; }
     }

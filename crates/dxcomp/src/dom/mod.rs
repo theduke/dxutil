@@ -50,6 +50,23 @@ pub enum Axis {
     Vertical,
 }
 
+/// Whether files from outside are dragged, and not something of the page.
+pub(crate) fn drags_files(event: &DragData) -> bool {
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    if let Some(files) = web::drags_files(event) {
+        return files;
+    }
+    // Other renderers do not tell the kinds, but a page can only drag these.
+    const OF_PAGES: [&str; 4] = [
+        "text/plain",
+        "text/html",
+        "text/uri-list",
+        "application/json",
+    ];
+    let data = event.data_transfer();
+    !data.files().is_empty() || OF_PAGES.iter().all(|kind| data.get_data(kind).is_none())
+}
+
 /// Where the text caret is, or the marked text. Only in the browser, and only for text that
 /// is part of the page: a text field does not tell.
 pub fn caret() -> Option<Rect> {
