@@ -106,12 +106,22 @@ pub(crate) struct OverlayEvents {
 /// `active` is set, Escape and [`dismiss_top`] call `on_dismiss` unless an overlay was opened
 /// later.
 pub fn use_dismiss(active: ReadSignal<bool>, on_dismiss: Callback<()>) {
+    use_place_in_order(active, on_dismiss, true);
+}
+
+/// As [`use_dismiss`], for something in which Escape has steps of its own: only [`dismiss_top`]
+/// calls `on_dismiss`, and Escape stays with the page.
+pub fn use_dismiss_by_back(active: ReadSignal<bool>, on_dismiss: Callback<()>) {
+    use_place_in_order(active, on_dismiss, false);
+}
+
+fn use_place_in_order(active: ReadSignal<bool>, on_dismiss: Callback<()>, by_escape: bool) {
     let mut entry = use_hook(|| CopyValue::new(None::<Entry>));
     use_effect(move || {
         // The old one goes first, so that its place in the order goes too.
         entry.set(None);
         if active() {
-            entry.set(Some(Entry::new(on_dismiss)));
+            entry.set(Some(Entry::new(on_dismiss, by_escape)));
         }
     });
 }
@@ -133,7 +143,7 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(on_close: Callback<()>) -> Self {
+    fn new(on_close: Callback<()>, by_escape: bool) -> Self {
         let id = NEXT.with(|next| next.replace(next.get() + 1));
         let before = OPEN.with_borrow(Vec::len);
         OPEN.with_borrow_mut(|open| {
@@ -147,10 +157,14 @@ impl Entry {
             });
         });
         tell_watcher(before);
+        #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+        let _ = by_escape;
         Self {
             id,
             #[cfg(all(feature = "web", target_arch = "wasm32"))]
-            _escape: web::on_escape(move || is_top(id), on_close, true),
+            _escape: by_escape
+                .then(|| web::on_escape(move || is_top(id), on_close, true))
+                .flatten(),
         }
     }
 }
@@ -223,7 +237,7 @@ impl Inner {
     fn new(events: OverlayEvents) -> Self {
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
         let before = events.opener.into_iter().chain(focus_places()).collect();
-        let entry = events.on_close.map(Entry::new);
+        let entry = events.on_close.map(|on_close| Entry::new(on_close, true));
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
         if let Some(entry) = &entry {
             entry.update(|open| open.opener = events.opener);

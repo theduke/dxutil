@@ -115,6 +115,24 @@ fn adopt_native_selection(host: &Host) {
         DomHost::dispatch(host, EngineInput::SelectionChanged(selection));
     }
 }
+/// What puts the caret back when the text gets the focus without a click, as from a dialog that
+/// closes. The browser's selection is then still where the focus was, so that nothing that is
+/// typed arrives, or at the start of the document.
+fn selection_after_absence(host: &Host, event: &web_sys::Event) -> Option<EngineOutput> {
+    let h = host.borrow();
+    let is_lost = match selection_sync::read(&h.root) {
+        None => true,
+        Some(EditorSelection::Text(range)) => {
+            range.is_collapsed()
+                && range.head.offset == 0
+                && mapping::first_container(&h.root) == Some(range.head.container)
+        }
+        Some(_) => false,
+    };
+    let on_text = target_element(event).as_ref() == Some(&h.root);
+    (on_text && is_lost)
+        .then(|| EngineOutput::ApplySelection(h.engine.borrow().selection().clone()))
+}
 fn target_range(host: &Host, event: &InputEvent) -> Option<TextRange> {
     let range = event
         .get_target_ranges()
@@ -487,7 +505,10 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                         return;
                     }
                 }
-                let output = host.borrow().engine.borrow_mut().set_focused(focused);
+                let mut output = host.borrow().engine.borrow_mut().set_focused(focused);
+                if focused {
+                    output.extend(selection_after_absence(host, &event));
+                }
                 DomHost::publish(host, output);
             },
         )?;

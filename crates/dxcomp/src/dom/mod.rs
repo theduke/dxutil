@@ -16,7 +16,9 @@ mod web;
 pub(crate) use web::{DragWatch, drop_targets_at, scroll_at_edge};
 
 pub(crate) use overlay::*;
-pub use overlay::{dismiss_top, overlay_open, reveal_focused, use_dismiss, watch_overlays};
+pub use overlay::{
+    dismiss_top, overlay_open, reveal_focused, use_dismiss, use_dismiss_by_back, watch_overlays,
+};
 
 /// Position and size in CSS pixels, relative to the viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

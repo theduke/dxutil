@@ -1564,7 +1564,26 @@ fn contextual_toolbar_focus_stays_owned_until_leaving_editor() {
             .is_none()
     );
     assert_eq!(document.active_element().as_ref(), Some(outside.as_ref()));
+
+    // The focus comes back without a click, as from a dialog: writing goes on where it was.
+    let caret = EditorSelection::caret(InlineContainerRef::Block(fixture.first_uid()), 8);
+    DomHost::run(&fixture.host, Command::SetSelection(caret.clone()));
+    document
+        .get_selection()
+        .unwrap()
+        .unwrap()
+        .collapse_with_offset(Some(&outside), 0)
+        .unwrap();
+    fixture
+        .root()
+        .dyn_ref::<web_sys::HtmlElement>()
+        .unwrap()
+        .focus()
+        .unwrap();
     outside.remove();
+    assert_eq!(selection_sync::read(&fixture.root()), Some(caret));
+    input(&fixture.root(), "insertText", Some("!"), true);
+    assert_eq!(fixture.text(), "Selected! text");
 }
 
 #[wasm_bindgen_test]
@@ -1574,6 +1593,8 @@ fn editor_inside_an_outer_island_owns_its_own_focus() {
     let document = fixture.wrapper.owner_document().unwrap();
     let island = document.create_element("div").unwrap();
     island.set_class_name("dxeditor-island");
+    // As the renderer draws it. Else the browser gives the focus of a selection to the outer text.
+    island.set_attribute("contenteditable", "false").unwrap();
     outer.root().append_child(&island).unwrap();
     island.append_child(&fixture.wrapper).unwrap();
     fixture
