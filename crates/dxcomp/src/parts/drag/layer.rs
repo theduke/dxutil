@@ -521,8 +521,12 @@ pub fn DragProvider(children: Element) -> Element {
     use_resource(move || {
         let on = is_active();
         async move {
+            // The resource starts again, and so ends the loop, when the drag is over.
+            if !on {
+                return;
+            }
             let mut turn = 0;
-            while on {
+            loop {
                 drags.tick(turn).await;
                 turn += 1;
                 dioxus_sdk_time::sleep(TICK).await;
