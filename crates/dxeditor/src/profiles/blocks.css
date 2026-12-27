@@ -2,7 +2,11 @@
    Contract: a root `.dx-doc`; a block is `.dx-block[data-block-kind]` with its content first and
    its children in `.dx-block-group`; `data-list`, `data-number`, `data-checked` stand on the block,
    `data-text-color`, `data-background-color`, `data-icon` on the block or its content.
-   The space above belongs to a block by its kind, never to its neighbours. */
+   The space above belongs to a block by its kind, never to its neighbours.
+   A block is as wide as the text, `wide` or `full`. The page around it says in `--dx-beside` how
+   much room is free on each side of the text; without it every block has the width of the text.
+   An island or a block of the page names its own width in `data-width`. */
+@property --dx-beside { syntax: "<length>"; inherits: true; initial-value: 0px; }
 .dx-doc {
   --e-text: var(--dx-text, #26241f); --e-muted: var(--dx-text-muted, #65625b);
   --e-surface: var(--dx-surface, #fff); --e-side: var(--dx-surface-side, #f5f4f1);
@@ -20,13 +24,32 @@
   --e-blue: var(--dx-hue-blue, #3f7fc0); --e-purple: var(--dx-hue-purple, #8560ba);
   --e-pink: var(--dx-hue-pink, #c05892); --e-red: var(--dx-hue-red, #c44b45);
   --e-brown: color-mix(in oklab, var(--e-orange) 48%, var(--e-gray));
-  --e-size: 15px; --e-line: 25px; --e-indent: 26px;
+  --e-wide: 160px; --e-size: 15px; --e-line: 25px; --e-indent: 26px;
   font-size: var(--e-size); line-height: var(--e-line); color: var(--e-text);
 }
-.dx-doc .dx-block { position: relative; min-width: 0; margin: 2px 0; scroll-margin-block: 88px 120px; overflow-wrap: anywhere; }
+.dx-doc .dx-block { --e-out: 0px; position: relative; min-width: 0; margin: 2px calc(-1 * var(--e-out)); scroll-margin-block: 88px 120px; overflow-wrap: anywhere; }
 .dx-doc .dx-block > :is(p, div[data-inline-container], .dx-block-control-content) { margin: 0; padding: 2px 0; min-height: var(--e-line); }
 .dx-doc .dx-block-group .dx-block-group { margin-left: var(--e-indent); }
 .dx-doc .dx-block-group[hidden] { display: none; }
+
+/* Width. `--e-out` is how far a block reaches out of the text on each side. That is the same at
+   every depth, as all blocks end at the same edge. */
+.dx-doc .dx-block:is([data-container=columns], [data-width=wide], :has(> .dxeditor-island > .dxeditor-island-root > [data-width=wide])) { --e-out: min(var(--dx-beside), var(--e-wide)); }
+.dx-doc .dx-block:is([data-width=full], :has(> .dxeditor-island > .dxeditor-island-root > [data-width=full])) { --e-out: var(--dx-beside); }
+/* What lies in a frame of its own ends at that. */
+.dx-doc :is([data-part=column], .dxeditor-island, [data-width] > *) { --dx-beside: 0px; }
+/* These take of the width what their content needs, and at least that of the text. The space on both
+   sides gives way only then, so that a small picture begins with the text. With blocks below it
+   one stays with them. */
+.dx-doc .dx-block:is([data-block-kind=image], [data-block-kind=code], [data-block-kind=code_block], [data-block-kind=table]):not(:has(> .dx-block-group)) {
+  --e-out: min(var(--dx-beside), var(--e-wide)); display: flex;
+  &[data-block-kind=table] { --e-out: var(--dx-beside); }
+  &::before, &::after { content: ''; flex: 0 1 var(--e-out); }
+  & > * { flex: none; }
+  /* Lines of code begin with the text and stay there while one types. */
+  &:is([data-block-kind=code], [data-block-kind=code_block]) { &::before { flex-shrink: 0; } & > * { max-width: calc(100% - var(--e-out)); } }
+}
+.dx-doc :is(.dx-table-wrapper, .dx-block > pre, .dx-doc-code) { box-sizing: border-box; width: max-content; min-width: calc(100% - 2 * var(--e-out, 0px)); max-width: 100%; }
 
 /* Headings */
 .dx-doc .dx-block > :is(h1, h2, h3, h4, h5, h6) { margin: 0; padding: 0; font-weight: 640; letter-spacing: -.011em; text-wrap: pretty; }
@@ -97,12 +120,14 @@
 .dx-doc .dx-doc-code-head { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: 34px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--e-border); color: var(--e-muted); font: 12px/1 var(--dx-font, system-ui, sans-serif); }
 
 /* Table */
-.dx-doc .dx-table-wrapper { margin: 8px 0; max-width: 100%; overflow-x: auto; border: 1px solid var(--e-border); border-radius: 10px; background: linear-gradient(to right, var(--e-raised) 30%, transparent) left / 32px 100% no-repeat local, linear-gradient(to left, var(--e-raised) 30%, transparent) right / 32px 100% no-repeat local, linear-gradient(to right, var(--e-border), transparent) left / 10px 100% no-repeat scroll, linear-gradient(to left, var(--e-border), transparent) right / 10px 100% no-repeat scroll, var(--e-raised); }
-.dx-doc .dx-table-wrapper table { width: 100%; margin: 0; border: 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; overflow: visible; font-size: 14px; line-height: 21px; }
-.dx-doc .dx-table-wrapper :is(td, th) { position: relative; box-sizing: border-box; min-width: 96px; padding: 8px 12px; border: 0; border-right: 1px solid var(--e-border); border-bottom: 1px solid var(--e-border); vertical-align: top; text-align: start; }
+.dx-doc .dx-table-wrapper { margin: 8px 0; overflow-x: auto; border: 1px solid var(--e-border); border-radius: 10px; background: linear-gradient(to right, var(--e-raised) 30%, transparent) left / 32px 100% no-repeat local, linear-gradient(to left, var(--e-raised) 30%, transparent) right / 32px 100% no-repeat local, linear-gradient(to right, var(--e-border), transparent) left / 10px 100% no-repeat scroll, linear-gradient(to left, var(--e-border), transparent) right / 10px 100% no-repeat scroll, var(--e-raised); }
+.dx-doc .dx-table-wrapper table { width: 100%; margin: 0; border: 0; border-collapse: separate; border-spacing: 0; table-layout: auto; overflow: visible; font-size: 14px; line-height: 21px; }
+/* With widths set by hand it is as wide as they are together; a percentage would count as endless. */
+.dx-doc .dx-table-wrapper table:has(> colgroup > col) { table-layout: fixed; width: 1px; min-width: 100%; }
+.dx-doc .dx-table-wrapper :is(td, th) { position: relative; box-sizing: border-box; min-width: 80px; max-width: 420px; padding: 8px 12px; border: 0; border-right: 1px solid var(--e-border); border-bottom: 1px solid var(--e-border); vertical-align: top; text-align: start; }
 .dx-doc .dx-table-wrapper :is(td, th):last-child { border-right: 0; }
 .dx-doc .dx-table-wrapper tr:last-child > :is(td, th) { border-bottom: 0; }
-.dx-doc .dx-table-wrapper th { background: var(--e-side); color: var(--e-muted); font-weight: 550; }
+.dx-doc .dx-table-wrapper th { overflow-wrap: break-word; background: var(--e-side); color: var(--e-muted); font-weight: 550; }
 
 /* Images */
 .dx-doc .dx-doc-image { position: relative; max-width: 100%; margin: 8px 0; }
@@ -111,7 +136,7 @@
 .dx-doc .dx-doc-image img { display: block; width: 100%; max-height: 720px; object-fit: contain; border-radius: 10px; cursor: zoom-in; }
 .dx-doc .dx-doc-image img[hidden] { display: none; }
 .dx-doc .dx-doc-image:not([data-sized]) { width: fit-content; min-width: min(100%, 240px); }
-.dx-doc .dx-doc-image:not([data-sized]):has(img[hidden]) { width: auto; }
+.dx-doc .dx-doc-image:not([data-sized]):has(img[hidden]) { width: calc(100% - 2 * var(--e-out, 0px)); }
 .dx-doc .dx-doc-image:not([data-sized]) img { width: auto; min-width: 24px; min-height: 24px; max-width: 100%; margin-inline: auto; }
 .dx-doc .dx-doc-image-caption { position: relative; box-sizing: border-box; min-height: 24px; padding: 6px 0 2px; color: var(--e-muted); font-size: 13px; line-height: 19px; text-align: center; }
 

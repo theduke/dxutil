@@ -6,6 +6,7 @@ pub use component_editor::{
     ComponentChange, ComponentEditor, ComponentEditorEvent, ComponentEditorHandle,
 };
 pub use islands::{IslandContext, IslandRegistry, IslandRenderer, IslandState};
+pub use list_marker::list_marker;
 pub use protocol::InsertAt;
 pub use protocol::PastedFile;
 mod block_spec;
@@ -23,6 +24,7 @@ mod fallback;
 pub mod format;
 mod image_links;
 pub mod islands;
+mod list_marker;
 #[cfg(feature = "markdown")]
 pub mod markdown;
 #[cfg(feature = "markdown")]

@@ -111,11 +111,11 @@ impl Renderer {
         if plan.full || plan.structure_changed || list_changed || self.blocks.is_empty() {
             let mut live = BTreeSet::new();
             self.group(
-                &doc,
                 &group,
                 model::children(e.document(), None)
                     .map(Vec::as_slice)
                     .unwrap_or_default(),
+                0,
                 e,
                 composing,
                 &mut live,
@@ -152,13 +152,17 @@ impl Renderer {
     }
     fn group(
         &mut self,
-        doc: &Document,
         group: &Element,
         nodes: &[ComponentNode],
+        // How many blocks are around these; columns and tabs do not count.
+        depth: usize,
         e: &EditorEngine,
         composing: Option<&InlineContainerRef>,
         live: &mut BTreeSet<String>,
     ) -> Result<(), JsValue> {
+        let Some(doc) = &group.owner_document() else {
+            return Ok(());
+        };
         let mut number = 0u64;
         let mut previous_numbered = false;
         for (index, block) in nodes.iter().enumerate() {
@@ -193,7 +197,7 @@ impl Renderer {
                     start.unwrap_or(1)
                 };
                 el.set_attribute("data-list", "numbered")?;
-                el.set_attribute("data-number", &format!("{number}."))?;
+                el.set_attribute("data-number", &crate::list_marker(number, depth))?;
             } else if kind == "bulleted_list_item" {
                 el.set_attribute("data-list", "bullet")?;
                 el.remove_attribute("data-number")?;
@@ -219,7 +223,8 @@ impl Renderer {
                 } else {
                     group.remove_attribute("hidden")?;
                 }
-                self.group(doc, &group, &children.content, e, composing, live)?;
+                let depth = depth + usize::from(!e.is_structural(&uid));
+                self.group(&group, &children.content, depth, e, composing, live)?;
             } else if let Some(old) = old {
                 park_islands(&old);
                 old.remove();
