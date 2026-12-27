@@ -70,6 +70,26 @@ pub enum EngineEvent {
     },
 }
 
+impl EngineEvent {
+    /// Whether the host answers with a dialog, which takes the focus and gives it back.
+    pub fn opens_dialog(&self) -> bool {
+        match self {
+            Self::MoveToRequest { .. }
+            | Self::EntityPickerRequest { .. }
+            | Self::EntityCreateRequest { .. }
+            | Self::FilePickerRequest { .. }
+            | Self::MediaOpen { .. } => true,
+            Self::ConvertMarkdownRequest { .. }
+            | Self::ToggleCollapsed { .. }
+            | Self::CopyBlockLink { .. }
+            | Self::FilesPasted { .. }
+            | Self::UploadRetry { .. }
+            | Self::MediaUrlQuery { .. }
+            | Self::Error { .. } => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MentionSuggestion {
     #[serde(default, skip_serializing_if = "Option::is_none")]

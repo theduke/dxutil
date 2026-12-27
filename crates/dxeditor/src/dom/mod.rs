@@ -338,6 +338,7 @@ impl DomHost {
                 }));
             }
             output.append(&mut h.pending);
+            h.hand_over_focus(&output);
             h.reconcile_focus();
             let mut state = h.engine.borrow().ui_state();
             state.geometry = h.last_geometry.clone();
@@ -426,6 +427,35 @@ impl DomHost {
             .flatten();
         wrapper.is_some()&&wrapper==owner&&element.closest("[data-dxeditor-overlays],.dxeditor-engine__surface,.dxeditor-gutter,.dx-composer-suggestions").ok().flatten().is_some()
     }
+    fn focus_text(&self) -> Result<(), JsValue> {
+        self.engine.borrow_mut().set_focused(true);
+        if let Some(root) = self.root.dyn_ref::<web_sys::HtmlElement>() {
+            // Focusing the whole document element would scroll it into view; the
+            // caret is revealed with a minimal scroll on the next frame instead.
+            let options = web_sys::FocusOptions::new();
+            options.set_prevent_scroll(true);
+            root.focus_with_options(&options)?;
+        }
+        Ok(())
+    }
+    /// The one way in which the focus leaves a menu or toolbar of the editor for what it asked
+    /// for. The menu is gone by then, so the text takes the focus: a dialog gives it back to
+    /// there, and a list of suggestions is narrowed by typing in the text.
+    fn hand_over_focus(&self, output: &[EngineOutput]) {
+        let asks = output.iter().any(|output| match output {
+            EngineOutput::Request(event) => event.opens_dialog(),
+            EngineOutput::QuerySuggestions { .. } => true,
+            _ => false,
+        });
+        let in_surface = || {
+            let active = self.root.owner_document()?.active_element()?;
+            Some(active != self.root && self.owns_focus(&active))
+        };
+        if asks && in_surface() == Some(true) {
+            // Without it the dialog finds the focus where it is now.
+            let _ = self.focus_text();
+        }
+    }
     fn reconcile_focus(&self) {
         let focused = self
             .root
@@ -501,10 +531,7 @@ impl DomHost {
         let patch_started = now_ms();
         for item in output {
             match item{EngineOutput::Render(plan)=>{self.renderer.render(&self.root,&self.engine.borrow(),plan,self.composing.as_ref())?;if plan.structure_changed||plan.full{if let Some(observer)=&self.intersection{if let Ok(nodes)=self.root.query_selector_all("[data-island-uid]"){for i in 0..nodes.length(){if let Some(el)=nodes.item(i).and_then(|n|n.dyn_into::<Element>().ok()){observer.observe(&el);}}}}}},
-   EngineOutput::RememberSuggestion{trigger,item}=>{remember(trigger,item);},EngineOutput::Focus{target}=>match target{FocusTarget::Editor=>{self.engine.borrow_mut().set_focused(true);
-       // Focusing the whole document element would scroll it into view; the
-       // caret is revealed with a minimal scroll on the next frame instead.
-       if let Some(h)=self.root.dyn_ref::<web_sys::HtmlElement>(){let options=web_sys::FocusOptions::new();options.set_prevent_scroll(true);h.focus_with_options(&options)?;}},FocusTarget::Island(uid)|FocusTarget::Block(uid)=>{if let Some(el)=self.root.query_selector(&format!("[data-uid='{uid}'] button,[data-uid='{uid}'] input,[data-uid='{uid}'] [tabindex='0']"))?.and_then(|e|e.dyn_into::<web_sys::HtmlElement>().ok()){el.focus()?;}},FocusTarget::AfterBlock(_)=>{}},EngineOutput::Scroll{uid,highlight}=>{if let Some(el)=self.renderer.blocks.get(uid){el.scroll_into_view();if *highlight{el.set_attribute("data-highlight","")?;let el=el.clone();let callback=Closure::once_into_js(move||{let _=el.remove_attribute("data-highlight");});if let Some(w)=web_sys::window(){let _=w.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(),1600);}}}},_=>{}}
+   EngineOutput::RememberSuggestion{trigger,item}=>{remember(trigger,item);},EngineOutput::Focus{target}=>match target{FocusTarget::Editor=>self.focus_text()?,FocusTarget::Island(uid)|FocusTarget::Block(uid)=>{if let Some(el)=self.root.query_selector(&format!("[data-uid='{uid}'] button,[data-uid='{uid}'] input,[data-uid='{uid}'] [tabindex='0']"))?.and_then(|e|e.dyn_into::<web_sys::HtmlElement>().ok()){el.focus()?;}},FocusTarget::AfterBlock(_)=>{}},EngineOutput::Scroll{uid,highlight}=>{if let Some(el)=self.renderer.blocks.get(uid){el.scroll_into_view();if *highlight{el.set_attribute("data-highlight","")?;let el=el.clone();let callback=Closure::once_into_js(move||{let _=el.remove_attribute("data-highlight");});if let Some(w)=web_sys::window(){let _=w.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(),1600);}}}},_=>{}}
         }
         if self.root.has_attribute("data-measure-timings") {
             let _ = self.root.set_attribute(

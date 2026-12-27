@@ -1546,6 +1546,32 @@ fn contextual_toolbar_focus_stays_owned_until_leaving_editor() {
             .entity_preview
             .is_some()
     );
+    // The menu that asks for a dialog or for suggestions (the picker, without one of the host) is
+    // gone afterwards. So the text has the focus.
+    let request = |event| DomHost::run(&fixture.host, Command::Request(event));
+    let uids = vec!["p".to_owned()];
+    for event in [
+        dxeditor::EngineEvent::EntityPickerRequest {
+            request_id: 1,
+            mode: "link".into(),
+        },
+        dxeditor::EngineEvent::EntityCreateRequest {
+            request_id: 2,
+            query: String::new(),
+            trigger: "selection".into(),
+            uids: uids.clone(),
+            checked: None,
+        },
+        dxeditor::EngineEvent::MoveToRequest { uids },
+    ] {
+        button.focus().unwrap();
+        request(event);
+        assert_eq!(document.active_element(), Some(fixture.root()));
+    }
+    // Everything else stays in the menu.
+    button.focus().unwrap();
+    request(dxeditor::EngineEvent::CopyBlockLink { uid: "p".into() });
+    assert_eq!(document.active_element(), Some(button.clone().into()));
     let outside = document
         .create_element("input")
         .unwrap()
