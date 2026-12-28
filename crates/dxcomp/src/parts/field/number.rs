@@ -4,9 +4,10 @@ use time::Time;
 
 use super::raw::{RawField, attr};
 use super::text::Frame;
-use super::use_wiring;
+use super::{Problem, use_wiring};
 use crate::dom::{NodeRef, use_node_ref};
 use crate::parts::{Icon, IconButton, Size};
+use dxutil::id::use_unique_id;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Range {
@@ -72,6 +73,24 @@ fn show(value: Option<f64>) -> String {
     value.map(|value| value.to_string()).unwrap_or_default()
 }
 
+/// What is wrong with the text in the field, in words. `None` if its number can be taken.
+fn problem(text: &str, whole: bool, range: Range) -> Option<String> {
+    let Ok(value) = parse(text, whole) else {
+        let words = if whole {
+            "Enter a whole number."
+        } else {
+            "Enter a number."
+        };
+        return Some(words.to_owned());
+    };
+    let value = value?;
+    let below = range.min.filter(|min| value < *min);
+    let above = range.max.filter(|max| value > *max);
+    below
+        .map(|min| format!("At least {min}."))
+        .or_else(|| above.map(|max| format!("At most {max}.")))
+}
+
 /// Text that does not have to look like the value, such as `1.` or `abc`.
 #[derive(Clone, Debug, PartialEq)]
 struct Draft {
@@ -91,7 +110,7 @@ impl Draft {
 ///
 /// `on_change` gets each number that is typed and allowed, and `None` for an empty field. A
 /// number out of range moves into it when the user leaves the field; a text that is no number
-/// stays and is marked.
+/// stays. As long as a text cannot be taken, the field says below it why.
 #[component]
 pub fn NumberInput(
     /// Names it outside of a [`Field`](super::Field).
@@ -150,10 +169,14 @@ fn Number(
     let text = draft()
         .filter(|draft| draft.holds(value, whole))
         .map(|draft| draft.text);
-    let bad = text.as_deref().is_some_and(|text| {
-        !parse(text, whole).is_ok_and(|value| value.is_none_or(|value| range.clamp(value) == value))
-    });
-    wiring.invalid |= bad;
+    let problem = text.as_deref().and_then(|text| problem(text, whole, range));
+    let problem_id = use_unique_id("dxc-number-problem");
+    if problem.is_some() {
+        wiring.invalid = true;
+        let others = wiring.describedby.take();
+        let all = [Some(problem_id.clone()), others];
+        wiring.describedby = Some(all.into_iter().flatten().collect::<Vec<_>>().join(" "));
+    }
     let text = text.unwrap_or_else(|| show(value));
 
     let on_input = use_callback(move |text: String| {
@@ -238,18 +261,21 @@ fn Number(
     let less = !fixed && value.is_none_or(|value| range.min.is_none_or(|min| value > min));
     let more = !fixed && value.is_none_or(|value| range.max.is_none_or(|max| value < max));
     rsx! {
-        Frame { node, wiring: wiring.clone(), size, narrow: true,
-            if buttons {
-                Step { label: "Less", icon: Icon(|| rsx! { Minus {} }), enabled: less, on_press: move |()| go.call(-1.0) }
+        div { class: "dxc-number",
+            Frame { node, wiring: wiring.clone(), size, narrow: true,
+                if buttons {
+                    Step { label: "Less", icon: Icon(|| rsx! { Minus {} }), enabled: less, on_press: move |()| go.call(-1.0) }
+                }
+                RawField {
+                    class: "dxc-text", kind: "text", value: text, wiring, node, autofocus, attributes,
+                    on_input, onkeydown, onblur: leave,
+                }
+                if let Some(unit) = unit { span { class: "dxc-input-unit", "{unit}" } }
+                if buttons {
+                    Step { label: "More", icon: Icon(|| rsx! { Plus {} }), enabled: more, on_press: move |()| go.call(1.0) }
+                }
             }
-            RawField {
-                class: "dxc-text", kind: "text", value: text, wiring, node, autofocus, attributes,
-                on_input, onkeydown, onblur: leave,
-            }
-            if let Some(unit) = unit { span { class: "dxc-input-unit", "{unit}" } }
-            if buttons {
-                Step { label: "More", icon: Icon(|| rsx! { Plus {} }), enabled: more, on_press: move |()| go.call(1.0) }
-            }
+            Problem { id: problem_id, text: problem }
         }
     }
 }
@@ -375,6 +401,32 @@ mod tests {
             ("-", false, Err(())),
         ] {
             assert_eq!(parse(text, whole), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_taken_has_a_reason() {
+        let range = Range {
+            min: Some(5.0),
+            max: Some(60.0),
+            step: 1.0,
+        };
+        for (text, whole, names) in [
+            ("", true, None),
+            ("5", true, None),
+            ("7,5", false, None),
+            ("7,5", true, Some("whole")),
+            ("abc", false, Some("number")),
+            ("4", true, Some("5")),
+            ("61", true, Some("60")),
+        ] {
+            let found = problem(text, whole, range);
+            assert_eq!(found.is_some(), names.is_some(), "{text:?} {found:?}");
+            assert!(
+                found
+                    .unwrap_or_default()
+                    .contains(names.unwrap_or_default())
+            );
         }
     }
 

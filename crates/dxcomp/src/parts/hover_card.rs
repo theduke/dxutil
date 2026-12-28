@@ -4,7 +4,7 @@ use dioxus::core::Task;
 use dioxus::prelude::*;
 use dioxus_sdk_time::sleep;
 
-use super::{Align, Anchor, Floating, Side};
+use super::{Align, Anchor, Floating, FocusUse, Side};
 use crate::dom::use_node_ref;
 
 const DELAY: Duration = Duration::from_millis(450);
@@ -13,6 +13,9 @@ const GRACE: Duration = Duration::from_millis(160);
 
 /// A preview of what its content names, after a short rest of the pointer, or with Alt and the
 /// down key while something in it has the focus. Never on touch.
+///
+/// Its text can be marked: the card stays while somebody does that, and as long as text in it is
+/// marked. Then a press outside or Escape closes it.
 ///
 /// With the key the focus goes into the card, and Escape brings it back. `content` runs when
 /// the card opens, so it may start to load.
@@ -30,6 +33,7 @@ pub fn HoverCard(
     let mut by_key = use_signal(|| false);
     let mut waiting = use_hook(|| CopyValue::new(None::<Task>));
     let anchor = use_node_ref();
+    let card = use_node_ref();
     let turn = use_callback(move |next: Option<(bool, Duration)>| {
         let task = next.map(|(next, delay)| {
             spawn(async move {
@@ -57,8 +61,9 @@ pub fn HoverCard(
                 }
                 turn((!open()).then_some((true, DELAY)));
             },
-            onpointerleave: move |_| {
-                if open() && by_key() {
+            onpointerleave: move |event: PointerEvent| {
+                let in_use = by_key() || !event.held_buttons().is_empty() || card.has_marked_text();
+                if open() && in_use {
                     return;
                 }
                 turn(open().then_some((false, GRACE)));
@@ -77,7 +82,7 @@ pub fn HoverCard(
             if open() {
                 Floating {
                     anchor: Anchor::Node(anchor), label, side, align, width,
-                    keep_selection: !by_key(), sheet: false, scrim: false, on_close: close,
+                    focus: if by_key() { FocusUse::Take } else { FocusUse::Leave }, node: card, sheet: false, scrim: false, on_close: close,
                     div { class: "dxc-popover-body", {content.call(())} }
                 }
             }

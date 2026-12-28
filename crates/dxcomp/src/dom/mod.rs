@@ -168,6 +168,14 @@ impl NodeRef {
         overlay::set_focused(None, Some(self));
     }
 
+    /// Whether text in the element is marked. Only the browser tells, elsewhere it is `false`.
+    pub fn has_marked_text(self) -> bool {
+        #[cfg(all(feature = "web", target_arch = "wasm32"))]
+        return self.peek().is_some_and(|node| web::has_marked_text(&node));
+        #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+        false
+    }
+
     /// Scrolls what is around the element until it is in view.
     pub async fn scroll_into_view(self) {
         let Some(node) = self.peek() else { return };

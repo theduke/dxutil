@@ -8,6 +8,7 @@ use dioxus::prelude::*;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 use super::web;
 use super::{NodeRef, Rect};
+use crate::parts::FocusUse;
 
 /// Whether overlays are in the browser's top layer. Elsewhere they are fixed elements with a
 /// backdrop of their own, which takes the clicks outside.
@@ -98,8 +99,7 @@ pub(crate) struct OverlayEvents {
     pub(crate) on_move: Callback<()>,
     /// The element that opens and closes the overlay itself.
     pub(crate) opener: Option<NodeRef>,
-    /// Give the focus back in the end.
-    pub(crate) return_focus: bool,
+    pub(crate) focus: FocusUse,
 }
 
 /// Closes something that is not a part of this crate in the order of the overlays: while
@@ -255,17 +255,26 @@ impl Inner {
         }
     }
 
+    /// Whether it has taken the focus, so that it has to give it back.
+    fn returns_focus(&self) -> bool {
+        match self.events.focus {
+            FocusUse::Take => true,
+            FocusUse::Leave => self.focused.get(),
+            FocusUse::Keep => false,
+        }
+    }
+
     fn close(&self) {
         self.entry.take();
         #[cfg(all(feature = "web", target_arch = "wasm32"))]
         if let Some(page) = self.page.take()
-            && self.events.return_focus
+            && self.returns_focus()
         {
             page.release();
             self.focus.restore(page.layer());
         }
         #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
-        if self.events.return_focus && dioxus::core::Runtime::try_current().is_some() {
+        if self.returns_focus() && dioxus::core::Runtime::try_current().is_some() {
             let places = self.before.clone();
             // An overlay that opens in the same moment must find the focus where it will be.
             if let Some(place) = places.iter().find(|place| place.peek().is_some()) {

@@ -27,25 +27,34 @@ impl ButtonKind {
 /// What a button opens, for assistive technology.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Popup {
-    kind: &'static str,
+    /// `None` for what opens in the page itself.
+    kind: Option<&'static str>,
     open: bool,
 }
 
 impl Popup {
     pub const fn menu(open: bool) -> Self {
-        Self { kind: "menu", open }
+        Self {
+            kind: Some("menu"),
+            open,
+        }
+    }
+
+    /// Not a popup but a part of the page, such as the rows below a row.
+    pub const fn part(open: bool) -> Self {
+        Self { kind: None, open }
     }
 
     pub const fn dialog(open: bool) -> Self {
         Self {
-            kind: "dialog",
+            kind: Some("dialog"),
             open,
         }
     }
 
     pub const fn listbox(open: bool) -> Self {
         Self {
-            kind: "listbox",
+            kind: Some("listbox"),
             open,
         }
     }
@@ -239,7 +248,7 @@ fn Control(
                 "data-icon-only": icon_only.then_some("true"),
                 "data-wide": wide.then_some("true"),
                 "data-overlay": overlay.then_some("true"),
-                aria_haspopup: popup.map(|popup| popup.kind),
+                aria_haspopup: popup.and_then(|popup| popup.kind),
                 aria_expanded: popup.map(|popup| popup.open.to_string()),
                 onmounted,
                 onpointerenter,

@@ -114,6 +114,8 @@
     & > .dxc-text { width: 5ch; text-align: center; }
   }
   .dxc-step { display: inline-flex; }
+  /* The reason stands below the field and is as wide as it needs to be. */
+  .dxc-number { display: inline-grid; gap: 4px; justify-items: start; min-width: 0; max-width: 100%; vertical-align: middle; }
   .dxc-input-unit { flex: none; color: var(--dx-text-muted); }
   .dxc-input-end { display: inline-flex; align-items: center; gap: 2px; margin-inline-end: -7px; cursor: default; }
 

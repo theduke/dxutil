@@ -11,7 +11,7 @@ use dxutil::time::now_ms;
 
 use super::super::drop_zone::Files;
 use super::super::link::{follow, go, href};
-use super::super::{Align, Anchor, Floating, IconSlot, Side, TabEnd};
+use super::super::{Align, Anchor, Floating, FocusUse, IconSlot, Side, TabEnd};
 use super::model::{Active, Check, MenuAction, MenuItem, Submenu, entry_keys, step, type_ahead};
 use crate::dom::{self, Axis, NodeRef, use_node_ref};
 
@@ -443,7 +443,7 @@ pub(super) fn Level(
             id: menu_id.clone(),
             node: panel,
             // A nested level leaves the focus on the first one, which gets all keys.
-            keep_selection: keep_selection || nested,
+            focus: if keep_selection || nested { FocusUse::Keep } else { FocusUse::Take },
             sheet: !keep_selection,
             tab_end: TabEnd::Close,
             active: active_id,

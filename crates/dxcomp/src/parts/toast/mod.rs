@@ -10,7 +10,7 @@ mod queue;
 
 pub use queue::{Toast, ToastId, ToastTime};
 
-use super::{Button, Count, Icon, IconButton, IconSlot, Look, Size, Tone};
+use super::{Button, Count, FocusUse, Icon, IconButton, IconSlot, Look, Size, Tone};
 use crate::dom::{self, OverlayEvents, use_overlay};
 use queue::{Entry, Queue};
 
@@ -147,7 +147,7 @@ fn List(toasts: Toasts) -> Element {
         modal: false,
         on_move: use_callback(|()| {}),
         opener: None,
-        return_focus: false,
+        focus: FocusUse::Keep,
     });
     let shown = overlay.clone();
     // Its button is about to go, so the focus must go first.

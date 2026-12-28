@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::{Align, Anchor, Floating, Side, TabEnd};
+use super::{Align, Anchor, Floating, FocusUse, Side, TabEnd};
 use crate::dom::use_node_ref;
 
 /// Free content next to its trigger, such as filters or details.
@@ -37,7 +37,8 @@ pub fn Popover(
         if open() {
             Floating {
                 anchor: Anchor::Node(anchor),
-                label: label.clone(), side, align, width, keep_selection,
+                label: label.clone(), side, align, width,
+                focus: if keep_selection { FocusUse::Keep } else { FocusUse::Take },
                 sheet: !keep_selection,
                 tab_end: if modal { TabEnd::Around } else { TabEnd::Close },
                 on_close: close,

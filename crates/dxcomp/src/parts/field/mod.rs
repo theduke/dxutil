@@ -109,16 +109,23 @@ pub fn Field(
             }
             div { class: "dxc-field-body",
                 {children}
-                // Always there, so that a new error is announced.
-                div { class: "dxc-field-error", id: error_id, aria_live: "polite",
-                    if let Some(error) = error {
-                        IconSlot { icon: Icon(|| rsx! { CircleAlert {} }) }
-                        span { "{error}" }
-                    }
-                }
+                Problem { id: error_id, text: error }
                 if let Some(hint) = hint {
                     div { class: "dxc-field-hint", id: hint_id, "{hint}" }
                 }
+            }
+        }
+    }
+}
+
+/// What is wrong with a value. It is always there, so that a new text is announced.
+#[component]
+fn Problem(id: String, text: Option<String>) -> Element {
+    rsx! {
+        div { class: "dxc-field-error", id, aria_live: "polite",
+            if let Some(text) = text {
+                IconSlot { icon: Icon(|| rsx! { CircleAlert {} }) }
+                span { "{text}" }
             }
         }
     }

@@ -11,7 +11,8 @@ pub use model::{PickOption, PickSection};
 
 use super::field::{RawField, Wiring, attr, use_wiring};
 use super::{
-    Align, Anchor, Button, Floating, Icon, IconButton, IconSlot, Look, Popup, Side, Size, TabEnd,
+    Align, Anchor, Button, Floating, FocusUse, Icon, IconButton, IconSlot, Look, Popup, Side, Size,
+    TabEnd,
 };
 use crate::dom::{NodeRef, use_node_ref};
 use list::{Rows, use_line};
@@ -534,7 +535,7 @@ pub fn SuggestInput(
         if shown {
             Floating {
                 anchor: Anchor::Node(frame), label: name.clone(), role: "presentation", gap: 4.0, fit_anchor: true,
-                keep_selection: true, sheet: false, on_close: close,
+                focus: FocusUse::Keep, sheet: false, on_close: close,
                 div { class: "dxc-picks",
                     div { class: "dxc-picks-body",
                         Rows { state, label: name, list_id, selected, multiple: false, on_line, loading, error, on_retry }

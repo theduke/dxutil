@@ -1,7 +1,7 @@
 //! The surface under dialog and sheet.
 use dioxus::prelude::*;
 
-use super::super::toast::ToastHost;
+use super::super::{FocusUse, toast::ToastHost};
 use crate::dom::{self, NodeRef, OverlayEvents, use_node_ref, use_overlay};
 
 /// Where the surface is. On a phone all of them are at the bottom.
@@ -89,7 +89,10 @@ pub(super) fn Frame(
         modal,
         on_move: update,
         opener: None,
-        return_focus: !keep_selection,
+        focus: match keep_selection {
+            true => FocusUse::Keep,
+            false => FocusUse::Take,
+        },
     });
     let shown = overlay.clone();
     let noting = overlay.clone();

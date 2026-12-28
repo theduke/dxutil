@@ -6,8 +6,8 @@ use dioxus_icons::lucide::{
 };
 use dxcomp::dom::use_node_ref;
 use dxcomp::parts::{
-    Align, Anchor, Badge, Button, ContextMenu, Floating, Icon, IconButton, Look, Menu, MenuAction,
-    MenuButton, MenuItem, Popover, Popup, Side, Size, Submenu, Tooltip, use_menu_keys,
+    Align, Anchor, Badge, Button, ContextMenu, Floating, FocusUse, Icon, IconButton, Look, Menu,
+    MenuAction, MenuButton, MenuItem, Popover, Popup, Side, Size, Submenu, Tooltip, use_menu_keys,
 };
 
 use super::core::{Block, Ground};
@@ -145,7 +145,7 @@ fn Selection() -> Element {
         if open() {
             Floating {
                 anchor: Anchor::Caret, side: Side::Above, align: Align::Center, label: "Format", role: "toolbar",
-                keep_selection: true, sheet: false, on_close: move |()| open.set(false),
+                focus: FocusUse::Keep, sheet: false, on_close: move |()| open.set(false),
                 div { class: "core-bar",
                     IconButton { label: "Bold", icon: BOLD, size: Size::Small, onclick: move |_| used.set("Bold") }
                     IconButton { label: "Italic", icon: ITALIC, size: Size::Small, onclick: move |_| used.set("Italic") }

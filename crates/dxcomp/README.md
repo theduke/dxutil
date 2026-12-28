@@ -102,7 +102,9 @@ fn NoteMenu() -> Element {
 ```
 
 `Floating` is the surface under them, for one with a content of its own; `place` is only the
-arithmetic. With `keep_selection` an overlay leaves focus, caret and marked text alone: an
+arithmetic. Its `focus` says whether it takes the focus: a card that the pointer has opened takes
+it only for a press, so that its text can be marked. With `keep_selection` (there
+`FocusUse::Keep`) an overlay leaves focus, caret and marked text alone: an
 editor opens a `Menu` at `Anchor::Caret` and gives its keys to `MenuKeys::handle`.
 
 In the browser overlays are in the top layer. Other renderers use fixed elements, so there an

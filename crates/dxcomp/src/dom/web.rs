@@ -158,6 +158,14 @@ pub(super) fn on_escape(
     EventListener::new(&document, "keydown", true, handler).ok()
 }
 
+pub(super) fn has_marked_text(node: &MountedData) -> bool {
+    let marked = web_sys::window().and_then(|window| window.get_selection().ok().flatten());
+    let (Some(marked), Some(element)) = (marked, node.downcast::<Element>()) else {
+        return false;
+    };
+    !marked.is_collapsed() && element.contains(marked.anchor_node().as_ref())
+}
+
 pub(super) fn caret() -> Option<Rect> {
     let selection = web_sys::window()?.get_selection().ok()??;
     if selection.range_count() == 0 {

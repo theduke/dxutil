@@ -133,7 +133,7 @@ pub const STORIES: &[Story] = &[
         title: "Hover card",
         description: "A preview of what a link leads to.",
         instructions: "Rest the pointer on the name. With the keyboard, press Alt and the down key, then Escape.",
-        notes: "The content is built when the card opens. Touch never opens it.",
+        notes: "The content is built when the card opens. Its text can be marked and copied. Touch never opens it.",
     },
     Story {
         id: "core-popover",

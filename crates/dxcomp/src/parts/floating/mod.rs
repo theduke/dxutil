@@ -42,6 +42,20 @@ pub enum TabEnd {
     Around,
 }
 
+/// What an overlay does with the focus of the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FocusUse {
+    /// Takes it, and gives it back in the end.
+    #[default]
+    Take,
+    /// Takes it only when somebody presses in it, for example to mark text. For what the pointer
+    /// has opened to be read.
+    Leave,
+    /// Leaves the focus, the caret and the marked text of the page where they are, also when the
+    /// pointer presses something in it. Whoever has the focus forwards the keys.
+    Keep,
+}
+
 /// A surface next to an anchor, above everything else, as long as it is drawn.
 ///
 /// It is written where it belongs and sees the contexts of that place. Clicks and plain keys
@@ -67,10 +81,7 @@ pub fn Floating(
     /// At least as wide as the anchor.
     #[props(default)]
     fit_anchor: bool,
-    /// Leaves the focus, the caret and the marked text where they are, also when the pointer
-    /// presses something in it. Whoever has the focus forwards the keys.
-    #[props(default)]
-    keep_selection: bool,
+    #[props(default)] focus: FocusUse,
     #[props(default)] tab_end: TabEnd,
     #[props(default = true)] sheet: bool,
     /// Catches a press outside where the page cannot be asked. Off for what only the pointer
@@ -104,14 +115,14 @@ pub fn Floating(
             Anchor::Node(node) => Some(node),
             Anchor::Rect(_) | Anchor::Caret => None,
         },
-        return_focus: !keep_selection,
+        focus,
     });
 
     // A layer can take the focus once it is shown, which `layer` tells.
     let shown = overlay.clone();
     let noting = overlay.clone();
     use_effect(move || {
-        if !keep_selection && layer.is_mounted() && panel.is_mounted() {
+        if focus == FocusUse::Take && layer.is_mounted() && panel.is_mounted() {
             let shown = shown.clone();
             spawn(async move { shown.take_focus(panel).await });
         }
@@ -132,11 +143,11 @@ pub fn Floating(
         }
     };
     let keep = move |event: MouseEvent| {
-        if keep_selection {
+        if focus == FocusUse::Keep {
             event.prevent_default();
         }
     };
-    let sentinel = (!keep_selection).then_some(());
+    let sentinel = (focus == FocusUse::Take).then_some(());
     let anchor_width = placement().filter(|_| fit_anchor).map(|(_, width)| width);
     rsx! {
         div {
@@ -227,7 +238,7 @@ pub(crate) fn FloatingText(
         modal: false,
         on_move: update,
         opener: None,
-        return_focus: false,
+        focus: FocusUse::Keep,
     });
     rsx! {
         div {

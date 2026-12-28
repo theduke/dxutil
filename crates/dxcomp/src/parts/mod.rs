@@ -46,7 +46,7 @@ pub use field::{
     Autofill, Checkbox, Choice, Field, Input, InputKind, NumberInput, PasswordInput, RadioGroup,
     Stepper, Switch, TextArea, TimeInput, TypedValue, use_typed_value,
 };
-pub use floating::{Align, Anchor, Floating, Placement, Side, TabEnd, place};
+pub use floating::{Align, Anchor, Floating, FocusUse, Placement, Side, TabEnd, place};
 pub use hover_card::HoverCard;
 pub use menu::*;
 pub use pager::Pager;
