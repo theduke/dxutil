@@ -1,5 +1,6 @@
 /* What only the editor has: the text surface, handles in the gutter, selection, drop line, menus. */
-.dxeditor--blocks { width: 100%; max-width: none; border: 0; border-radius: 0; background: none; --e-row: 30px; --e-pop-shadow: var(--dx-shadow-3, 0 1px 2px rgb(20 18 15 / 6%), 0 12px 32px rgb(20 18 15 / 14%)); }
+/* It covers the free room too: on the way from a wide block to its handles the pointer must not leave it. */
+.dxeditor--blocks { box-sizing: border-box; width: auto; max-width: none; margin-inline: calc(-1 * var(--dx-before)) calc(-1 * var(--dx-after)); padding-inline: var(--dx-before) var(--dx-after); border: 0; border-radius: 0; background: none; --e-row: 30px; --e-pop-shadow: var(--dx-shadow-3, 0 1px 2px rgb(20 18 15 / 6%), 0 12px 32px rgb(20 18 15 / 14%)); }
 .dxeditor.dxeditor--blocks[data-engine] .dxeditor__document { min-height: 0; padding: 0; background: none; }
 .dxeditor--blocks .dxeditor-engine__content { min-height: 0; line-height: inherit; }
 .dxeditor--blocks .dxeditor-engine__content > * { margin: 0; }
