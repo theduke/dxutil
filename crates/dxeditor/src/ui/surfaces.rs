@@ -5,7 +5,7 @@ use crate::engine::{
     ui_state::Rect,
 };
 use crate::styles::{self, Style};
-use crate::{AttributeMap, ComponentMark, EditorCatalog, EngineEvent};
+use crate::{AttributeMap, ComponentMark, DismissLayer, EditorCatalog, EngineEvent};
 use dioxus::prelude::*;
 use std::{
     rc::Rc,
@@ -286,20 +286,36 @@ fn leave_group(target: &web_sys::Element) -> bool {
     }
     true
 }
+/// One step out of a menu: out of the open group that `target` is in, else out of the menu.
+fn leave_menu(target: Option<&web_sys::Element>, handle: &EngineHandle) {
+    if !target.is_some_and(leave_group) {
+        handle.close();
+    }
+}
+fn focused() -> Option<web_sys::Element> {
+    web_sys::window()?.document()?.active_element()
+}
+/// Gives a surface its place in the host's order of Escape while it is open. The surfaces inside
+/// of it come after it, so they get the key first.
+fn use_dismiss(open: impl Into<ReadSignal<bool>>, dismiss: impl FnMut() + 'static) {
+    let layer = use_hook(try_consume_context::<DismissLayer>);
+    let mut dismiss = dismiss;
+    let dismiss = use_callback(move |()| dismiss());
+    if let Some(DismissLayer(use_layer)) = layer {
+        use_layer(open.into(), dismiss);
+    }
+}
 fn menu_keys(event: KeyboardEvent, handle: EngineHandle) {
     let key = event.key().to_string();
     use dioxus::web::WebEventExt;
     if key == "Escape" {
         event.prevent_default();
         event.stop_propagation();
-        let in_group = event
+        let target = event
             .data()
             .try_as_web_event()
-            .and_then(|web| web.target()?.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|target| leave_group(&target));
-        if !in_group {
-            handle.close();
-        }
+            .and_then(|web| web.target()?.dyn_into::<web_sys::Element>().ok());
+        leave_menu(target.as_ref(), &handle);
         return;
     }
     if !matches!(
@@ -515,6 +531,20 @@ pub fn EditorSurfaces(
     handle: EngineHandle,
     catalog: EditorCatalog,
 ) -> Element {
+    let open = use_memo(move || {
+        let ui = state.read();
+        ui.open_menu.is_some() || ui.suggestion.is_some()
+    });
+    use_dismiss(open, {
+        let handle = handle.clone();
+        move || match state.peek().open_menu.is_some() {
+            true => leave_menu(focused().as_ref(), &handle),
+            false => {
+                handle.run(Command::DismissSuggestion);
+                handle.run(Command::Focus);
+            }
+        }
+    });
     let ui = state();
     if ui.composing {
         return rsx! {};

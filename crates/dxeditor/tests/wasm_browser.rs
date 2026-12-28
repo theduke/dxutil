@@ -1758,3 +1758,55 @@ fn a_text_that_is_only_read_gives_wide_blocks_the_free_room() {
     }
     page.remove();
 }
+
+#[wasm_bindgen_test]
+async fn an_open_menu_takes_its_turn_in_the_order_of_the_host() {
+    use dioxus::prelude::*;
+    use dxeditor::{
+        DismissLayer,
+        engine::EditorUiState,
+        ui::{EditorSurfaces, EngineHandle},
+    };
+    thread_local! {
+        static STATE: RefCell<Option<EditorUiState>> = const { RefCell::new(None) };
+        static LAYER: RefCell<Option<(ReadSignal<bool>, Callback<()>)>> = const { RefCell::new(None) };
+        static RUN: RefCell<Vec<Command>> = const { RefCell::new(Vec::new()) };
+    }
+    fn use_layer(open: ReadSignal<bool>, dismiss: Callback<()>) {
+        LAYER.set(Some((open, dismiss)));
+    }
+    fn app() -> Element {
+        use_context_provider(|| DismissLayer(use_layer));
+        let state = use_signal(|| STATE.take().unwrap());
+        let handle = use_hook(|| {
+            EngineHandle::new(Rc::new(|command| {
+                RUN.with_borrow_mut(|run| run.push(command));
+            }))
+        });
+        rsx! { EditorSurfaces { state, handle, catalog: EditorCatalog::block_document() } }
+    }
+    for (menu, open) in [(Some("link"), true), (None, false)] {
+        let fixture = Fixture::new(vec![paragraph("text")]);
+        if let Some(menu) = menu {
+            DomHost::run(&fixture.host, Command::OpenMenu(menu.into()));
+        }
+        STATE.set(Some(fixture.engine().borrow().ui_state()));
+        let mut dom = VirtualDom::new(app);
+        dom.rebuild_in_place();
+        let (is_open, dismiss) = LAYER.take().unwrap();
+        dom.in_runtime(|| {
+            assert_eq!(is_open(), open, "{menu:?}");
+            if open {
+                dismiss.call(());
+            }
+        });
+        assert_eq!(
+            RUN.take(),
+            if open {
+                vec![Command::CloseMenu]
+            } else {
+                vec![]
+            }
+        );
+    }
+}

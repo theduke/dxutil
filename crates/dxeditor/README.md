@@ -31,6 +31,10 @@ fn App() -> Element {
 Editor components include their styles. A host with cascade layers provides
 the context `dxeditor::StyleLayer("name")`, and they go into that layer.
 
+A host in which Escape closes what opened last, such as a dialog around an editor, provides
+the context `dxeditor::DismissLayer(hook)` with its own hook. The menus of the editor then take
+part in that order, so that Escape closes a menu and not the dialog.
+
 Buttons that stand outside of the editor, such as in the foot of a dialog, format
 its text through a `FormatBar`: `use_format_bar()` in a component around both.
 

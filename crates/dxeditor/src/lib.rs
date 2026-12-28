@@ -15,6 +15,7 @@ pub mod codec;
 pub mod component;
 pub mod component_editor;
 pub mod component_spec;
+mod dismiss;
 pub mod document;
 pub mod document_v2;
 pub mod engine;
@@ -51,6 +52,7 @@ pub use component_spec::{
     is_browser_url, is_safe_media_url, is_safe_url, is_safe_url_for_role, normalize_link_url,
     register_standard_component_specs, validate_component_document,
 };
+pub use dismiss::DismissLayer;
 pub use document::{
     BlockNode, EditorDocument, InlineNode, Mark, NodeContent, NodeId, TableCell, TableNode,
     TableRow,
@@ -74,9 +76,9 @@ pub use format::{
     FormatId, FormatSourceState, LegacyV1DocumentFormat, PlainTextDocumentFormat, SourceRange,
     TYPED_DOCUMENT_JSON_SCHEMA, TypedDocumentCodec, register_standard_document_formats,
 };
+pub use format_bar::{FormatBar, TextFormat, use_format_bar};
 #[cfg(feature = "markdown")]
 pub use markdown_v2::MarkdownDocumentFormat;
-pub use format_bar::{FormatBar, TextFormat, use_format_bar};
 pub use migrate::{
     MigrationError, MigrationOptions, migrate_v1_to_v2, migrate_v1_to_v2_with, migrate_v2_to_v1,
 };

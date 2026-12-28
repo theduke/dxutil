@@ -81,7 +81,14 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
         });
     };
     let keys = handle.clone();
-    let escape_focus = handle.clone();
+    let mut leave = {
+        let handle = handle.clone();
+        move || {
+            open.set(None);
+            handle.run(Command::Focus);
+        }
+    };
+    use_dismiss(use_memo(move || open().is_some()), leave.clone());
     let menu_attrs = (
         if upward { "top" } else { "bottom" },
         format!("max-height:{menu_height}px"),
@@ -98,8 +105,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
                 if open().is_some() && event.key() == Key::Escape {
                     event.prevent_default();
                     event.stop_propagation();
-                    open.set(None);
-                    escape_focus.run(Command::Focus);
+                    leave();
                 } else {
                     menu_keys(event, keys.clone());
                 }
