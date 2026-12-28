@@ -110,7 +110,8 @@
     }
     [data-force="hover"] > & { background: var(--b-over); color: var(--b-over-text, var(--b-text)); }
     &:active, [data-force="active"] > & { background: var(--b-down); color: var(--b-over-text, var(--b-text)); }
-    &:focus-visible, [data-force="focus"] > & { outline: 2px solid var(--dx-accent); outline-offset: 2px; }
+    /* The ring takes the place of the line: both together look like two frames. */
+    &:focus-visible, [data-force="focus"] > & { outline: 2px solid var(--dx-accent); outline-offset: 2px; box-shadow: none; }
 
     &:is(:disabled, [aria-disabled="true"]) {
       cursor: not-allowed;
