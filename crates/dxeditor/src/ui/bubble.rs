@@ -20,16 +20,12 @@ const DROPDOWN_HEIGHT: f64 = 380.;
 #[component]
 pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCatalog) -> Element {
     let mut open = use_signal(|| None::<BubbleMenu>);
-    let (placement, placed) = place_surface(&ui, ui.geometry.selection, BUBBLE, Side::Top);
+    let geometry = &ui.geometry;
+    let (placement, placed) = place_surface(geometry, geometry.selection, BUBBLE, Side::Top);
     // Open dropdowns towards whichever side of the toolbar has more room.
-    let viewport = ui.geometry.viewport;
-    let scale = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
-    };
-    let above = (placed.y - viewport.y) * scale;
-    let below = (viewport.y + viewport.height - placed.y) * scale - BUBBLE.height;
+    let window = geometry.window;
+    let above = placed.y - window.y;
+    let below = window.y + window.height - placed.y - BUBBLE.height;
     let upward = if placed.side == Side::Top {
         above >= 100. || above > below
     } else {
@@ -43,6 +39,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
             && (profile.allows_mark(kind)
                 || !matches!(kind, "text_color" | "highlight" | "underline"))
     };
+    let creates = ui.creates_entities && has("entity_embed");
     let marks = [
         ("bold", "Bold", "Control+B"),
         ("italic", "Italic", "Control+I"),
@@ -99,7 +96,8 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
             role: "toolbar",
             aria_label: "Text formatting",
             style: "{placement}",
-            onmounted: init_roving,
+            popover: "manual",
+            onmounted: init_toolbar,
             onfocusin: roving_focus,
             onkeydown: move |event| {
                 if open().is_some() && event.key() == Key::Escape {
@@ -203,7 +201,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
                     }
                 }
             }
-            if has("link") || has("entity_link") || has("entity_embed") {
+            if has("link") || has("entity_link") || creates {
                 span { role: "separator", class: "dxeditor-bubble__separator" }
             }
             if has("link") {
@@ -218,7 +216,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
                     },
                 }
             }
-            if has("entity_link") || has("entity_embed") {
+            if has("entity_link") || creates {
                 span { class: "dxeditor-bubble__group",
                     IconButton {
                         label: "More",
@@ -248,7 +246,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
                                     },
                                 }
                             }
-                            if has("entity_embed") {
+                            if creates {
                                 MenuRow {
                                     label: "Create from selection…",
                                     icon: "create_entity",
@@ -328,6 +326,8 @@ pub(super) fn LinkPopover(ui: EditorUiState, handle: EngineHandle) -> Element {
             role: "dialog",
             aria_label: "Edit link",
             style: "{placement}",
+            popover: "manual",
+            onmounted: raised,
             onkeydown: move |event| {
                 if event.key() == Key::Enter {
                     event.prevent_default();
@@ -416,7 +416,8 @@ pub(super) fn LinkPreview(ui: EditorUiState, handle: EngineHandle) -> Element {
             role: "toolbar",
             aria_label: "Link",
             style: "{placement}",
-            onmounted: init_roving,
+            popover: "manual",
+            onmounted: init_toolbar,
             onfocusin: roving_focus,
             onkeydown: move |event| menu_keys(event, keys.clone()),
             span { class: "dxeditor-link-preview__url", title: "{href}", "{href}" }
@@ -489,6 +490,8 @@ pub(super) fn BookmarkPopover(ui: EditorUiState, handle: EngineHandle) -> Elemen
             role: "dialog",
             aria_label: "Insert web bookmark",
             style: "{placement}",
+            popover: "manual",
+            onmounted: raised,
             onkeydown: move |event| {
                 if event.key() == Key::Enter {
                     event.prevent_default();

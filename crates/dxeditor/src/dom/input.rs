@@ -1055,7 +1055,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
     })?;
     for name in ["resize", "scroll"] {
         DomHost::listen(host, window.as_ref(), name, true, |host, _| {
-            if host.borrow().engine.borrow().ui_state().focused {
+            if floats(host) {
                 DomHost::publish(host, vec![]);
             }
         })?;
@@ -1063,7 +1063,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
     if let Some(v) = window.visual_viewport() {
         for name in ["resize", "scroll"] {
             DomHost::listen(host, v.as_ref(), name, false, |host, _| {
-                if host.borrow().engine.borrow().ui_state().focused {
+                if floats(host) {
                     DomHost::publish(host, vec![]);
                 }
             })?;
@@ -1082,6 +1082,13 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         })?;
     }
     Ok(())
+}
+
+/// Whether something may float beside the text, which has to go with it.
+fn floats(host: &Host) -> bool {
+    let host = host.borrow();
+    let engine = host.engine.borrow();
+    engine.focused || engine.entity_preview.is_some()
 }
 
 /// Whether an element is the empty space of a container or part, rather than a

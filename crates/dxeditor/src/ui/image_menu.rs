@@ -21,19 +21,11 @@ pub(super) fn ImageMenu(ui: EditorUiState, handle: EngineHandle) -> Element {
     // The toolbar floats just above the image, aligned with it and kept
     // within the column; without room above it in the viewport it sits on the
     // image's top edge instead.
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.
-    };
-    let sy = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
-    };
-    let column = ui.geometry.block.unwrap_or_default();
-    let picture = ui.geometry.block_line.unwrap_or(column);
-    let width = (TOOLBAR_WIDTH / sx).min(column.width.max(0.));
+    let geometry = &ui.geometry;
+    let column = geometry.block.unwrap_or_default();
+    let picture = geometry.in_window(geometry.block_line.unwrap_or(column));
+    let column = geometry.in_window(column);
+    let width = TOOLBAR_WIDTH.min(column.width.max(0.));
     let alignment_key = image
         .attrs
         .get("alignment")
@@ -45,17 +37,17 @@ pub(super) fn ImageMenu(ui: EditorUiState, handle: EngineHandle) -> Element {
         _ => picture.x,
     };
     let left = preferred.min(column.x + column.width - width).max(column.x);
-    let room_above = (picture.y - ui.geometry.viewport.y) * sy;
-    let (top, lift) = if room_above >= TOOLBAR_HEIGHT + 16. {
-        (picture.y - 6. / sy, " translateY(-100%)")
+    let start = geometry.screen.y;
+    let lift = picture.y - start >= TOOLBAR_HEIGHT + 16.;
+    let top = if lift {
+        picture.y - 6.
     } else {
-        (picture.y + 8. / sy, "")
+        (picture.y + 8.).max(start + 8.)
     };
     let placement = format!(
-        "position:absolute;left:{left}px;top:{top}px;max-width:{}px;z-index:10;pointer-events:auto;transform:scale({},{}){lift};transform-origin:top left",
-        column.width * sx,
-        1. / sx,
-        1. / sy
+        "{}max-width:{}px;",
+        surface_style(geometry, column, (left, top), lift),
+        column.width
     );
     let keys = handle.clone();
     let alt_handle = handle.clone();
@@ -110,7 +102,8 @@ pub(super) fn ImageMenu(ui: EditorUiState, handle: EngineHandle) -> Element {
             role: "toolbar",
             aria_label: "Image controls",
             style: "{placement}",
-            onmounted: init_roving,
+            popover: "manual",
+            onmounted: init_toolbar,
             onfocusin: roving_focus,
             onkeydown: move |event| menu_keys(event, keys.clone()),
             if !notes {
@@ -286,7 +279,7 @@ pub(super) fn ImageUrlPopover(ui: EditorUiState, handle: EngineHandle) -> Elemen
         },
         Side::Bottom,
     );
-    rsx! {div{class:"dxeditor-engine__surface dxeditor-image-menu",role:"dialog",aria_label:"Image properties",style:"{placement}",onkeydown:move|event|{if event.key().to_string()=="Enter"{event.prevent_default();apply_url(&submit,enter_uid.clone(),url(),alt(),title(),&mut error);}else{menu_keys(event,keys.clone());}},
+    rsx! {div{class:"dxeditor-engine__surface dxeditor-image-menu",role:"dialog",aria_label:"Image properties",style:"{placement}",popover:"manual",onmounted:raised,onkeydown:move|event|{if event.key().to_string()=="Enter"{event.prevent_default();apply_url(&submit,enter_uid.clone(),url(),alt(),title(),&mut error);}else{menu_keys(event,keys.clone());}},
         label{"Image URL" input{r#type:"url",aria_label:"Image URL",autofocus:true,onmounted:focus_input,value:"{url}",oninput:move|event|url.set(event.value())}}
         label{"Alt text" input{r#type:"text",aria_label:"Image alt text",value:"{alt}",oninput:move|event|alt.set(event.value())}}
         label{"Title" input{r#type:"text",aria_label:"Image title",value:"{title}",oninput:move|event|title.set(event.value())}}

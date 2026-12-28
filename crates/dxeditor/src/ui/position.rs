@@ -6,6 +6,16 @@ pub struct Rect {
     pub width: f64,
     pub height: f64,
 }
+impl From<crate::engine::ui_state::Rect> for Rect {
+    fn from(rect: crate::engine::ui_state::Rect) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Size {
     pub width: f64,
@@ -25,6 +35,9 @@ pub struct Placement {
     pub side: Side,
     pub max_height: f64,
 }
+/// A surface rather covers a part of its anchor than being lower than this.
+const LEAST_ROOM: f64 = 160.;
+
 pub fn place(anchor: Rect, size: Size, viewport: Rect, preferred: Side, offset: f64) -> Placement {
     let padding = 8.0;
     let left = viewport.x + padding;
@@ -48,10 +61,12 @@ pub fn place(anchor: Rect, size: Size, viewport: Rect, preferred: Side, offset: 
         Side::Left => (anchor.x - size.width - offset, anchor.y),
         Side::Right => (anchor.x + anchor.width + offset, anchor.y),
     };
+    let whole = (bottom - top).max(0.0);
+    let least = size.height.min(LEAST_ROOM).min(whole);
     let max_height = match side {
-        Side::Top => above,
-        Side::Bottom => below,
-        _ => (bottom - top).max(0.0),
+        Side::Top => above.max(least),
+        Side::Bottom => below.max(least),
+        _ => whole,
     };
     Placement {
         x: x.clamp(left, (right - size.width).max(left)),

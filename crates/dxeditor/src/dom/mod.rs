@@ -84,6 +84,9 @@ pub struct DomHost {
     frame: Option<i32>,
     scroll_selection: bool,
     last_geometry: crate::engine::ui_state::Geometry,
+    /// Where the editor lay in the window when it was measured.
+    last_place: crate::engine::ui_state::Rect,
+    follow_frame: Option<i32>,
     /// The selection whose decorations (`data-selected`) the DOM currently shows.
     decorated: Option<crate::engine::EditorSelection>,
     /// The block holding the text caret, marked `data-caret`.
@@ -203,6 +206,8 @@ impl DomHost {
             frame: None,
             scroll_selection: false,
             last_geometry: crate::engine::ui_state::Geometry::default(),
+            last_place: crate::engine::ui_state::Rect::default(),
+            follow_frame: None,
             decorated: None,
             caret_block: None,
         }));
@@ -501,13 +506,46 @@ impl DomHost {
                         .map(|_| *cell)
                 });
                 h.last_geometry = geometry.clone();
+                h.last_place = geometry::place(&h.root);
                 state.geometry = geometry;
                 (h.callback.clone(), state)
             };
             callback(vec![EngineOutput::UiState(state)]);
+            Self::follow(&host);
         });
         if let Some(window) = web_sys::window() {
             h.frame = window
+                .request_animation_frame(callback.unchecked_ref())
+                .ok();
+        }
+    }
+    /// What floats beside the text has its place in the window. A map moves and scales its ideas
+    /// without an event of scrolling, so while one writes in an idea, each frame looks for that.
+    fn follow(host: &Host) {
+        let mut h = host.borrow_mut();
+        let follows = h.engine.borrow().profile() == crate::engine::Profile::GraphNode
+            && h.engine.borrow().focused;
+        if h.destroyed || h.follow_frame.is_some() || !follows {
+            return;
+        }
+        let weak = Rc::downgrade(host);
+        let callback = Closure::once_into_js(move || {
+            let Some(host) = weak.upgrade() else { return };
+            let moved = {
+                let Ok(mut h) = host.try_borrow_mut() else {
+                    return;
+                };
+                h.follow_frame = None;
+                !h.destroyed && geometry::place(&h.root) != h.last_place
+            };
+            if moved {
+                Self::schedule_geometry(&host);
+            } else {
+                Self::follow(&host);
+            }
+        });
+        if let Some(window) = web_sys::window() {
+            h.follow_frame = window
                 .request_animation_frame(callback.unchecked_ref())
                 .ok();
         }
@@ -740,7 +778,10 @@ impl DomHost {
             return;
         }
         self.destroyed = true;
-        if let Some(id) = self.frame.take() {
+        for id in [self.frame.take(), self.follow_frame.take()]
+            .into_iter()
+            .flatten()
+        {
             if let Some(window) = web_sys::window() {
                 let _ = window.cancel_animation_frame(id);
             }

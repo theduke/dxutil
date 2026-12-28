@@ -35,16 +35,7 @@ pub(super) fn BlockControls(
     let Some(line) = ui.geometry.block_line.or(ui.geometry.block) else {
         return rsx! {};
     };
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.
-    };
-    let sy = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
-    };
+    let (sx, sy) = ui.geometry.scale();
     // The controls size themselves: their right edge sits a small gap before
     // the text and they centre on its first line, whatever their hit target.
     let placement = format!(
@@ -84,11 +75,7 @@ pub(super) fn BlockMenu(
     let Some(uid) = ui.selection.uid.clone() else {
         return rsx! {};
     };
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.0
-    };
+    let (sx, _) = ui.geometry.scale();
     let anchor = ui
         .geometry
         .block_line
@@ -124,13 +111,15 @@ pub(super) fn BlockMenu(
     };
     rsx! {
         div {
-            class: if docks(&ui) { "dxeditor-engine__surface dxeditor-engine__block-menu dxeditor-sheet" } else { "dxeditor-engine__surface dxeditor-engine__block-menu" },
+            class: "dxeditor-engine__surface dxeditor-engine__block-menu dxeditor-sheet",
             role: "menu",
             aria_label: "Block actions",
             style: "{placement}",
+            popover: "manual",
             onmounted: {
                 let uid = uid.clone();
                 move |event: MountedEvent| {
+                    raise(&event);
                     keep_in_view(&event, Some(&uid));
                     mount_menu(event);
                 }
@@ -181,17 +170,20 @@ pub(super) fn BlockMenu(
                 MenuSeparator {}
             }
             MenuRow { label: "Duplicate", icon: "duplicate", onclick: run(Command::Duplicate) }
-            if many <= 1 {
-            MenuRow { label: "Copy link to block", icon: "link", onclick: run(Command::Request(EngineEvent::CopyBlockLink { uid: uid.clone() })) }
+            // Only a document has an address, and blocks that others can take.
+            if ui.profile == crate::engine::Profile::BlockDocument {
+                if many <= 1 {
+                    MenuRow { label: "Copy link to block", icon: "link", onclick: run(Command::Request(EngineEvent::CopyBlockLink { uid: uid.clone() })) }
+                }
+                MenuRow { label: "Move to document…", icon: "move_to", onclick: {
+                    let handle = handle.clone();
+                    let uids = if many > 1 { ui.selection.blocks.clone() } else { vec![uid.clone()] };
+                    move |_| handle.run(Command::Request(EngineEvent::MoveToRequest { uids: uids.clone() }))
+                } }
             }
-            MenuRow { label: "Move to document…", icon: "move_to", onclick: {
-                let handle = handle.clone();
-                let uids = if many > 1 { ui.selection.blocks.clone() } else { vec![uid.clone()] };
-                move |_| handle.run(Command::Request(EngineEvent::MoveToRequest { uids: uids.clone() }))
-            } }
             MenuRow { label: "Move up", icon: "arrow_up", shortcut: "Control+Shift+ArrowUp", onclick: run(Command::MoveUp) }
             MenuRow { label: "Move down", icon: "arrow_down", shortcut: "Control+Shift+ArrowDown", onclick: run(Command::MoveDown) }
-            if kind == Some("todo") {
+            if kind == Some("todo") && ui.creates_entities && catalog.component_specs().spec_by_id("entity_embed").is_some() {
                 MenuRow { label: "Convert to task", icon: "todo", onclick: {
                     let handle = handle.clone();
                     let state = ui.clone();

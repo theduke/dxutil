@@ -440,7 +440,7 @@ pub fn App() -> Element {
                     ComposerEditor {value:composer(),on_change:move |value|{composer.set(value);changes += 1;},triggers:vec!['/'],suggestions,on_ready:move |value|composer_handle.set(Some(value)),on_event:move |event|events.write().push(json!(format!("{event:?}"))),placeholder:"Message",disabled:read_only()}
                 } else {
                     dxeditor::ComponentEditor {
-                        document:current(),catalog,external_revision:Some(revision()),read_only:read_only(),aria_label:"Document editor",islands,entity_links,host_entity_picker:fixture=="host-picker",
+                        document:current(),catalog,external_revision:Some(revision()),read_only:read_only(),aria_label:"Document editor",islands,entity_links,host_entity_picker:fixture=="host-picker",host_entity_create:true,
                         on_ready:move |value|{mount_ms.set(web_sys::window().unwrap().performance().unwrap().now()-started);handle.set(Some(value));},
                         on_change:move |change:dxeditor::ComponentChange| {
                             if is_perf {

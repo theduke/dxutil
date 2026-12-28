@@ -344,7 +344,6 @@
 }
 
 .dxeditor-engine__surface {
-  position: absolute;
   display: flex;
   gap: 2px;
   max-width: min(520px, calc(100vw - 24px));
@@ -353,7 +352,6 @@
   background: var(--dx-surface, #fff);
   box-shadow: var(--dx-shadow-3, 0 6px 24px rgb(23 32 42 / 16%));
   padding: 4px;
-  pointer-events: auto;
 }
 
 .dxeditor-engine__surface[hidden] {

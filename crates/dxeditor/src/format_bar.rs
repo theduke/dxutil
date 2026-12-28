@@ -77,23 +77,36 @@ struct Connected {
 /// Connects buttons with the editor below the same provider. The host draws the buttons; let a
 /// press on them leave the focus where it is.
 #[derive(Clone, Copy, PartialEq)]
-pub struct FormatBar(Signal<Option<Connected>>);
+pub struct FormatBar {
+    connected: Signal<Option<Connected>>,
+    shown: Memo<bool>,
+}
 
-/// Provides a [`FormatBar`] to the one editor that stands below this component.
-pub fn use_format_bar() -> FormatBar {
-    let connected = use_signal(|| None);
-    use_context_provider(|| FormatBar(connected))
+/// Provides a [`FormatBar`] to the one editor that stands below this component. `shown`: whether
+/// the host draws the buttons. For a finger the editor then has no bar of its own.
+pub fn use_format_bar(shown: bool) -> FormatBar {
+    let bar = FormatBar {
+        connected: use_signal(|| None),
+        shown: use_memo(use_reactive!(|shown| shown)),
+    };
+    use_context_provider(|| bar)
+}
+
+/// Whether buttons of the host around the editor format its text.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub(crate) fn use_is_formatted_outside() -> bool {
+    use_hook(try_consume_context::<FormatBar>).is_some_and(|bar| (bar.shown)())
 }
 
 impl FormatBar {
     /// Whether an editor is there. A text that is shown as its source has none.
     pub fn is_ready(self) -> bool {
-        self.0.read().is_some()
+        self.connected.read().is_some()
     }
 
     /// Whether the text at the caret has it.
     pub fn is_on(self, format: TextFormat) -> bool {
-        let connected = self.0.read();
+        let connected = self.connected.read();
         connected.as_ref().is_some_and(|connected| {
             let ui = connected.ui.read();
             ui.focused && format.is_on(&ui)
@@ -102,7 +115,7 @@ impl FormatBar {
 
     /// Whether it does something now: a link needs a marked text.
     pub fn is_enabled(self, format: TextFormat) -> bool {
-        let connected = self.0.read();
+        let connected = self.connected.read();
         connected.as_ref().is_some_and(|connected| {
             let ui = connected.ui.read();
             let has_text = !ui.selection.collapsed || ui.selection.link.is_some();
@@ -112,7 +125,7 @@ impl FormatBar {
 
     /// Gives it to the marked text or takes it back. The editor gets the focus.
     pub fn toggle(self, format: TextFormat) {
-        let Some(connected) = self.0.peek().clone() else {
+        let Some(connected) = self.connected.peek().clone() else {
             return;
         };
         let (command, focused) = {
@@ -135,12 +148,15 @@ pub(crate) fn use_connection(ui: Signal<EditorUiState>, editor: &ComponentEditor
     };
     let connected = own.clone();
     use_effect(move || {
-        if let Some(FormatBar(mut bar)) = bar {
-            bar.set(Some(connected.clone()));
+        if let Some(mut bar) = bar {
+            bar.connected.set(Some(connected.clone()));
         }
     });
     use_drop(move || {
-        let Some(FormatBar(mut bar)) = bar else {
+        let Some(FormatBar {
+            connected: mut bar, ..
+        }) = bar
+        else {
             return;
         };
         // Another editor may have come in its place already.

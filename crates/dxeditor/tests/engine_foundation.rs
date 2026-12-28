@@ -1401,3 +1401,45 @@ fn a_document_that_arrives_during_composition_keeps_the_composed_text() {
         }
     }
 }
+#[test]
+fn a_new_entity_is_offered_only_where_the_host_creates_it() {
+    for (catalog, profile) in [
+        (EditorCatalog::block_document(), Profile::BlockDocument),
+        (EditorCatalog::markdown_notes(), Profile::MarkdownNotes),
+    ] {
+        for host_entity_create in [false, true] {
+            let block = model::paragraph();
+            let uid = block.id.as_ref().unwrap().0.clone();
+            let mut e = EditorEngine::new(
+                model::document(vec![block]),
+                &catalog,
+                profile,
+                EngineOptions {
+                    host_entity_create,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            e.run(Command::SetSelection(EditorSelection::caret(
+                InlineContainerRef::Block(uid),
+                0,
+            )));
+            e.run(Command::InsertText("@New".into()));
+            let generation = e.suggestion().generation;
+            e.set_suggestion_items(generation, Vec::new());
+            let asks = e.run(Command::AcceptSuggestion).iter().any(|output| {
+                matches!(
+                    output,
+                    EngineOutput::Request(dxeditor::EngineEvent::EntityCreateRequest { .. })
+                )
+            });
+            assert_eq!(asks, host_entity_create, "{profile:?}");
+            assert_eq!(e.ui_state().creates_entities, host_entity_create);
+            let page = e.slash_items("sub-document");
+            assert!(
+                host_entity_create || !page.iter().any(|item| item.data["mode"] == "page"),
+                "{profile:?}"
+            );
+        }
+    }
+}

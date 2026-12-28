@@ -313,6 +313,10 @@ pub fn ComponentEditor(
     #[props(default)] islands: crate::IslandRegistry,
     #[props(default)] entity_links: Option<crate::EntityLinkExtension>,
     #[props(default)] host_entity_picker: bool,
+    /// `on_event` answers [`crate::EngineEvent::EntityCreateRequest`]: only then the editor offers
+    /// to create an entity.
+    #[props(default)]
+    host_entity_create: bool,
     on_change: EventHandler<ComponentChange>,
     #[props(default)] on_ready: EventHandler<ComponentEditorHandle>,
     #[props(default)] on_event: EventHandler<ComponentEditorEvent>,
@@ -344,6 +348,7 @@ pub fn ComponentEditor(
         EngineOptions {
             read_only,
             host_entity_picker,
+            host_entity_create,
             ..EngineOptions::default()
         },
         external_revision.unwrap_or_default(),

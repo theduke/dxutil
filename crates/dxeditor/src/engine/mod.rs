@@ -490,18 +490,20 @@ impl EditorEngine {
                 );
                 items = recent;
             }
-            items.push(crate::SuggestionItem {
-                id: "create-entity".into(),
-                label: if matched.trigger == "[[" {
-                    format!("New sub-document “{}”", matched.query)
-                } else {
-                    format!("Create “{}” as…", matched.query)
-                },
-                description: None,
-                icon: Some("+".into()),
-                data: serde_json::json!({"create":true,"group":"Create"}),
-                priority: 0,
-            });
+            if self.options.host_entity_create {
+                items.push(crate::SuggestionItem {
+                    id: "create-entity".into(),
+                    label: if matched.trigger == "[[" {
+                        format!("New sub-document “{}”", matched.query)
+                    } else {
+                        format!("Create “{}” as…", matched.query)
+                    },
+                    description: None,
+                    icon: Some("+".into()),
+                    data: serde_json::json!({"create":true,"group":"Create"}),
+                    priority: 0,
+                });
+            }
         }
         self.suggestion.set_items(generation, items);
         self.publish_ui(Vec::new())
@@ -1604,9 +1606,14 @@ impl EditorEngine {
                     "Create a document inside this one.",
                 ),
             ] {
-                if kind == "entity_embed" && !self.schema.has_kind(kind)
-                    || kind == "page" && !self.schema.has_kind("entity_embed")
-                {
+                let possible = match kind {
+                    "entity_embed" => self.schema.has_kind(kind),
+                    "page" => {
+                        self.schema.has_kind("entity_embed") && self.options.host_entity_create
+                    }
+                    _ => true,
+                };
+                if !possible {
                     continue;
                 }
                 if let Some(score) =

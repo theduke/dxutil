@@ -306,6 +306,8 @@ fn TabPanel(
             role: "dialog",
             aria_label: "Tab “{label}”",
             style: "{placement}",
+            popover: "manual",
+            onmounted: raised,
             onkeydown: move |event| {
                 if event.key() == Key::Escape {
                     cancelled.set(true);

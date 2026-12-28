@@ -84,7 +84,7 @@
 .dxeditor--blocks .dxeditor-bubble__swatch[aria-pressed=true] { border-color: var(--e-accent); box-shadow: 0 0 0 1px var(--e-accent); }
 
 /* Insert and mention lists: the same rows, with an icon in a small tile. */
-.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) { display: flex; flex-direction: column; width: 304px; max-height: min(400px, var(--dx-room, 400px)) !important; overflow-y: auto; scroll-padding: 6px; }
+.dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) { display: flex; flex-direction: column; width: 304px; max-height: min(400px, var(--dx-room, 400px)); overflow-y: auto; scroll-padding: 6px; }
 .dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [role=option] { display: flex; flex: none; box-sizing: border-box; align-items: center; gap: 10px; width: 100%; min-height: var(--e-row); padding: 2px 8px 2px 5px; border-radius: 7px; text-align: left; outline: none; }
 .dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [role=option] > svg { flex: none; box-sizing: border-box; width: 24px; height: 24px; padding: 4px; border-radius: 6px; background: var(--e-fill); color: var(--e-muted); }
 .dxeditor--blocks :is(.dxeditor-engine__slash, .dxeditor-engine__mentions) [role=option]:hover { background: none; }
@@ -178,7 +178,7 @@
 /* Over the end of a selected block; a finger moves the block with it. */
 .dxeditor-touch-grip { position: absolute; z-index: 6; display: grid; place-items: center; width: 44px; height: 44px; transform: translate(-60%, -50%); border-radius: var(--dx-radius-control, 8px); color: var(--e-accent-text); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
 .dxeditor-touch-grip > svg { box-sizing: border-box; width: 32px; height: 32px; padding: 6px; border: 1px solid var(--e-border); border-radius: inherit; background: var(--e-pop); stroke-width: 3; }
-.dxeditor-touch-bar { position: fixed; z-index: 60; left: var(--dx-touch-left, 0px); top: var(--dx-touch-bottom, 100dvh); width: var(--dx-touch-width, 100vw); transform: translateY(-100%); display: flex; box-sizing: border-box; height: 46px; border-top: 1px solid var(--e-border); background: var(--e-pop); color: var(--e-text); pointer-events: auto; user-select: none; -webkit-user-select: none; touch-action: pan-x; }
+.dxeditor-touch-bar { position: fixed; inset: auto; z-index: 60; left: var(--dx-touch-left, 0px); top: var(--dx-touch-bottom, 100dvh); width: var(--dx-touch-width, 100vw); transform: translateY(-100%); display: flex; box-sizing: border-box; height: 46px; margin: 0; padding: 0; overflow: visible; border: solid var(--e-border); border-width: 1px 0 0; background: var(--e-pop); color: var(--e-text); pointer-events: auto; user-select: none; -webkit-user-select: none; touch-action: pan-x; }
 .dxeditor-touch-bar[data-resting] { height: calc(46px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); }
 .dxeditor-touch-bar__scroll { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
 .dxeditor-touch-bar button { display: flex; flex: 1 0 46px; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; font: 500 11px/14px var(--dx-font, system-ui, sans-serif); }
@@ -192,7 +192,9 @@
 /* On a small screen or for a finger every menu is a sheet of at most half the height. */
 @media (max-width: 640px), (pointer: coarse) {
   .dxeditor--blocks { --e-row: 46px; }
-  .dxeditor--blocks .dxeditor-sheet { position: fixed !important; z-index: 70 !important; left: var(--dx-touch-left, 0px) !important; right: auto !important; top: var(--dx-touch-bottom, 100dvh) !important; bottom: auto !important; width: var(--dx-touch-width, 100vw) !important; max-width: none !important; max-height: var(--dx-sheet-height, 50dvh) !important; transform: translateY(-100%) !important; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)) !important; border-width: 1px 0 0; border-radius: var(--dx-radius-sheet, 16px) var(--dx-radius-sheet, 16px) 0 0; overflow-y: auto; }
+  .dxeditor--blocks .dxeditor-sheet { --dx-docked: 1; z-index: 70; left: var(--dx-touch-left, 0px); top: var(--dx-touch-bottom, 100dvh); width: var(--dx-touch-width, 100vw); max-width: none; max-height: var(--dx-sheet-height, 50dvh); transform: translateY(-100%); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: var(--dx-radius-sheet, 16px) var(--dx-radius-sheet, 16px) 0 0; opacity: 1; pointer-events: auto; overflow-y: auto; }
+  /* What it is about lies where the sheet would be, and cannot be scrolled. */
+  .dxeditor--blocks .dxeditor-sheet[data-edge=top] { top: var(--dx-touch-top, 0px); transform: none; padding: calc(8px + env(safe-area-inset-top)) 8px 8px; border-width: 0 0 1px; border-radius: 0 0 var(--dx-radius-sheet, 16px) var(--dx-radius-sheet, 16px); }
   .dxeditor--blocks .dxeditor-sheet :is(.dxeditor-menu__row, [role=option]) { font-size: 16px; }
   .dxeditor--blocks .dxeditor-sheet .dxeditor-menu__submenu { margin-left: 18px; }
   .dxeditor--blocks .dxeditor-sheet .dxeditor-bubble__swatches { gap: 8px; max-width: none; padding: 6px 8px 10px; }

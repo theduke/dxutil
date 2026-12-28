@@ -36,7 +36,11 @@ the context `dxeditor::DismissLayer(hook)` with its own hook. The menus of the e
 part in that order, so that Escape closes a menu and not the dialog.
 
 Buttons that stand outside of the editor, such as in the foot of a dialog, format
-its text through a `FormatBar`: `use_format_bar()` in a component around both.
+its text through a `FormatBar`: `use_format_bar(shown)` in a component around both. While they
+are shown, the editor has no bar of its own for a finger.
+
+Menus lie in the top layer of the browser, so a box around the editor that scrolls, clips or
+is transformed does not cut them.
 
 ## Editor APIs
 
@@ -52,7 +56,9 @@ its text through a `FormatBar`: `use_format_bar()` in a component around both.
 `EditorCatalog::graph_node()` for rich node content without nested graphs, or
 add block kinds of your own with `EditorCatalog::register_block`. `IslandRegistry`
 mounts your Dioxus components inside blocks. `EntityLinkExtension` supplies entity search,
-preview, and open callbacks; entity links use `semantic:entity:<id>` URLs.
+preview, and open callbacks; entity links use `semantic:entity:<id>` URLs. Set
+`host_entity_create` where `on_event` answers `EntityCreateRequest`: only there the editor
+offers to create an entity.
 `is_safe_url` is the one rule for the addresses of links, `is_browser_url` leaves out entities.
 Markdown with other addresses can be edited: such a link or image is kept as its source.
 

@@ -498,6 +498,11 @@ mod web {
     use super::*;
     use crate::dom::{DomHost, Host};
     use crate::engine::{Command, ComposerAction, EngineOptions, EngineOutput, Profile};
+    use crate::ui::{
+        place_surface,
+        position::{Side, Size},
+        raise,
+    };
     use crate::{EditorCatalog, SuggestionQueryContext};
     use dioxus::core::Task;
     use dioxus::web::WebEventExt;
@@ -790,30 +795,16 @@ mod web {
             (listbox, _) => (listbox, None),
         };
         let list_handle = handle.clone();
-        let list_style =
-            if current.geometry.viewport.width <= 640. && current.geometry.viewport.width > 0. {
-                format!(
-                    "left:{}px;top:{}px;width:{}px;max-height:{}px;",
-                    current.geometry.viewport.x + 8.,
-                    (current.geometry.viewport.y + current.geometry.viewport.height - 320.)
-                        .max(current.geometry.viewport.y + 8.),
-                    (current.geometry.viewport.width - 16.).max(0.),
-                    (current.geometry.viewport.height - 16.).min(320.)
-                )
-            } else {
-                let anchor = current.geometry.caret.unwrap_or_default();
-                let viewport = current.geometry.viewport;
-                let x = anchor
-                    .x
-                    .max(viewport.x + 8.)
-                    .min((viewport.x + viewport.width - 360.).max(viewport.x + 8.));
-                let y = if anchor.y + anchor.height + 328. > viewport.y + viewport.height {
-                    (anchor.y - 320.).max(viewport.y + 8.)
-                } else {
-                    anchor.y + anchor.height + 6.
-                };
-                format!("left:{x}px;top:{y}px;")
-            };
+        let geometry = &current.geometry;
+        let (list_style, _) = place_surface(
+            geometry,
+            geometry.suggestion_anchor,
+            Size {
+                width: 352.,
+                height: 320.,
+            },
+            Side::Bottom,
+        );
         rsx! {
             Style { css: styles::COMPOSER }
             div { class: "dx-composer-editor", "data-dxeditor-profile": "composer",
@@ -833,7 +824,7 @@ mod web {
                 }
                 div { class: "dxeditor__overlays", "data-dxeditor-overlays": "",
                     if let Some(suggestion) = listbox {
-                        div { id: suggestion.listbox_id.clone(), class: "dx-composer-suggestions", role: "listbox", aria_label: "Suggestions", style: list_style,
+                        div { id: suggestion.listbox_id.clone(), class: "dx-composer-suggestions", role: "listbox", aria_label: "Suggestions", style: list_style, popover: "manual", onmounted: move |event| raise(&event),
                             if suggestion.searching { div { role: "status", "Searching…" } }
                             else if suggestion.items.is_empty() { div { role: "status", "No suggestions" } }
                             for (index, item) in suggestion.items.iter().enumerate() {

@@ -2,7 +2,7 @@ use super::position::{self, Side, Size};
 use crate::engine::{
     Command, EditorSelection, EditorUiState, InlineContainerRef,
     commands::{Axis, TableCommand},
-    ui_state::Rect,
+    ui_state::{Geometry, Rect},
 };
 use crate::styles::{self, Style};
 use crate::{AttributeMap, ComponentMark, DismissLayer, EditorCatalog, EngineEvent};
@@ -32,6 +32,9 @@ mod slash;
 mod table_menu;
 #[path = "touch.rs"]
 mod touch;
+
+/// Between a surface and what it belongs to.
+const GAP: f64 = 8.;
 
 #[derive(Clone)]
 pub struct EngineHandle(Rc<dyn Fn(Command)>);
@@ -78,24 +81,53 @@ fn attr(value: serde_json::Value) -> AttributeMap {
     value.as_object().cloned().unwrap_or_default()
 }
 fn style(ui: &EditorUiState, anchor: Option<Rect>, size: Size, side: Side) -> String {
-    place_surface(ui, anchor, size, side).0
+    place_surface(&ui.geometry, anchor, size, side).0
 }
-/// Places a floating surface of `size` next to `anchor` (the caret or block
-/// when absent), returning its inline style and its placement in the
-/// editor's local coordinates.
-fn place_surface(
-    ui: &EditorUiState,
+/// Places a floating surface of `size` next to `anchor` (the caret or block when absent). Returns
+/// its inline style and its place in the window.
+///
+/// The style only sets the variables that `float.css` places a surface with. [`raise`] puts the
+/// surface above every box around the editor, so the window alone limits it.
+pub(crate) fn place_surface(
+    geometry: &Geometry,
     anchor: Option<Rect>,
     size: Size,
     side: Side,
 ) -> (String, position::Placement) {
     let anchor = anchor
-        .or(ui.geometry.caret)
-        .or(ui.geometry.block)
+        .or(geometry.caret)
+        .or(geometry.block)
         .unwrap_or_default();
-    let viewport = ui.geometry.viewport;
-    let viewport = if viewport.width > 0.0 {
-        viewport
+    let anchor = geometry.in_window(anchor);
+    let placed = position::place(anchor.into(), size, window_of(geometry).into(), side, GAP);
+    // Above its anchor a surface is placed by its bottom edge, so it touches the anchor whatever
+    // its rendered height (the size is only an estimate).
+    let (top, lift) = match placed.side {
+        Side::Top => (placed.y + size.height.min(placed.max_height), true),
+        _ => (placed.y, false),
+    };
+    let style = surface_style(geometry, anchor, (placed.x, top), lift);
+    let room = placed.max_height;
+    (
+        format!("{style}--dx-room:{room}px;{}", docked(geometry)),
+        placed,
+    )
+}
+/// The variables of a surface at `place`. While what it belongs to is scrolled away, it is not seen.
+fn surface_style(geometry: &Geometry, anchor: Rect, place: (f64, f64), lift: bool) -> String {
+    let (left, top) = place;
+    let lift = if lift { "--dx-lift:-100%;" } else { "" };
+    let away = if geometry.is_hidden(anchor) {
+        "--dx-seen:0;--dx-hit:none;"
+    } else {
+        ""
+    };
+    format!("--dx-left:{left}px;--dx-top:{top}px;{lift}{away}")
+}
+/// The window, or a likely one before it was measured.
+fn window_of(geometry: &Geometry) -> Rect {
+    if geometry.window.width > 0. {
+        geometry.window
     } else {
         Rect {
             x: 0.,
@@ -103,77 +135,52 @@ fn place_surface(
             width: 800.,
             height: 600.,
         }
-    };
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.
-    };
-    let sy = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
-    };
-    let placed = position::place(
-        position::Rect {
-            x: anchor.x,
-            y: anchor.y,
-            width: anchor.width,
-            height: anchor.height,
-        },
-        Size {
-            width: size.width / sx,
-            height: size.height / sy,
-        },
-        position::Rect {
-            x: viewport.x,
-            y: viewport.y,
-            width: viewport.width,
-            height: viewport.height,
-        },
-        side,
-        8. / sy,
-    );
-    // Above its anchor a surface is placed by its bottom edge, so it touches
-    // the anchor whatever its rendered height (the size is only an estimate).
-    let (top, lift) = if placed.side == Side::Top {
-        (anchor.y - 8. / sy, " translateY(-100%)")
-    } else {
-        (placed.y, "")
-    };
-    // The room on the chosen side; surfaces with a preferred height of their
-    // own cap themselves to it with `--dx-room`.
-    let room = (placed.max_height * sy).max(80.);
-    let style = format!(
-        "position:absolute;left:{}px;top:{}px;max-height:{room}px;--dx-room:{room}px;z-index:10;pointer-events:auto;transform:scale({},{}){lift};transform-origin:top left",
-        placed.x,
-        top,
-        1. / sx,
-        1. / sy
-    );
-    (format!("{style};{}", docked(ui)), placed)
+    }
 }
-/// Where a sheet or a bar at the foot of the screen goes, for `chrome.css`. Only small screens and
-/// fingers get one.
-fn docked(ui: &EditorUiState) -> String {
-    let screen = ui.geometry.screen;
-    let half = (screen.height / 2.).max(200.).min(screen.height - 72.);
+/// Where a sheet at the foot of the window goes, for `chrome.css`. Only small screens and fingers
+/// get one.
+fn docked(geometry: &Geometry) -> String {
+    let window = geometry.window;
+    if window.height <= 0. {
+        return String::new();
+    }
+    let half = (window.height / 2.).max(200.).min(window.height - 72.);
     format!(
-        "--dx-touch-left:{}px;--dx-touch-width:{}px;--dx-touch-bottom:{}px;--dx-sheet-height:{half}px",
-        screen.x,
-        screen.width,
-        screen.y + screen.height
+        "{}--dx-touch-top:{}px;--dx-sheet-height:{half}px;",
+        edges(window),
+        window.y
     )
 }
-/// Whether menus may be docked to the window. An idea of a map lies in a world of its own scale,
-/// where nothing can.
-fn docks(ui: &EditorUiState) -> bool {
-    !matches!(
-        ui.profile,
-        crate::engine::Profile::GraphNode | crate::engine::Profile::Composer
+/// The left edge, the width and the foot of what a bar or sheet is docked to.
+fn edges(within: Rect) -> String {
+    format!(
+        "--dx-touch-left:{}px;--dx-touch-width:{}px;--dx-touch-bottom:{}px;",
+        within.x,
+        within.width,
+        within.y + within.height
     )
 }
-/// Scrolls what a menu at the foot of the screen is about, so that it stays in view above it.
+/// Puts a surface into the top layer of the browser: no box around the editor clips, covers or
+/// transforms it there. Each surface is a `popover` and calls this first once it is mounted.
+pub(crate) fn raise(event: &MountedEvent) {
+    use dioxus::web::WebEventExt;
+    let surface = event
+        .data()
+        .try_as_web_event()
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+    if let Some(surface) = surface {
+        // A browser without a top layer shows it in its place in the page.
+        let _ = surface.show_popover();
+    }
+}
+/// [`raise`] for a surface that does nothing else when it is mounted.
+fn raised(event: MountedEvent) {
+    raise(&event);
+}
+/// Scrolls what a menu at the foot of the screen is about, so that it stays in view above it. Where
+/// nothing scrolls that far, as in a dialog, the menu goes to the top of the screen.
+///
+/// `uid`: the block a menu is about, or `None` for a list at the caret.
 fn keep_in_view(event: &MountedEvent, uid: Option<&str>) {
     use dioxus::web::WebEventExt;
     let Some(menu) = event.data().try_as_web_event() else {
@@ -182,16 +189,22 @@ fn keep_in_view(event: &MountedEvent, uid: Option<&str>) {
     let Some(window) = web_sys::window() else {
         return;
     };
-    let sheet = menu.get_bounding_client_rect();
-    let fixed = window
-        .get_computed_style(&menu)
-        .ok()
-        .flatten()
-        .and_then(|style| style.get_property_value("position").ok())
-        .is_some_and(|position| position == "fixed");
-    if !fixed {
+    let Ok(Some(style)) = window.get_computed_style(&menu) else {
+        return;
+    };
+    let value = |name: &str| style.get_property_value(name).unwrap_or_default();
+    if value("--dx-docked").is_empty() {
         return;
     }
+    let sheet = menu.get_bounding_client_rect();
+    // A list still grows with what is found, a menu does not.
+    let height = match uid {
+        Some(_) => sheet.height(),
+        None => value("max-height")
+            .trim_end_matches("px")
+            .parse()
+            .unwrap_or(sheet.height()),
+    };
     let editor = menu.closest(".dxeditor").ok().flatten();
     let block = uid.and_then(|uid| {
         editor
@@ -212,7 +225,7 @@ fn keep_in_view(event: &MountedEvent, uid: Option<&str>) {
     };
     let rect = line.get_bounding_client_rect();
     // Of a long block its first lines are enough.
-    let mut hidden = rect.bottom().min(rect.top() + 120.) + 12. - sheet.top();
+    let mut hidden = rect.bottom().min(rect.top() + 120.) + 12. - (sheet.bottom() - height);
     let mut ancestor = line.parent_element();
     while let Some(element) = ancestor {
         if hidden <= 0. {
@@ -225,52 +238,20 @@ fn keep_in_view(event: &MountedEvent, uid: Option<&str>) {
         }
         ancestor = element.parent_element();
     }
+    if hidden > 0. {
+        let _ = menu.set_attribute("data-edge", "top");
+    }
 }
 fn suggestion_style(ui: &EditorUiState) -> String {
-    if docks(ui) {
-        return style(
-            ui,
-            ui.geometry.suggestion_anchor.or(ui.geometry.caret),
-            Size {
-                width: 304.,
-                height: 360.,
-            },
-            Side::Bottom,
-        );
-    }
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.
-    };
-    let sy = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
-    };
-    let viewport = ui.geometry.viewport;
-    if viewport.width * sx > 0.0 && viewport.width * sx <= 640. {
-        let height = (viewport.height * sy * 0.55).min(420.);
-        format!(
-            "position:absolute!important;left:{}px!important;top:{}px!important;bottom:auto!important;width:{}px!important;max-height:{}px!important;box-sizing:border-box!important;min-width:0!important;max-width:none!important;z-index:10;pointer-events:auto;transform:scale({},{});transform-origin:top left",
-            viewport.x,
-            viewport.y + viewport.height - height / sy,
-            viewport.width * sx,
-            height,
-            1. / sx,
-            1. / sy
-        )
-    } else {
-        style(
-            ui,
-            ui.geometry.suggestion_anchor.or(ui.geometry.caret),
-            Size {
-                width: 320.,
-                height: 360.,
-            },
-            Side::Bottom,
-        )
-    }
+    style(
+        ui,
+        ui.geometry.suggestion_anchor.or(ui.geometry.caret),
+        Size {
+            width: 304.,
+            height: 360.,
+        },
+        Side::Bottom,
+    )
 }
 /// Closes the open group of a menu that `target` is in, and goes back to its title.
 fn leave_group(target: &web_sys::Element) -> bool {
@@ -454,6 +435,11 @@ fn roving(element: &web_sys::Element) {
         }
     }
 }
+/// A toolbar that floats: its first control is the one the Tab key reaches.
+fn init_toolbar(event: MountedEvent) {
+    raise(&event);
+    init_roving(event);
+}
 fn init_roving(event: MountedEvent) {
     use dioxus::web::WebEventExt;
     if let Some(element) = event.data().try_as_web_event() {
@@ -548,6 +534,7 @@ pub fn EditorSurfaces(
             }
         }
     });
+    let formatted_outside = crate::format_bar::use_is_formatted_outside();
     let ui = state();
     if ui.composing {
         return rsx! {};
@@ -569,7 +556,12 @@ pub fn EditorSurfaces(
     // while text inside one of its cells is formatted.
     let menu = ui.open_menu.clone();
     let contextual = menu.is_none() && !manual_suggestion && ui.image.is_none();
-    let touch = docks(&ui) && ui.profile.has_blocks() && ui.focused && touch::is_touch();
+    // An idea of a map is too small for the bar.
+    let touch = ui.profile != crate::engine::Profile::GraphNode
+        && !formatted_outside
+        && ui.profile.has_blocks()
+        && ui.focused
+        && touch::is_touch();
     let block_controls = !touch
         && menu.is_none()
         && ui

@@ -1809,3 +1809,144 @@ async fn an_open_menu_takes_its_turn_in_the_order_of_the_host() {
         });
     }
 }
+
+/// An editor as an application shows it, in a box of its own.
+struct Mounted {
+    around: Element,
+    handle: dxeditor::ComponentEditorHandle,
+}
+impl Mounted {
+    async fn new(style: &str, catalog: EditorCatalog) -> Self {
+        use dioxus::prelude::*;
+        thread_local! {
+            static CATALOG: RefCell<Option<EditorCatalog>> = const { RefCell::new(None) };
+            static READY: RefCell<Option<dxeditor::ComponentEditorHandle>> = const { RefCell::new(None) };
+        }
+        fn app() -> Element {
+            let catalog = use_hook(|| CATALOG.take().unwrap());
+            let document = use_hook(|| model::document(vec![paragraph("text")]));
+            rsx! {
+                dxeditor::ComponentEditor {
+                    document,
+                    catalog,
+                    aria_label: "Text",
+                    on_change: move |_| {},
+                    on_ready: move |handle| READY.set(Some(handle)),
+                }
+            }
+        }
+        let page = web_sys::window().unwrap().document().unwrap();
+        let around = page.create_element("div").unwrap();
+        around.set_attribute("style", style).unwrap();
+        page.body().unwrap().append_child(&around).unwrap();
+        CATALOG.set(Some(catalog));
+        dioxus::web::launch::launch_virtual_dom(
+            VirtualDom::new(app),
+            dioxus::web::Config::new().rootelement(around.clone()),
+        );
+        let handle = until("the editor is ready", || READY.take()).await;
+        Self { around, handle }
+    }
+    /// Where the open menu lies, once it stays there.
+    async fn menu(&self) -> (Element, web_sys::DomRect) {
+        let menu = until("a menu is open", || {
+            self.around.query_selector("[role=listbox]").unwrap()
+        })
+        .await;
+        // It is measured in the frame after it opened.
+        for _ in 0..6 {
+            tick().await;
+        }
+        let place = menu.get_bounding_client_rect();
+        (menu, place)
+    }
+}
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        self.around.remove();
+    }
+}
+async fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    for _ in 0..200 {
+        if let Some(found) = found() {
+            return found;
+        }
+        tick().await;
+    }
+    panic!("waited in vain until {what}");
+}
+
+#[wasm_bindgen_test]
+async fn a_menu_floats_over_every_box_around_the_editor_and_stays_in_the_window() {
+    let window = web_sys::window().unwrap();
+    let page = window.document().unwrap();
+    let size = |side: Result<JsValue, JsValue>| side.unwrap().as_f64().unwrap();
+    let (width, height) = (size(window.inner_width()), size(window.inner_height()));
+    for (around, style, catalog) in [
+        (
+            "a low box that scrolls",
+            "position:absolute;left:20px;top:40px;width:300px;height:60px;overflow:auto",
+            EditorCatalog::markdown_notes(),
+        ),
+        (
+            "a dialog at the foot of the window",
+            "position:fixed;left:20px;bottom:0;width:300px;height:90px;overflow:hidden;transform:translateY(0)",
+            EditorCatalog::block_document(),
+        ),
+        (
+            "a map at half the scale",
+            "position:absolute;left:20px;top:40px;width:300px;height:60px;overflow:hidden;transform:scale(.5)",
+            EditorCatalog::graph_node(),
+        ),
+    ] {
+        let editor = Mounted::new(style, catalog).await;
+        editor.handle.focus();
+        editor.handle.insert_text("/".into());
+        let (menu, place) = editor.menu().await;
+        assert!(place.height() >= 160., "{around}: {}", place.height());
+        assert!(
+            place.left() >= 0.
+                && place.top() >= 0.
+                && place.right() <= width
+                && place.bottom() <= height,
+            "{around}: {} {} {} {}",
+            place.left(),
+            place.top(),
+            place.right(),
+            place.bottom()
+        );
+        let line = editor.around.query_selector(".dx-block").unwrap().unwrap();
+        let line = line.get_bounding_client_rect();
+        assert!(
+            place.bottom() <= line.top() || place.top() >= line.bottom(),
+            "{around}: over what one writes"
+        );
+        for y in [place.top() + 12., place.bottom() - 12.] {
+            let x = place.left() + place.width() / 2.;
+            let seen = page.element_from_point(x as f32, y as f32);
+            assert!(
+                seen.is_some_and(|seen| menu.contains(Some(&seen))),
+                "{around}: covered at {y}"
+            );
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_menu_goes_with_an_idea_that_the_map_moves() {
+    let style = |moved: i32| {
+        format!(
+            "position:absolute;left:20px;top:40px;width:300px;height:60px;transform:translate({moved}px, {moved}px)"
+        )
+    };
+    let editor = Mounted::new(&style(0), EditorCatalog::graph_node()).await;
+    editor.handle.focus();
+    editor.handle.insert_text("/".into());
+    let (_, before) = editor.menu().await;
+    editor.around.set_attribute("style", &style(30)).unwrap();
+    let (_, after) = editor.menu().await;
+    assert_eq!(
+        (after.left() - before.left(), after.top() - before.top()),
+        (30., 30.)
+    );
+}

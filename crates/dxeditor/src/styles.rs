@@ -17,9 +17,15 @@ pub(crate) const BLOCKS: &str = concat!(
     include_str!("profiles/blocks.css"),
     include_str!("profiles/chrome.css")
 );
-pub(crate) const COMPOSER: &str = include_str!("profiles/composer.css");
+pub(crate) const COMPOSER: &str = concat!(
+    include_str!("ui/float.css"),
+    include_str!("profiles/composer.css")
+);
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
-pub(crate) const SURFACES: &str = include_str!("ui/surfaces.css");
+pub(crate) const SURFACES: &str = concat!(
+    include_str!("ui/float.css"),
+    include_str!("ui/surfaces.css")
+);
 
 /// A context for hosts with cascade layers: the components below it put their styles into this
 /// layer. Each still brings only its own, for as long as it is mounted.

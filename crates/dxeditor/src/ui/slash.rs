@@ -33,12 +33,10 @@ pub(super) fn Suggestions(ui: EditorUiState, handle: EngineHandle) -> Element {
             }
         },
     ));
-    let docked = docks(&ui);
-    let class = match (slash, docked) {
-        (true, true) => "dxeditor-engine__surface dxeditor-engine__slash dxeditor-sheet",
-        (true, false) => "dxeditor-engine__surface dxeditor-engine__slash",
-        (false, true) => "dxeditor-engine__surface dxeditor-engine__mentions dxeditor-sheet",
-        (false, false) => "dxeditor-engine__surface dxeditor-engine__mentions",
+    let class = if slash {
+        "dxeditor-engine__surface dxeditor-engine__slash dxeditor-sheet"
+    } else {
+        "dxeditor-engine__surface dxeditor-engine__mentions dxeditor-sheet"
     };
     let search = if slash {
         "Search blocks"
@@ -55,7 +53,11 @@ pub(super) fn Suggestions(ui: EditorUiState, handle: EngineHandle) -> Element {
             role: "listbox",
             aria_label: if slash { "Insert block" } else { "Mention entity" },
             style: "{placement}",
-            onmounted: move |event| keep_in_view(&event, None),
+            popover: "manual",
+            onmounted: move |event| {
+                raise(&event);
+                keep_in_view(&event, None);
+            },
             onkeydown: move |event: KeyboardEvent| {
                 let command = match event.key() {
                     Key::ArrowDown => Command::SuggestionNext(1),

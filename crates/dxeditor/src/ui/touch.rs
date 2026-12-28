@@ -62,12 +62,8 @@ pub(super) fn TouchBar(ui: EditorUiState, handle: EngineHandle, catalog: EditorC
         .unwrap_or_default();
     let resting = inner - ui.geometry.screen.y - ui.geometry.screen.height < KEYBOARD;
     let name = if blocks { "Selected block" } else { "Editing" };
-    let dock = docked(&ui);
-    let sy = if ui.geometry.scale_y > 0. {
-        ui.geometry.scale_y
-    } else {
-        1.
-    };
+    let dock = edges(ui.geometry.screen);
+    let (_, sy) = ui.geometry.scale();
     let held = blocks
         .then(|| ui.selection.uid.clone().zip(ui.geometry.block))
         .flatten()
@@ -94,6 +90,8 @@ pub(super) fn TouchBar(ui: EditorUiState, handle: EngineHandle, catalog: EditorC
             role: "toolbar",
             aria_label: name,
             style: dock,
+            popover: "manual",
+            onmounted: raised,
             "data-resting": resting.then_some(""),
             if blocks {
                 BlockButtons { ui, handle }
@@ -219,7 +217,7 @@ fn FormatButtons(
                     },
                 }
             }
-            if specs.spec_by_id("entity_embed").is_some() && marked {
+            if ui.creates_entities && specs.spec_by_id("entity_embed").is_some() && marked {
                 BarButton {
                     label: "Create from selection",
                     icon: "create_entity",
@@ -289,8 +287,10 @@ pub(super) fn TurnIntoSheet(
             class: "dxeditor-engine__surface dxeditor-engine__block-menu dxeditor-sheet",
             role: "menu",
             aria_label: "Turn into",
-            style: docked(&ui),
+            style: docked(&ui.geometry),
+            popover: "manual",
             onmounted: move |event| {
+                raise(&event);
                 keep_in_view(&event, uid.as_deref());
                 focus_first(event);
             },
@@ -333,8 +333,10 @@ pub(super) fn ColourSheet(ui: EditorUiState, handle: EngineHandle) -> Element {
             class: "dxeditor-engine__surface dxeditor-engine__block-menu dxeditor-sheet",
             role: "menu",
             aria_label: "Colour",
-            style: docked(&ui),
+            style: docked(&ui.geometry),
+            popover: "manual",
             onmounted: move |event| {
+                raise(&event);
                 keep_in_view(&event, uid.as_deref());
                 focus_first(event);
             },
