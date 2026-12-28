@@ -537,9 +537,12 @@ pub fn EditorSurfaces(
     });
     use_dismiss(open, {
         let handle = handle.clone();
-        move || match state.peek().open_menu.is_some() {
-            true => leave_menu(focused().as_ref(), &handle),
-            false => {
+        move || {
+            // The commands write the state, so nothing may still read it.
+            let in_menu = state.peek().open_menu.is_some();
+            if in_menu {
+                leave_menu(focused().as_ref(), &handle);
+            } else {
                 handle.run(Command::DismissSuggestion);
                 handle.run(Command::Focus);
             }

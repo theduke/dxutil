@@ -1764,49 +1764,48 @@ async fn an_open_menu_takes_its_turn_in_the_order_of_the_host() {
     use dioxus::prelude::*;
     use dxeditor::{
         DismissLayer,
-        engine::EditorUiState,
         ui::{EditorSurfaces, EngineHandle},
     };
     thread_local! {
-        static STATE: RefCell<Option<EditorUiState>> = const { RefCell::new(None) };
+        static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
         static LAYER: RefCell<Option<(ReadSignal<bool>, Callback<()>)>> = const { RefCell::new(None) };
-        static RUN: RefCell<Vec<Command>> = const { RefCell::new(Vec::new()) };
     }
     fn use_layer(open: ReadSignal<bool>, dismiss: Callback<()>) {
         LAYER.set(Some((open, dismiss)));
     }
     fn app() -> Element {
         use_context_provider(|| DismissLayer(use_layer));
-        let state = use_signal(|| STATE.take().unwrap());
+        let host = use_hook(|| HOST.take().unwrap());
+        let state = use_signal(|| host.borrow().engine.borrow().ui_state());
+        // As in an editor, each command writes the state before it returns.
         let handle = use_hook(|| {
-            EngineHandle::new(Rc::new(|command| {
-                RUN.with_borrow_mut(|run| run.push(command));
+            EngineHandle::new(Rc::new(move |command| {
+                DomHost::run(&host, command);
+                let now = host.borrow().engine.borrow().ui_state();
+                state.clone().set(now);
             }))
         });
         rsx! { EditorSurfaces { state, handle, catalog: EditorCatalog::block_document() } }
     }
-    for (menu, open) in [(Some("link"), true), (None, false)] {
+    for (menu, open) in [
+        ("link", true),
+        ("block", true),
+        ("insert", true),
+        ("", false),
+    ] {
         let fixture = Fixture::new(vec![paragraph("text")]);
-        if let Some(menu) = menu {
+        fixture.set_caret(InlineContainerRef::Block(fixture.first_uid()), 2);
+        if !menu.is_empty() {
             DomHost::run(&fixture.host, Command::OpenMenu(menu.into()));
         }
-        STATE.set(Some(fixture.engine().borrow().ui_state()));
+        HOST.set(Some(fixture.host.clone()));
         let mut dom = VirtualDom::new(app);
         dom.rebuild_in_place();
         let (is_open, dismiss) = LAYER.take().unwrap();
         dom.in_runtime(|| {
-            assert_eq!(is_open(), open, "{menu:?}");
-            if open {
-                dismiss.call(());
-            }
+            assert_eq!(is_open(), open, "{menu}");
+            dismiss.call(());
+            assert!(!is_open(), "{menu}");
         });
-        assert_eq!(
-            RUN.take(),
-            if open {
-                vec![Command::CloseMenu]
-            } else {
-                vec![]
-            }
-        );
     }
 }
