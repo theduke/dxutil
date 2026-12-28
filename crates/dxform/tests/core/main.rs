@@ -889,3 +889,36 @@ fn scope_reset_clears_parse_errors() {
         assert!(!leaf.meta().touched);
     });
 }
+
+#[test]
+fn what_follows_the_values_of_a_form_sees_each_change() {
+    run_in_runtime(|| {
+        let form = FormRoot::new(Person::default());
+        let name = person_name_field(&form.scope());
+        let followed = Memo::new({
+            let form = form.clone();
+            move || form.values().name
+        });
+        assert_eq!(followed(), "");
+        // From the second change on, what the form knows about itself stays the same: it is dirty.
+        for next in ["A", "Ad", "Ada"] {
+            name.set_value(next.to_string());
+            assert_eq!(followed(), next);
+        }
+        form.reset();
+        assert_eq!(followed(), "");
+    });
+}
+
+#[test]
+fn a_field_that_comes_later_begins_with_the_present_value() {
+    run_in_runtime(|| {
+        let form = FormRoot::new(Person::default());
+        let scope = form.scope();
+        scope.update_value(|person| person.name = "Ada".to_string());
+        assert_eq!(person_name_field(&scope).value(), "Ada");
+        scope.update_value(|person| person.name = "Grace".to_string());
+        assert_eq!(person_name_field(&scope).value(), "Grace");
+        assert_eq!(form.values().name, "Grace");
+    });
+}
