@@ -1,14 +1,26 @@
 //! What stands before an item of a numbered list.
 
-/// The number of an item: `1.`, inside of another list `a.`, and inside of that `i.`; deeper
-/// lists begin again with numbers.
-pub fn list_marker(number: u64, depth: usize) -> String {
-    let marker = match depth % 3 {
-        1 => letters(number),
-        2 => roman(number),
-        _ => None,
-    };
-    format!("{}.", marker.unwrap_or_else(|| number.to_string()))
+/// How many numbered lists are around a block. Other blocks do not count: a list in a toggle or
+/// below a bullet begins with `1.`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListDepth(usize);
+
+impl ListDepth {
+    /// For the blocks inside of a block that stands here.
+    pub fn inside(self, of_numbered: bool) -> Self {
+        Self(self.0 + usize::from(of_numbered))
+    }
+
+    /// The number of an item here: `1.`, inside of another numbered list `a.`, and inside of
+    /// that `i.`; deeper lists begin again with numbers.
+    pub fn marker(self, number: u64) -> String {
+        let marker = match self.0 % 3 {
+            1 => letters(number),
+            2 => roman(number),
+            _ => None,
+        };
+        format!("{}.", marker.unwrap_or_else(|| number.to_string()))
+    }
 }
 
 /// `a` to `z`, then `aa`. Letters have no zero.
@@ -56,25 +68,27 @@ fn roman(mut number: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::list_marker;
+    use super::ListDepth;
 
     #[test]
-    fn numbers_change_with_the_depth_of_the_list() {
-        for (number, depth, marker) in [
-            (3, 0, "3."),
-            (2, 1, "b."),
-            (27, 1, "aa."),
-            (49, 2, "xlix."),
-            (2, 3, "2."),
+    fn numbers_change_with_the_numbered_lists_around() {
+        const TOGGLE: bool = false;
+        const NUMBERED: bool = true;
+        for (number, around, marker) in [
+            (3, &[][..], "3."),
+            (2, &[NUMBERED], "b."),
+            (2, &[TOGGLE], "2."),
+            (2, &[NUMBERED, TOGGLE], "b."),
+            (27, &[TOGGLE, NUMBERED], "aa."),
+            (49, &[NUMBERED, NUMBERED], "xlix."),
+            (2, &[NUMBERED, NUMBERED, NUMBERED], "2."),
             // What has no letters or signs stays a number.
-            (0, 1, "0."),
-            (4000, 2, "4000."),
+            (0, &[NUMBERED], "0."),
+            (4000, &[NUMBERED, NUMBERED], "4000."),
         ] {
-            assert_eq!(
-                list_marker(number, depth),
-                marker,
-                "{number} at depth {depth}"
-            );
+            let depth =
+                (around.iter()).fold(ListDepth::default(), |depth, block| depth.inside(*block));
+            assert_eq!(depth.marker(number), marker, "{number} in {around:?}");
         }
     }
 }

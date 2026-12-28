@@ -64,6 +64,10 @@ pub fn Dialog(
     /// Buttons that stay in view, the main one last.
     #[props(default)]
     footer: Option<Element>,
+    /// Hears each key that is pressed in it, before Escape closes it. A modal surface lets no key
+    /// out. Whoever stops the event has used the key.
+    #[props(default)]
+    onkeydown: Option<Callback<KeyboardEvent>>,
     children: Element,
 ) -> Element {
     let node = use_node_ref();
@@ -81,6 +85,7 @@ pub fn Dialog(
                 on_close: close,
                 on_outside: close,
                 node,
+                onkeydown,
                 div { class: "dxc-panel-head",
                     Title { id: id.clone(), title, description }
                     {actions}
@@ -244,6 +249,9 @@ pub fn Sheet(
     #[props(default)]
     on_free_height: Option<Callback<f64>>,
     #[props(default)] footer: Option<Element>,
+    /// As for [`Dialog`].
+    #[props(default)]
+    onkeydown: Option<Callback<KeyboardEvent>>,
     children: Element,
 ) -> Element {
     let node = use_node_ref();
@@ -270,6 +278,7 @@ pub fn Sheet(
                 drag: (drag.offset)(),
                 layer,
                 node,
+                onkeydown,
                 div {
                     class: "dxc-panel-head dxc-panel-grip",
                     onpointerdown: move |event| drag.start(&event),

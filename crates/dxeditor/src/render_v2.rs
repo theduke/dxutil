@@ -31,6 +31,9 @@ fn ReadOnlyNodeV2(
     entity_links: Option<crate::entity_link::EntityLinkExtension>,
 ) -> Element {
     match node.kind.0.as_str() {
+        COMPONENT_PARAGRAPH_V2 if is_picture(&node) => {
+            rsx! { Block { kind: "image", p { InlineChildren { nodes: node.content, entity_links } } } }
+        }
         COMPONENT_PARAGRAPH_V2 => {
             rsx! { p { InlineChildren { nodes: node.content, entity_links } } }
         }
@@ -48,7 +51,9 @@ fn ReadOnlyNodeV2(
         COMPONENT_BLOCKQUOTE => {
             rsx! { blockquote { BlockChildren { nodes: node.content, entity_links } } }
         }
-        COMPONENT_CODE_BLOCK => rsx! { pre { code { "{node.text_content()}" } } },
+        COMPONENT_CODE_BLOCK => {
+            rsx! { Block { kind: "code_block", pre { code { "{node.text_content()}" } } } }
+        }
         COMPONENT_THEMATIC_BREAK => rsx! { hr {} },
         COMPONENT_BULLET_LIST => rsx! { ul { ListChildren { nodes: node.content, entity_links } } },
         COMPONENT_ORDERED_LIST => {
@@ -74,7 +79,7 @@ fn ReadOnlyNodeV2(
                 }
             } }
         }
-        COMPONENT_TABLE_V2 => rsx! { TableV2 { node, entity_links } },
+        COMPONENT_TABLE_V2 => rsx! { Block { kind: "table", TableV2 { node, entity_links } } },
         COMPONENT_OPAQUE_MARKDOWN_BLOCK => {
             let source = node
                 .attrs
@@ -98,6 +103,17 @@ fn ReadOnlyNodeV2(
             rsx! { span { class: "dxeditor__fallback", "{fallback}" } }
         }
     }
+}
+
+/// A block that may be wider than the text, by the same names as in the editor: `widths.css`.
+#[component]
+fn Block(kind: &'static str, children: Element) -> Element {
+    rsx! { div { class: "dx-block", "data-block-kind": kind, {children} } }
+}
+
+/// A paragraph with one picture and nothing else. The editor makes a block of it.
+fn is_picture(paragraph: &ComponentNode) -> bool {
+    matches!(&paragraph.content[..], [only] if only.kind.0 == COMPONENT_IMAGE)
 }
 
 #[component]

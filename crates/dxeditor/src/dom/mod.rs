@@ -235,6 +235,9 @@ impl DomHost {
         Ok(result)
     }
     pub fn dispatch(host: &Host, input: EngineInput) {
+        // Without a picker of the host, the editor answers with suggestions of its own.
+        let asks =
+            matches!(&input, EngineInput::Command(Command::Request(event)) if event.opens_dialog());
         if let Ok(mut h) = host.try_borrow_mut() {
             h.leaving = None;
         }
@@ -298,7 +301,7 @@ impl DomHost {
                 .root
                 .set_attribute("data-perf-engine-ms", &elapsed.to_string());
         }
-        Self::publish(host, output);
+        Self::publish_answer(host, output, asks);
     }
     pub fn run(host: &Host, command: Command) {
         Self::dispatch(host, EngineInput::Command(command));
@@ -321,7 +324,11 @@ impl DomHost {
             ],
         );
     }
-    pub fn publish(host: &Host, mut output: Vec<EngineOutput>) {
+    pub fn publish(host: &Host, output: Vec<EngineOutput>) {
+        Self::publish_answer(host, output, false);
+    }
+    /// `asked`: these are the answers to a request for a dialog.
+    fn publish_answer(host: &Host, mut output: Vec<EngineOutput>, asked: bool) {
         let measured = now_ms();
         let callback = {
             let Ok(mut h) = host.try_borrow_mut() else {
@@ -338,7 +345,10 @@ impl DomHost {
                 }));
             }
             output.append(&mut h.pending);
-            h.hand_over_focus(&output);
+            let opens = |output: &EngineOutput| matches!(output, EngineOutput::Request(event) if event.opens_dialog());
+            if asked || output.iter().any(opens) {
+                h.hand_over_focus();
+            }
             h.reconcile_focus();
             let mut state = h.engine.borrow().ui_state();
             state.geometry = h.last_geometry.clone();
@@ -439,19 +449,16 @@ impl DomHost {
         Ok(())
     }
     /// The one way in which the focus leaves a menu or toolbar of the editor for what it asked
-    /// for. The menu is gone by then, so the text takes the focus: a dialog gives it back to
-    /// there, and a list of suggestions is narrowed by typing in the text.
-    fn hand_over_focus(&self, output: &[EngineOutput]) {
-        let asks = output.iter().any(|output| match output {
-            EngineOutput::Request(event) => event.opens_dialog(),
-            EngineOutput::QuerySuggestions { .. } => true,
-            _ => false,
-        });
+    /// for. The menu is gone by then, so the text takes the focus, and whatever opens gives it
+    /// back to there: a dialog of the host, or the list of the editor with a field of its own.
+    ///
+    /// Only the request moves the focus. The queries that follow come from that field.
+    fn hand_over_focus(&self) {
         let in_surface = || {
             let active = self.root.owner_document()?.active_element()?;
             Some(active != self.root && self.owns_focus(&active))
         };
-        if asks && in_surface() == Some(true) {
+        if in_surface() == Some(true) {
             // Without it the dialog finds the focus where it is now.
             let _ = self.focus_text();
         }

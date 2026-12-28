@@ -1568,6 +1568,23 @@ fn contextual_toolbar_focus_stays_owned_until_leaving_editor() {
         request(event);
         assert_eq!(document.active_element(), Some(fixture.root()));
     }
+    // The list of suggestions has a field of its own. What is typed there stays there: the next
+    // letter in the text would take the place of the marked words.
+    request(dxeditor::EngineEvent::EntityPickerRequest {
+        request_id: 3,
+        mode: "link".into(),
+    });
+    let search = document
+        .create_element("input")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    overlay.append_child(&search).unwrap();
+    search.focus().unwrap();
+    for query in ["a", "ab"] {
+        DomHost::run(&fixture.host, Command::SetSuggestionQuery(query.into()));
+        assert_eq!(document.active_element(), Some(search.clone().into()));
+    }
     // Everything else stays in the menu.
     button.focus().unwrap();
     request(dxeditor::EngineEvent::CopyBlockLink { uid: "p".into() });
@@ -1667,4 +1684,57 @@ fn composer_clear_restores_empty_placeholder_state_and_undo() {
     assert_eq!(fixture.change_count(), 1);
     DomHost::run(&fixture.host, Command::Undo);
     assert_eq!(fixture.text(), "clear me\nsecond line");
+}
+
+#[wasm_bindgen_test]
+fn a_text_that_is_only_read_gives_wide_blocks_the_free_room() {
+    use dioxus::prelude::*;
+    let row = |cell: &str| format!("| {} |\n", vec![cell; 9].join(" | "));
+    let wide = format!(
+        "{}{}{}",
+        row("A heading that is long enough"),
+        row("---"),
+        row("a cell with quite a few words")
+    );
+    let small = "| h |\n| --- |\n| x |\n";
+    let value = format!("{}\n\n{wide}\n{small}", "words ".repeat(300));
+    #[component]
+    fn Reader(value: String) -> Element {
+        rsx! { dxeditor::MarkdownEditor { value, readonly: true, on_change: |_| {} } }
+    }
+    let mut reader = VirtualDom::new_with_props(Reader, ReaderProps { value });
+    reader.rebuild_in_place();
+    let html = dioxus_ssr::render(&reader);
+    let document = web_sys::window().unwrap().document().unwrap();
+    let page = document.create_element("div").unwrap();
+    page.set_inner_html(&html);
+    document.body().unwrap().append_child(&page).unwrap();
+    let edges = |selector: &str| -> Vec<(i32, i32)> {
+        let found = page.query_selector_all(selector).unwrap();
+        (0..found.length())
+            .map(|at| {
+                let element: web_sys::Element = found.item(at).unwrap().dyn_into().unwrap();
+                let place = element.get_bounding_client_rect();
+                (place.left().round() as i32, place.right().round() as i32)
+            })
+            .collect()
+    };
+    for (before, after) in [(0, 0), (0, 300), (150, 150)] {
+        let style = format!(
+            "width: 600px; margin-left: 200px; --dx-before: {before}px; --dx-after: {after}px"
+        );
+        page.set_attribute("style", &style).unwrap();
+        let root = page
+            .query_selector(".dxeditor__document")
+            .unwrap()
+            .unwrap()
+            .get_bounding_client_rect();
+        let padding = 28;
+        let text = edges("p")[0];
+        assert_eq!(text.0, root.left().round() as i32 + padding);
+        let tables = edges(".tableWrapper");
+        let all = (text.0 - before, text.1 + after);
+        assert_eq!(tables, [all, text], "{before} {after}");
+    }
+    page.remove();
 }

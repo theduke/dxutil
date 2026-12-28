@@ -53,8 +53,8 @@ pub fn Editor(
             crate::image_links::link_component_images(&mut document);
         }
         return rsx! {
-            Style { css: styles::EDITOR }
-            div { class: "dxeditor", crate::render_v2::ReadOnlyDocumentV2 { document, entity_links } }
+            Style { css: styles::READER }
+            div { class: "dxeditor dxeditor--read-only", crate::render_v2::ReadOnlyDocumentV2 { document, entity_links } }
         };
     }
     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]

@@ -6,7 +6,7 @@ pub use component_editor::{
     ComponentChange, ComponentEditor, ComponentEditorEvent, ComponentEditorHandle,
 };
 pub use islands::{IslandContext, IslandRegistry, IslandRenderer, IslandState};
-pub use list_marker::list_marker;
+pub use list_marker::ListDepth;
 pub use protocol::InsertAt;
 pub use protocol::PastedFile;
 mod block_spec;

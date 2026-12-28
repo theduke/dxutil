@@ -10,6 +10,11 @@
   color: var(--dx-text, #17202a);
 }
 
+/* Wide tables and code may leave the width of the text. */
+.dxeditor--read-only {
+  overflow: visible;
+}
+
 .dxeditor__toolbar,
 .dxeditor__status {
   display: flex;

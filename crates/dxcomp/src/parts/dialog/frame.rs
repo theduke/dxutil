@@ -58,6 +58,7 @@ pub(super) fn Frame(
     #[props(default)]
     drag: f64,
     #[props(default)] layer: Option<NodeRef>,
+    #[props(default)] onkeydown: Option<Callback<KeyboardEvent>>,
     node: NodeRef,
     children: Element,
 ) -> Element {
@@ -139,6 +140,12 @@ pub(super) fn Frame(
             onmousedown: move |event| event.stop_propagation(),
             ontouchstart: move |event| event.stop_propagation(),
             onkeydown: move |event| {
+                if let Some(onkeydown) = onkeydown {
+                    onkeydown.call(event.clone());
+                    if !event.propagates() {
+                        return;
+                    }
+                }
                 // In the browser the page has seen it before.
                 if event.key() == Key::Escape && !event.is_composing() && dom::dismiss_top() {
                     event.prevent_default();

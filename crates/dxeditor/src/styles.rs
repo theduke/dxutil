@@ -3,8 +3,17 @@ use dioxus::prelude::*;
 pub(crate) const EDITOR: &str = include_str!("component.css");
 /// How the blocks of a document look, below an element with the class `dx-doc`. The editor brings
 /// it along. A page that only shows documents and draws the same elements mounts it itself.
-pub const BLOCK_STYLES: &str = include_str!("profiles/blocks.css");
+pub const BLOCK_STYLES: &str = concat!(
+    include_str!("profiles/widths.css"),
+    include_str!("profiles/blocks.css")
+);
+/// For a text that is only read, whose elements are not those of the editor.
+pub(crate) const READER: &str = concat!(
+    include_str!("component.css"),
+    include_str!("profiles/widths.css")
+);
 pub(crate) const BLOCKS: &str = concat!(
+    include_str!("profiles/widths.css"),
     include_str!("profiles/blocks.css"),
     include_str!("profiles/chrome.css")
 );

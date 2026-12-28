@@ -3,12 +3,7 @@
    its children in `.dx-block-group`; `data-list`, `data-number`, `data-checked` stand on the block,
    `data-text-color`, `data-background-color`, `data-icon` on the block or its content.
    The space above belongs to a block by its kind, never to its neighbours.
-   A block is as wide as the text, `wide` or `full`. The page around it says in `--dx-before` and
-   `--dx-after` how much room is free on the two sides of the text; without it every block has the
-   width of the text.
-   An island or a block of the page names its own width in `data-width`. */
-@property --dx-before { syntax: "<length>"; inherits: true; initial-value: 0px; }
-@property --dx-after { syntax: "<length>"; inherits: true; initial-value: 0px; }
+   How wide a block is stands in `widths.css`. */
 .dx-doc {
   --e-text: var(--dx-text, #26241f); --e-muted: var(--dx-text-muted, #65625b);
   --e-surface: var(--dx-surface, #fff); --e-side: var(--dx-surface-side, #f5f4f1);
@@ -26,34 +21,13 @@
   --e-blue: var(--dx-hue-blue, #3f7fc0); --e-purple: var(--dx-hue-purple, #8560ba);
   --e-pink: var(--dx-hue-pink, #c05892); --e-red: var(--dx-hue-red, #c44b45);
   --e-brown: color-mix(in oklab, var(--e-orange) 48%, var(--e-gray));
-  --e-wide: 320px; --e-size: 15px; --e-line: 25px; --e-indent: 26px;
+  --e-size: 15px; --e-line: 25px; --e-indent: 26px;
   font-size: var(--e-size); line-height: var(--e-line); color: var(--e-text);
 }
-.dx-doc .dx-block { --e-before: 0px; --e-after: 0px; position: relative; min-width: 0; margin: 2px calc(-1 * var(--e-after)) 2px calc(-1 * var(--e-before)); scroll-margin-block: 88px 120px; overflow-wrap: anywhere; }
+.dx-doc .dx-block { position: relative; min-width: 0; margin-block: 2px; scroll-margin-block: 88px 120px; overflow-wrap: anywhere; }
 .dx-doc .dx-block > :is(p, div[data-inline-container], .dx-block-control-content) { margin: 0; padding: 2px 0; min-height: var(--e-line); }
 .dx-doc .dx-block-group .dx-block-group { margin-left: var(--e-indent); }
 .dx-doc .dx-block-group[hidden] { display: none; }
-
-/* Width. `--e-before` and `--e-after` are how far a block reaches out of the text on each side. That
-   is the same at every depth, as all blocks end at the same edge. A wide block takes `--e-wide` more
-   than the text, half of it on each side if there is room. */
-.dx-doc .dx-block:is([data-container=columns], [data-width=wide], :has(> .dxeditor-island > .dxeditor-island-root > [data-width=wide])) { --e-before: min(var(--dx-before), var(--e-wide) / 2); --e-after: min(var(--dx-after), var(--e-wide) - var(--e-before)); }
-.dx-doc .dx-block:is([data-width=full], :has(> .dxeditor-island > .dxeditor-island-root > [data-width=full])) { --e-before: var(--dx-before); --e-after: var(--dx-after); }
-/* What lies in a frame of its own ends at that. */
-.dx-doc :is([data-part=column], .dxeditor-island, [data-width] > *) { --dx-before: 0px; --dx-after: 0px; }
-/* These take of the width what their content needs, and at least that of the text. The space on both
-   sides gives way only then, so that a small picture begins with the text. With blocks below it
-   one stays with them. */
-.dx-doc .dx-block:is([data-block-kind=image], [data-block-kind=code], [data-block-kind=code_block], [data-block-kind=table]):not(:has(> .dx-block-group)) {
-  --e-before: min(var(--dx-before), var(--e-wide) / 2); --e-after: min(var(--dx-after), var(--e-wide) - var(--e-before)); display: flex;
-  &[data-block-kind=table] { --e-before: var(--dx-before); --e-after: var(--dx-after); }
-  &::before { content: ''; flex: 0 1 var(--e-before); }
-  &::after { content: ''; flex: 0 1 var(--e-after); }
-  & > * { flex: none; }
-  /* Lines of code begin with the text and stay there while one types. */
-  &:is([data-block-kind=code], [data-block-kind=code_block]) { &::before { flex-shrink: 0; } & > * { max-width: calc(100% - var(--e-before)); } }
-}
-.dx-doc :is(.dx-table-wrapper, .dx-block > pre, .dx-doc-code) { box-sizing: border-box; width: max-content; min-width: calc(100% - var(--e-before, 0px) - var(--e-after, 0px)); max-width: 100%; }
 
 /* Headings */
 .dx-doc .dx-block > :is(h1, h2, h3, h4, h5, h6) { margin: 0; padding: 0; font-weight: 640; letter-spacing: -.011em; text-wrap: pretty; }
