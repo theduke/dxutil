@@ -98,14 +98,14 @@
 .dx-doc .dx-doc-code-head { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: 34px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--e-border); color: var(--e-muted); font: 12px/1 var(--dx-font, system-ui, sans-serif); }
 
 /* Table */
-.dx-doc .dx-table-wrapper { margin: 8px 0; overflow-x: auto; border: 1px solid var(--e-border); border-radius: 10px; background: linear-gradient(to right, var(--e-raised) 30%, transparent) left / 32px 100% no-repeat local, linear-gradient(to left, var(--e-raised) 30%, transparent) right / 32px 100% no-repeat local, linear-gradient(to right, var(--e-border), transparent) left / 10px 100% no-repeat scroll, linear-gradient(to left, var(--e-border), transparent) right / 10px 100% no-repeat scroll, var(--e-raised); }
+.dx-doc .dx-table-wrapper { margin: 8px 0; border: 1px solid var(--e-border); border-radius: 10px; background: linear-gradient(to right, var(--e-raised) 30%, transparent) left / 32px 100% no-repeat local, linear-gradient(to left, var(--e-raised) 30%, transparent) right / 32px 100% no-repeat local, linear-gradient(to right, var(--e-border), transparent) left / 10px 100% no-repeat scroll, linear-gradient(to left, var(--e-border), transparent) right / 10px 100% no-repeat scroll, var(--e-raised); }
 .dx-doc .dx-table-wrapper table { width: 100%; margin: 0; border: 0; border-collapse: separate; border-spacing: 0; table-layout: auto; overflow: visible; font-size: 14px; line-height: 21px; }
 /* With widths set by hand it is as wide as they are together; a percentage would count as endless. */
 .dx-doc .dx-table-wrapper table:has(> colgroup > col) { table-layout: fixed; width: 1px; min-width: 100%; }
-.dx-doc .dx-table-wrapper :is(td, th) { position: relative; box-sizing: border-box; min-width: 96px; max-width: 420px; padding: 8px 12px; border: 0; border-right: 1px solid var(--e-border); border-bottom: 1px solid var(--e-border); vertical-align: top; text-align: start; }
+.dx-doc .dx-table-wrapper :is(td, th) { position: relative; padding: 8px 12px; border: 0; border-right: 1px solid var(--e-border); border-bottom: 1px solid var(--e-border); vertical-align: top; text-align: start; }
 .dx-doc .dx-table-wrapper :is(td, th):last-child { border-right: 0; }
 .dx-doc .dx-table-wrapper tr:last-child > :is(td, th) { border-bottom: 0; }
-.dx-doc .dx-table-wrapper th { overflow-wrap: break-word; background: var(--e-side); color: var(--e-muted); font-weight: 550; }
+.dx-doc .dx-table-wrapper th { background: var(--e-side); color: var(--e-muted); font-weight: 550; }
 
 /* Images */
 .dx-doc .dx-doc-image { position: relative; max-width: 100%; margin: 8px 0; }

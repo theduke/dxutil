@@ -1732,7 +1732,7 @@ fn a_text_that_is_only_read_gives_wide_blocks_the_free_room() {
         let padding = 28;
         let text = edges("p")[0];
         assert_eq!(text.0, root.left().round() as i32 + padding);
-        let tables = edges(".tableWrapper");
+        let tables = edges(".dx-table-wrapper");
         let all = (text.0 - before, text.1 + after);
         assert_eq!(tables, [all, text], "{before} {after}");
     }

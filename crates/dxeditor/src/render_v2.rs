@@ -312,7 +312,7 @@ fn TableV2(
     });
     let header_row = if header { Some(rows.remove(0)) } else { None };
     rsx! {
-        div { class: "tableWrapper",
+        div { class: "dx-table-wrapper",
             table {
                 if let Some(row) = header_row {
                     thead { TableRowV2 { row, header: true, entity_links: entity_links.clone() } }

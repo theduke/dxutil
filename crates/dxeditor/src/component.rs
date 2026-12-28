@@ -7,7 +7,7 @@ use crate::{
         COMPONENT_LIST_ITEM, COMPONENT_MENTION, COMPONENT_PARAGRAPH, COMPONENT_QUOTE,
         COMPONENT_TABLE, EditorDocument, InlineNode, Mark, NodeContent,
     },
-    format::DecodeOptions,
+    format::{DecodeOptions, DecodedDocument, FormatSourceState},
 };
 use dioxus::prelude::*;
 use serde_json::Value;
@@ -33,7 +33,10 @@ pub fn Editor(
         decode_editor_payload(&input_catalog, &value)
     }));
     let decoded = decoded.read().clone();
-    let source_document = decoded.as_ref().ok().cloned().unwrap_or_default();
+    let source_document = decoded
+        .as_ref()
+        .map(|decoded| decoded.document.clone())
+        .unwrap_or_default();
     let projection = use_memo(use_reactive((&source_document,), move |(document,)| {
         crate::engine::markdown_blocks::to_blocks(&document)
     }));
@@ -41,14 +44,13 @@ pub fn Editor(
     let mut error = use_signal(String::new);
     #[allow(unused_mut)]
     let mut last_emitted = use_signal(|| None::<EditorPayload>);
-    let last_projection =
-        use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<ComponentDocumentV2>)));
+    let edited = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<Edited>)));
     let Some(standard) = decoded.as_ref().ok() else {
         let message = decoded.as_ref().err().cloned().unwrap_or_default();
         return rsx! { div { role: "alert", class: "dxeditor__error", "{message}" } };
     };
     if readonly {
-        let mut document = standard.clone();
+        let mut document = standard.document.clone();
         if images_as_links {
             crate::image_links::link_component_images(&mut document);
         }
@@ -65,7 +67,7 @@ pub fn Editor(
             last_emitted,
             standard,
             projection,
-            last_projection,
+            edited,
         );
         let raw = value
             .value
@@ -87,14 +89,18 @@ pub fn Editor(
     }
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
     {
-        let blocks = if last_emitted.peek().as_ref() == Some(&value) {
-            last_projection
-                .borrow()
-                .clone()
-                .unwrap_or_else(|| projection.read().clone())
-        } else {
-            projection.read().clone()
-        };
+        // The editor's own value came back: go on with the document it was made of.
+        let own = edited
+            .borrow()
+            .clone()
+            .filter(|_| last_emitted.peek().as_ref() == Some(&value));
+        let Edited {
+            blocks,
+            source_state,
+        } = own.unwrap_or_else(|| Edited {
+            blocks: projection.read().clone(),
+            source_state: standard.source_state.clone(),
+        });
         // The input catalog describes persisted standard nodes. The editing
         // schema has block containers and permits only persistable commands.
         let mut editing_catalog = EditorCatalog::markdown_notes();
@@ -112,9 +118,12 @@ pub fn Editor(
                 on_invalid_change: move |message| error.set(message),
                 on_change: move |change: crate::ComponentChange| {
                     let standard = crate::engine::markdown_blocks::to_standard(&change.document);
-                    match encode_editor_payload(&catalog, &standard, &output_format) {
+                    match encode_editor_payload(&catalog, &standard, &output_format, source_state.clone()) {
                         Ok(payload) => {
-                            *last_projection.borrow_mut() = Some(change.document);
+                            *edited.borrow_mut() = Some(Edited {
+                                blocks: change.document,
+                                source_state: source_state.clone(),
+                            });
                             if last_emitted.peek().as_ref() != Some(&payload) {
                                 last_emitted.set(Some(payload.clone()));
                                 on_change.call(payload);
@@ -130,10 +139,18 @@ pub fn Editor(
     }
 }
 
+/// What the editor shows, and what it was read from: blocks that nobody changed keep that text.
+#[derive(Clone)]
+#[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
+struct Edited {
+    blocks: ComponentDocumentV2,
+    source_state: Option<FormatSourceState>,
+}
+
 fn decode_editor_payload(
     catalog: &EditorCatalog,
     payload: &EditorPayload,
-) -> Result<ComponentDocumentV2, String> {
+) -> Result<DecodedDocument, String> {
     catalog
         .document_formats()
         .decode(
@@ -144,7 +161,6 @@ fn decode_editor_payload(
                 ..DecodeOptions::default()
             },
         )
-        .map(|decoded| decoded.document)
         .map_err(|error| error.to_string())
 }
 
@@ -153,6 +169,7 @@ fn encode_editor_payload(
     catalog: &EditorCatalog,
     document: &ComponentDocumentV2,
     format: &str,
+    source_state: Option<FormatSourceState>,
 ) -> Result<EditorPayload, String> {
     catalog
         .document_formats()
@@ -160,7 +177,10 @@ fn encode_editor_payload(
             document,
             format,
             catalog.component_specs(),
-            crate::EncodeOptions::default(),
+            crate::EncodeOptions {
+                source_state,
+                ..Default::default()
+            },
         )
         .map(|encoded| encoded.payload)
         .map_err(|error| match error {
@@ -383,11 +403,15 @@ mod tests {
             serde_json::to_value(EditorDocument::plain_text("hello")).unwrap(),
         );
         let catalog = EditorCatalog::default();
-        let document = decode_editor_payload(&catalog, &payload).unwrap();
+        let document = decode_editor_payload(&catalog, &payload).unwrap().document;
         assert_eq!(document.text_content(), "hello");
-        let encoded =
-            encode_editor_payload(&catalog, &document, crate::document::DOCUMENT_SCHEMA_V1)
-                .unwrap();
+        let encoded = encode_editor_payload(
+            &catalog,
+            &document,
+            crate::document::DOCUMENT_SCHEMA_V1,
+            None,
+        )
+        .unwrap();
         let restored: EditorDocument = serde_json::from_value(encoded.value).unwrap();
         assert_eq!(restored.text_content(), "hello");
     }

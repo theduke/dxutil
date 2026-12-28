@@ -81,9 +81,11 @@ fn inline_images_are_split_and_canonicalized_without_losing_neighbor_text() {
     assert_eq!(blocks[1].content[0].kind.0, "image");
     assert_eq!(blocks[2].content[0].text_content(), " after");
     let canonical = encode(&to_standard(&editing));
-    assert!(canonical.contains("before "));
-    assert!(canonical.contains("![alt](https://example.com/a.png)"));
-    assert!(canonical.contains(" after"));
+    let parts = canonical.split("\n\n").collect::<Vec<_>>();
+    assert_eq!(
+        parts,
+        ["before", "![alt](https://example.com/a.png)", "after"]
+    );
 }
 
 #[test]
@@ -146,6 +148,43 @@ fn engine_normalization_and_new_inline_atoms_remain_persistable() {
     engine.run(Command::HardBreak);
     let standard = to_standard(engine.document());
     assert!(encode(&standard).contains("new"));
+}
+
+#[test]
+fn an_edit_in_the_editor_changes_its_own_block_only() {
+    use dxeditor::engine::{Command, EditorEngine, EngineOptions, Profile};
+    let rest = "* one\n* two\n    * deep\n\n\nIt _is_ 1\\.2  \nand\nmore\n\n| a|b |\n|-|:-:|\n| 1 | 2 |\n\n* * *\n\n[x]: https://example.com\n";
+    let source = format!("File a_b costs 2 * 3.\n\n{rest}");
+    let decoded = MarkdownDocumentFormat::new()
+        .decode(
+            &EditorPayload::new("markdown", serde_json::json!(source)),
+            EditorCatalog::default().component_specs(),
+            DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut engine = EditorEngine::new(
+        to_blocks(&decoded.document),
+        &EditorCatalog::markdown_notes(),
+        Profile::MarkdownNotes,
+        EngineOptions::default(),
+    )
+    .unwrap();
+    engine.run(Command::InsertText("My ".into()));
+    let options = EncodeOptions {
+        source_state: decoded.source_state,
+        ..Default::default()
+    };
+    let encoded = MarkdownDocumentFormat::new()
+        .encode(
+            &to_standard(engine.document()),
+            EditorCatalog::default().component_specs(),
+            options,
+        )
+        .unwrap();
+    assert_eq!(
+        encoded.payload.value.as_str().unwrap(),
+        format!("My File a_b costs 2 * 3.\n\n{rest}")
+    );
 }
 
 #[test]

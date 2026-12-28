@@ -28,8 +28,10 @@
   /* Lines of code begin with the text and stay there while one types. */
   &:is([data-block-kind=code], [data-block-kind=code_block]) { &::before { flex-shrink: 0; } & > * { max-width: calc(100% - var(--e-before)); } }
 }
-:is(.dx-doc, .dxeditor__read-only) :is(.dx-table-wrapper, .dx-block > :is(pre, .tableWrapper), .dx-doc-code) { box-sizing: border-box; width: max-content; min-width: calc(100% - var(--e-before, 0px) - var(--e-after, 0px)); max-width: 100%; }
+:is(.dx-doc, .dxeditor__read-only) :is(.dx-table-wrapper, .dx-block > pre, .dx-doc-code) { box-sizing: border-box; width: max-content; min-width: calc(100% - var(--e-before, 0px) - var(--e-after, 0px)); max-width: 100%; }
 /* A quote has its own frame. */
 .dxeditor__read-only blockquote { --dx-before: 0px; --dx-after: 0px; }
-.dxeditor__read-only .dx-block > :is(pre, .tableWrapper) { overflow-x: auto; }
+/* A cell gives no word away for room: the table scrolls instead. */
+:is(.dx-doc, .dxeditor__read-only) .dx-table-wrapper { overflow-x: auto; & :is(td, th) { box-sizing: border-box; min-width: 96px; max-width: 420px; overflow-wrap: break-word; } }
+.dxeditor__read-only .dx-block > pre { overflow-x: auto; }
 .dxeditor__read-only .dx-block[data-block-kind=image] > *, .dxeditor__read-only .dx-block[data-block-kind=image] img { max-width: 100%; }
