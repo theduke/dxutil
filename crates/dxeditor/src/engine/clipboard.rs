@@ -597,19 +597,71 @@ pub fn normalize_line_endings(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+/// Whether a text of several lines is clearly meant as Markdown. Lines that also occur in
+/// other texts (a comment with `#`, a dash in a mail) are no proof: a heading stands alone, a
+/// table has its delimiter row, a fence is closed. Lists and quotes count if the rest has no
+/// line breaks, which Markdown would join.
 pub fn looks_like_markdown(text: &str) -> bool {
-    let normalized = normalize_line_endings(text);
-    normalized.contains('\n')
-        && normalized.lines().any(|line| {
-            let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
-            (hashes > 0 && hashes <= 6 && line.as_bytes().get(hashes) == Some(&b' '))
-                || ["- ", "* ", "+ ", "> ", "```"]
-                    .iter()
-                    .any(|prefix| line.starts_with(prefix))
-                || line.split_once(". ").is_some_and(|(number, _)| {
-                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-                })
+    let text = normalize_line_endings(text);
+    let lines = text.lines().map(str::trim_end).collect::<Vec<_>>();
+    let line = |index: usize| lines.get(index).copied().unwrap_or_default();
+    if lines.len() < 2 {
+        return false;
+    }
+    let fences = lines
+        .iter()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count();
+    let has_heading = (0..lines.len()).any(|index| {
+        is_heading(line(index))
+            && line(index + 1).is_empty()
+            && (index == 0 || line(index - 1).is_empty())
+    });
+    let has_table = (1..lines.len())
+        .any(|index| line(index - 1).contains('|') && is_table_delimiter(line(index)));
+    has_heading || has_table || fences >= 2 || is_list_text(&lines)
+}
+
+fn is_heading(line: &str) -> bool {
+    let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
+    (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ')
+}
+
+fn is_table_delimiter(line: &str) -> bool {
+    line.contains('|') && line.contains("--") && line.chars().all(|c| "|-: ".contains(c))
+}
+
+fn is_list_line(line: &str) -> bool {
+    ["- ", "* ", "+ ", "> "]
+        .iter()
+        .any(|sign| line.starts_with(sign))
+        || line.split_once(". ").is_some_and(|(number, _)| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
         })
+}
+
+/// At least two lines of lists or quotes, between paragraphs of one line each.
+fn is_list_text(lines: &[&str]) -> bool {
+    let mut items = 0;
+    for paragraph in lines.split(|line| line.is_empty()) {
+        // A line may lead to its list ("Needed:").
+        let list = match paragraph {
+            [first, rest @ ..] if !is_list_line(first.trim_start()) => rest,
+            all => all,
+        };
+        // What an item continues with is indented.
+        if !list
+            .iter()
+            .all(|line| is_list_line(line.trim_start()) || line.starts_with([' ', '\t']))
+        {
+            return false;
+        }
+        items += list
+            .iter()
+            .filter(|line| is_list_line(line.trim_start()))
+            .count();
+    }
+    items >= 2
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

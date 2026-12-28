@@ -351,9 +351,7 @@ fn rules_own_history_step_and_backspace_undo() {
 fn inline_rules_preserve_tail_and_marks() {
     for (input, expected) in [
         ("**bold**", "bold"),
-        ("__bold__", "bold"),
         ("*italic*", "italic"),
-        ("_italic_", "italic"),
         ("~~strike~~", "strike"),
         ("`code`", "code"),
     ] {
@@ -368,6 +366,37 @@ fn inline_rules_preserve_tail_and_marks() {
                 .any(|m| m.kind.0 == expected),
             "{input}"
         );
+    }
+}
+#[test]
+fn underscores_format_whole_words_only() {
+    for (input, expected, mark) in [
+        ("a __bold__ ", "a bold ", Some("bold")),
+        ("_italic_, ", "italic, ", Some("italic")),
+        ("(see _two words_ ", "(see two words ", Some("italic")),
+        ("_italic_\n", "italic", Some("italic")),
+        ("__init__.py ", "__init__.py ", None),
+        ("file_names_ a_b_c ", "file_names_ a_b_c ", None),
+        ("_private ", "_private ", None),
+        ("_italic_", "_italic_", None),
+    ] {
+        let mut e = engine("");
+        let block = uid(&e);
+        for character in input.chars() {
+            match character {
+                '\n' => {
+                    e.handle(EngineInput::InsertParagraph);
+                }
+                _ => type_text(&mut e, &character.to_string()),
+            }
+        }
+        let nodes = &model::content(e.document(), &block).unwrap().content;
+        assert_eq!(dxeditor::engine::text::plain(nodes), expected, "{input}");
+        let marks = nodes.iter().flat_map(|node| &node.marks);
+        let marks = marks.map(|mark| mark.kind.0.as_str()).collect::<Vec<_>>();
+        assert_eq!(marks, Vec::from_iter(mark), "{input}");
+        let blocks = model::children(e.document(), None).unwrap().len();
+        assert_eq!(blocks, 1 + input.matches('\n').count(), "{input}");
     }
 }
 #[test]

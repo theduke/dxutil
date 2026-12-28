@@ -734,22 +734,7 @@ impl EditorEngine {
                 self.typed_mention_trigger = text.ends_with('@');
                 let mut out = self.run(Command::InsertText(text));
                 if let Some(tx) = input_rules::transaction(self, false) {
-                    let mut snapshot = Some(self.doc.clone());
-                    for output in &mut out {
-                        if let EngineOutput::Changed {
-                            revision,
-                            dirty_blocks,
-                        } = output
-                        {
-                            if let Some(document) = snapshot.take() {
-                                *output = EngineOutput::ChangedSnapshot {
-                                    revision: *revision,
-                                    dirty_blocks: std::mem::take(dirty_blocks),
-                                    document,
-                                };
-                            }
-                        }
-                    }
+                    self.keep_snapshot(&mut out);
                     let closed = input_rules::closing_mark(self);
                     out.extend(input_rules::apply_transaction(self, tx));
                     if let Some(mark) = closed {
@@ -764,9 +749,18 @@ impl EditorEngine {
             }
             EngineInput::InsertParagraph => {
                 self.last_input_rule = false;
-                let out = input_rules::apply(self, true);
-                if out.is_empty() {
-                    self.run(Command::SplitBlock)
+                let kind = |engine: &Self| {
+                    let uid = commands::blocks::current_uid(engine)?;
+                    engine.content(&uid).map(|content| content.kind.clone())
+                };
+                let before = kind(self);
+                let mut out = input_rules::apply(self, true);
+                // A rule that makes another block of the line takes the Enter.
+                if kind(self) == before {
+                    self.last_input_rule = false;
+                    self.keep_snapshot(&mut out);
+                    out.extend(self.run(Command::SplitBlock));
+                    out
                 } else {
                     self.finish_outputs(out)
                 }
@@ -988,6 +982,24 @@ impl EditorEngine {
                 dirty_blocks: plan.dirty,
             },
         ])
+    }
+    /// Before another change follows in the same round: the change in `outputs` keeps the
+    /// document of its own revision.
+    fn keep_snapshot(&self, outputs: &mut [EngineOutput]) {
+        let changed = outputs.iter_mut().find_map(|output| match output {
+            EngineOutput::Changed {
+                revision,
+                dirty_blocks,
+            } => Some((*revision, std::mem::take(dirty_blocks), output)),
+            _ => None,
+        });
+        if let Some((revision, dirty_blocks, output)) = changed {
+            *output = EngineOutput::ChangedSnapshot {
+                revision,
+                dirty_blocks,
+                document: self.doc.clone(),
+            };
+        }
     }
     pub fn undo(&mut self) -> Vec<EngineOutput> {
         if self.options.read_only {
@@ -1966,14 +1978,13 @@ impl EditorEngine {
                     return vec![];
                 }
                 self.selection = request.selection;
-                let nodes = nodes.unwrap_or_else(|| {
-                    if let PendingKind::Markdown(text) = request.kind {
-                        clipboard::plain_blocks(&text)
-                    } else {
-                        Vec::new()
-                    }
-                });
-                return self.insert_pasted_blocks(nodes);
+                let PendingKind::Markdown(text) = request.kind else {
+                    return vec![];
+                };
+                return match nodes {
+                    Some(nodes) => self.insert_markdown(&text, nodes),
+                    None => self.insert_pasted_blocks(clipboard::plain_blocks(&text)),
+                };
             }
             HostResponse::MediaUrl { .. } => return Vec::new(),
         };
@@ -2400,7 +2411,8 @@ impl EditorEngine {
                             },
                         ) {
                             let blocks = markdown_blocks::to_blocks(&decoded.document);
-                            return self.insert_pasted_blocks(
+                            return self.insert_markdown(
+                                &text,
                                 model::children(&blocks, None).cloned().unwrap_or_default(),
                             );
                         }
@@ -2418,6 +2430,32 @@ impl EditorEngine {
         } else {
             self.run(Command::InsertText(text))
         }
+    }
+    /// Pastes `text` as it is and then, as a step of its own, what it says as Markdown, so
+    /// that one undo gives the text itself.
+    fn insert_markdown(
+        &mut self,
+        text: &str,
+        blocks: Vec<crate::ComponentNode>,
+    ) -> Vec<EngineOutput> {
+        let revision = self.revision;
+        let mut outputs = self.insert_pasted_blocks(clipboard::plain_blocks(text));
+        if blocks.is_empty() || self.revision == revision {
+            return outputs;
+        }
+        // Without a history nothing leads back to the text, which then stays.
+        let Some(back) = self.history.undo_transaction() else {
+            return outputs;
+        };
+        self.keep_snapshot(&mut outputs);
+        outputs.extend(self.batch_edit(TxKind::Paste, |engine| {
+            let mut outputs = engine
+                .transact(back)
+                .unwrap_or_else(|error| vec![error_output(error)]);
+            outputs.extend(engine.insert_pasted_blocks(blocks));
+            outputs
+        }));
+        outputs
     }
     fn insert_whole_blocks(&mut self, blocks: Vec<crate::ComponentNode>) -> Vec<EngineOutput> {
         self.insert_whole_blocks_mode(blocks, false)

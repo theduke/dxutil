@@ -247,3 +247,26 @@ fn selected_words_linked_to_an_item_are_saved_and_read_again() {
     assert!(paragraph.content.iter().all(|node| node.marks.is_empty()));
     assert_eq!(encode(&read), refused);
 }
+
+#[test]
+fn a_link_that_shows_its_address_is_written_once() {
+    let address = "https://example.com/a_b?c=1&d=*";
+    let titled = format!("[{address}]({address} \"title\")");
+    let longer = format!("[{address}/x]({address})");
+    for (source, written) in [
+        (
+            format!("See [{address}]({address}), **now**"),
+            format!("See <{address}>, **now**"),
+        ),
+        (
+            format!("**see <{address}>**"),
+            format!("**see <{address}>**"),
+        ),
+        (titled.clone(), titled),
+        (longer.clone(), longer),
+    ] {
+        let result = encode(&to_standard(&to_blocks(&decode(&source))));
+        assert_eq!(decode(&result), decode(&source), "{source}");
+        assert_eq!(result.trim_end().replace('\\', ""), written, "{source}");
+    }
+}

@@ -256,3 +256,38 @@ fn notes_html_strips_unrepresentable_marks_and_table_attributes() {
     }
     assert!(serialized.contains("bold"));
 }
+
+#[test]
+fn one_undo_after_pasted_markdown_gives_its_text() {
+    let source = "# Title\n\n2 \\* 3";
+    let kinds = |engine: &EditorEngine| {
+        let blocks = model::children(engine.document(), None).unwrap();
+        let blocks = blocks.iter().map(|block| block.content[0].clone());
+        blocks
+            .map(|own| {
+                (
+                    own.kind.0.clone(),
+                    dxeditor::engine::text::plain(&own.content),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let (mut engine, catalog) = new_engine(Profile::MarkdownNotes, "Hello world");
+    let before = kinds(&engine);
+    range(&mut engine);
+    paste_text(&mut engine, source);
+    let read = kinds(&engine);
+    assert!(read.contains(&("heading".into(), "Title".into())));
+    assert!(read.iter().any(|(_, text)| text.starts_with("2 * 3")));
+    assert_valid(&engine, &catalog);
+    engine.undo();
+    let literal = kinds(&engine);
+    assert!(literal.iter().all(|(kind, _)| kind == "paragraph"));
+    assert!(literal.iter().any(|(_, text)| text.starts_with("# Title")));
+    assert!(literal.iter().any(|(_, text)| text.starts_with("2 \\* 3")));
+    engine.redo();
+    assert_eq!(kinds(&engine), read);
+    engine.undo();
+    engine.undo();
+    assert_eq!(kinds(&engine), before);
+}

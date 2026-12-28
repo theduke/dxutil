@@ -125,15 +125,25 @@ fn plain_blocks_preserve_empty_lines_and_markdown_detection() {
     assert_eq!(blocks_to_plain_text(&nodes), "a\n\nb\n");
     assert!(nodes.iter().all(|node| node.id.is_some()));
     for markdown in [
-        "# Heading\ntext",
+        "# Heading\n\ntext\nin two lines",
         "1. first\n2. second",
-        "```rust\nlet x = 1;",
-        "hello\n> quote",
+        "Needed:\n- one\n  - two\n    more\n\nThanks",
+        "> a quote\n> of two lines",
+        "Run\n```rust\nlet x = 1;\n```",
+        "| a | b |\n| --- | :-: |\n| 1 | 2 |",
     ] {
         assert!(looks_like_markdown(markdown));
     }
-    for plain in ["# One line", "hello\nworld", "####### no\nhello"] {
-        assert!(!looks_like_markdown(plain));
+    for plain in [
+        "# One line",
+        "hello\nworld",
+        "####### no\n\nhello",
+        "# the port\nport = 1\n# the host\nhost = 2",
+        "- one\n- two\n\nRegards,\nAda",
+        "well\n- as I said",
+        "a | b\n--------",
+    ] {
+        assert!(!looks_like_markdown(plain), "{plain}");
     }
 }
 

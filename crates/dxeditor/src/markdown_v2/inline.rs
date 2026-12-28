@@ -229,11 +229,54 @@ impl InlineText {
         line.render()
     }
 
+    /// The address that begins here, if it is a link whose text is that address: `<address>` says
+    /// it once.
+    fn address_at(&self, index: usize) -> Option<&str> {
+        let (_, marks) = &self.units[index];
+        let link = marks.iter().find(|mark| is_link(mark))?;
+        let begins = index == 0 || !self.units[index - 1].1.contains(link);
+        if !begins || link.attrs.keys().any(|name| name != "href") {
+            return None;
+        }
+        let address = link.attrs.get("href")?.as_str()?;
+        let units = self.units[index..].iter();
+        let mut linked = units.take_while(|(_, of_unit)| of_unit.contains(link));
+        let is_its_text = address.chars().all(|character| {
+            let unit = linked.next();
+            unit.is_some_and(|(unit, of_unit)| *unit == Unit::Char(character) && of_unit == marks)
+        }) && linked.next().is_none();
+        let read = format!("<{address}>");
+        let is_read = || {
+            starts_with(
+                &read,
+                |event| matches!(event, Event::Start(Tag::Link { dest_url, .. }) if **dest_url == *address),
+            )
+        };
+        (is_its_text && is_read()).then_some(address)
+    }
+
     /// Opens and closes the marks, those outside that go on the longest.
     fn tokens(&self) -> Vec<Token> {
         let mut tokens = Vec::new();
         let mut open: Vec<(ComponentMark, char)> = Vec::new();
+        // Up to here an address has said it all.
+        let mut written = 0;
         for (index, (unit, marks)) in self.units.iter().enumerate() {
+            if index < written {
+                continue;
+            }
+            let address = self.address_at(index);
+            // Its sign is the `<` of the address itself, not a mark around it.
+            let marks = &match &address {
+                Some(_) => Rc::new(
+                    marks
+                        .iter()
+                        .filter(|mark| !is_link(mark))
+                        .cloned()
+                        .collect(),
+                ),
+                None => marks.clone(),
+            };
             let kept = open
                 .iter()
                 .take_while(|(mark, _)| marks.contains(mark))
@@ -282,6 +325,11 @@ impl InlineText {
                 };
                 tokens.push(Token::Open(sign, sign_count(&mark.kind.0)));
                 open.push((mark.clone(), sign));
+            }
+            if let Some(address) = address {
+                written = index + address.chars().count();
+                tokens.push(Token::Raw(format!("<{address}>")));
+                continue;
             }
             match unit {
                 Unit::Char(character) => tokens.push(Token::Char(*character, Form::Plain)),
@@ -887,6 +935,10 @@ impl Line {
 
 fn ends_word(rest: &str) -> bool {
     rest.is_empty() || rest.starts_with([' ', '\t'])
+}
+
+fn is_link(mark: &ComponentMark) -> bool {
+    mark.kind.0 == "link"
 }
 
 /// The box of a task at the start of a list item.
