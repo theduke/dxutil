@@ -600,12 +600,24 @@ impl DomHost {
         // A parent document can receive island attribute updates while a
         // nested editor owns focus. Its retained selection must not take over
         // the browser's single selection (and with it keyboard focus).
+        // A selection written into the text also gives it the focus. So while
+        // nobody has it, only a text that had it, or is asked to take it, may
+        // write one: a page that opens with a text stays unfocused.
+        let takes_focus = self.engine.borrow().focused
+            || output
+                .iter()
+                .any(|output| matches!(output, EngineOutput::Focus { .. }));
         let owns_selection = self.root.owner_document().is_some_and(|document| {
-            document.active_element().is_none_or(|active| {
-                active.tag_name() == "BODY"
-                    || (self.owns_focus(&active)
-                        && !(self.root.contains(Some(&active)) && is_form_control(&active)))
-            })
+            match document
+                .active_element()
+                .filter(|active| active.tag_name() != "BODY")
+            {
+                Some(active) => {
+                    self.owns_focus(&active)
+                        && !(self.root.contains(Some(&active)) && is_form_control(&active))
+                }
+                None => takes_focus,
+            }
         });
         if self.composing.is_none()
             && owns_selection

@@ -1,4 +1,6 @@
-.dxeditor {
+/* Without weight: every editor and reader brings this sheet along, also after
+   the sheet of a profile, whose box must win in any order. */
+:where(.dxeditor) {
   display: grid;
   width: min(100%, 980px);
   min-width: 0;

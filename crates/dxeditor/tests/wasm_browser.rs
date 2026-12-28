@@ -118,7 +118,9 @@ impl Fixture {
             .0
             .clone()
     }
+    /// As somebody does who writes: the text has the focus.
     fn set_caret(&self, container: InlineContainerRef, offset: usize) {
+        DomHost::run(&self.host, Command::Focus);
         DomHost::run(
             &self.host,
             Command::SetSelection(EditorSelection::caret(container, offset)),
@@ -319,6 +321,7 @@ fn selection_write_read_and_echo_do_not_emit_changes() {
         anchor: TextPoint::new(container.clone(), 2),
         head: TextPoint::new(container, 7),
     });
+    DomHost::run(&fixture.host, Command::Focus);
     DomHost::run(&fixture.host, Command::SetSelection(selection.clone()));
     assert_eq!(selection_sync::read(&fixture.root()), Some(selection));
     fixture
@@ -1268,6 +1271,23 @@ fn parking_outer_island_keeps_nested_editor_islands_adopted_inside_it() {
     DomHost::run(&fixture.host, Command::RemoveNode(uid));
     assert_eq!(outer.parent_element(), Some(outer_parking));
     assert_eq!(nested.parent_element(), Some(outer));
+}
+
+#[wasm_bindgen_test]
+fn a_text_takes_the_focus_only_when_it_is_asked_to() {
+    let fixture = Fixture::new(vec![paragraph("A page that opens")]);
+    let document = fixture.wrapper.owner_document().unwrap();
+    let nobody = document.body().map(Into::into);
+    let output = fixture.engine().borrow_mut().replace_document(
+        model::document(vec![paragraph("What was loaded")]),
+        dxeditor::HistoryPolicy::Reset,
+    );
+    DomHost::publish(&fixture.host, output);
+    let caret = EditorSelection::caret(InlineContainerRef::Block(fixture.first_uid()), 4);
+    DomHost::run(&fixture.host, Command::SetSelection(caret));
+    assert_eq!(document.active_element(), nobody);
+    DomHost::run(&fixture.host, Command::Focus);
+    assert_eq!(document.active_element(), Some(fixture.root()));
 }
 
 #[wasm_bindgen_test]
