@@ -46,8 +46,14 @@ pub fn Editor(
     let mut last_emitted = use_signal(|| None::<EditorPayload>);
     let edited = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<Edited>)));
     let Some(standard) = decoded.as_ref().ok() else {
-        let message = decoded.as_ref().err().cloned().unwrap_or_default();
-        return rsx! { div { role: "alert", class: "dxeditor__error", "{message}" } };
+        // The text itself is never hidden, and can be repaired.
+        return rsx! {
+            Style { css: styles::EDITOR }
+            p { role: "status", class: "dxeditor__error", "This text can't be shown with its formatting." }
+            if value.value.is_string() {
+                SourceText { value, output_format, readonly, aria_label, on_change, onfocus, onblur }
+            }
+        };
     };
     if readonly {
         let mut document = standard.document.clone();
@@ -69,22 +75,9 @@ pub fn Editor(
             projection,
             edited,
         );
-        let raw = value
-            .value
-            .as_str()
-            .map(str::to_string)
-            .unwrap_or_else(|| value.value.to_string());
         return rsx! {
             Style { css: styles::EDITOR }
-            textarea {
-                class: "dxeditor__textarea", aria_label, value: raw,
-                onfocus: move |event| { if let Some(callback) = onfocus { callback.call(event); } },
-                onblur: move |event| { if let Some(callback) = onblur { callback.call(event); } },
-                oninput: move |event| {
-                    let payload = EditorPayload::new(output_format.clone(), Value::String(event.value()));
-                    on_change.call(payload);
-                },
-            }
+            SourceText { value, output_format, readonly, aria_label, on_change, onfocus, onblur }
         };
     }
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -105,6 +98,28 @@ pub fn Editor(
         // schema has block containers and permits only persistable commands.
         let mut editing_catalog = EditorCatalog::markdown_notes();
         *editing_catalog.suggestions_mut() = catalog.suggestions().clone();
+        let writing = catalog.clone();
+        let write = std::rc::Rc::new(move |blocks: ComponentDocumentV2| {
+            let (mut error, mut last_emitted) = (error, last_emitted);
+            let standard = crate::engine::markdown_blocks::to_standard(&blocks);
+            match encode_editor_payload(&writing, &standard, &output_format, source_state.clone()) {
+                Ok(payload) => {
+                    *edited.borrow_mut() = Some(Edited {
+                        blocks,
+                        source_state: source_state.clone(),
+                    });
+                    if last_emitted.peek().as_ref() != Some(&payload) {
+                        last_emitted.set(Some(payload.clone()));
+                        on_change.call(payload);
+                    }
+                    if !error.peek().is_empty() {
+                        error.set(String::new());
+                    }
+                }
+                Err(_) => error.set(crate::component_editor::NOT_SAVED.to_owned()),
+            }
+        });
+        let keep = write.clone();
         rsx! {
             crate::ComponentEditor {
                 document: blocks,
@@ -115,26 +130,43 @@ pub fn Editor(
                 entity_links,
                 onfocus,
                 onblur,
-                on_invalid_change: move |message| error.set(message),
-                on_change: move |change: crate::ComponentChange| {
-                    let standard = crate::engine::markdown_blocks::to_standard(&change.document);
-                    match encode_editor_payload(&catalog, &standard, &output_format, source_state.clone()) {
-                        Ok(payload) => {
-                            *edited.borrow_mut() = Some(Edited {
-                                blocks: change.document,
-                                source_state: source_state.clone(),
-                            });
-                            if last_emitted.peek().as_ref() != Some(&payload) {
-                                last_emitted.set(Some(payload.clone()));
-                                on_change.call(payload);
-                            }
-                            if !error.peek().is_empty() { error.set(String::new()); }
-                        }
-                        Err(message) => error.set(message),
-                    }
+                // The format decides what it can say: a text is not lost for a rule of the editor.
+                on_invalid_change: move |change: crate::InvalidChange| match change {
+                    crate::InvalidChange::Edit { document, .. } => keep(*document),
+                    crate::InvalidChange::Replacement { .. } => error.set(change.to_string()),
                 },
+                on_change: move |change: crate::ComponentChange| write(change.document),
             }
-            if !error().is_empty() { span { role: "status", "{error}" } }
+            if !error().is_empty() { p { role: "status", class: "dxeditor__error", "{error}" } }
+        }
+    }
+}
+
+/// The text as it is stored, without formatting.
+#[component]
+fn SourceText(
+    value: EditorPayload,
+    output_format: String,
+    readonly: bool,
+    aria_label: String,
+    on_change: EventHandler<EditorPayload>,
+    onfocus: Option<EventHandler<FocusEvent>>,
+    onblur: Option<EventHandler<FocusEvent>>,
+) -> Element {
+    let raw = value
+        .value
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| value.value.to_string());
+    rsx! {
+        textarea {
+            class: "dxeditor__textarea", aria_label, readonly, value: raw,
+            onfocus: move |event| { if let Some(callback) = onfocus { callback.call(event); } },
+            onblur: move |event| { if let Some(callback) = onblur { callback.call(event); } },
+            oninput: move |event| {
+                let payload = EditorPayload::new(output_format.clone(), Value::String(event.value()));
+                on_change.call(payload);
+            },
         }
     }
 }
@@ -183,10 +215,7 @@ fn encode_editor_payload(
             },
         )
         .map(|encoded| encoded.payload)
-        .map_err(|error| match error {
-            crate::FormatError::Validation(problem) => format!("{problem}: {:?}", problem.issues),
-            other => other.to_string(),
-        })
+        .map_err(|error| error.to_string())
 }
 
 #[component]
@@ -389,7 +418,7 @@ fn render_marked_text(text: String, marks: &[Mark], index: usize) -> Element {
 }
 
 fn safe_link_url(url: &str) -> bool {
-    crate::component_spec::is_safe_url(url)
+    crate::is_browser_url(url)
 }
 
 #[cfg(test)]

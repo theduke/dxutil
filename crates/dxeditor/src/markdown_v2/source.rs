@@ -2,7 +2,7 @@
 //! before keep their text, with the spaces and signs that somebody chose for it.
 use std::ops::Range;
 
-use super::{parse, write};
+use super::{read, write};
 use crate::{ComponentDocumentV2, ComponentNode, FormatError};
 
 /// The spaces of Markdown. Others, such as the one that keeps two words together, are text.
@@ -29,19 +29,19 @@ struct Part {
 }
 
 pub(super) fn write(source: &str, document: &ComponentDocumentV2) -> Result<String, FormatError> {
-    let before = write::meaning(&parse(source).document.root.content)?;
+    let before = write::meaning(&read(source)?.document.root.content)?;
     if before == write::meaning(&document.root.content)? {
         return Ok(source.to_owned());
     }
     let anew = write::document(document)?;
     let pieces = pieces(source)?;
-    let expected = write::meaning(&parse(&anew).document.root.content)?;
+    let expected = write::meaning(&read(&anew)?.document.root.content)?;
     let parts = parts(&pieces, document)?;
     // A block can lean on its neighbours, such as a list that ends at a paragraph. So take the
     // text only if it is read as the document, first with the empty lines as they were.
     for keeps_gaps in [true, false] {
         let text = join(source, &pieces, &parts, keeps_gaps);
-        if write::meaning(&parse(&text).document.root.content)? == expected {
+        if write::meaning(&read(&text)?.document.root.content)? == expected {
             return Ok(text);
         }
     }
@@ -49,7 +49,7 @@ pub(super) fn write(source: &str, document: &ComponentDocumentV2) -> Result<Stri
 }
 
 fn pieces(source: &str) -> Result<Vec<Piece<'_>>, FormatError> {
-    let parsed = parse(source);
+    let parsed = read(source)?;
     let mut pieces = Vec::new();
     let mut end = 0;
     for block in &parsed.blocks {

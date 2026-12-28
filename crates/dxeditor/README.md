@@ -46,6 +46,8 @@ the context `dxeditor::StyleLayer("name")`, and they go into that layer.
 add block kinds of your own with `EditorCatalog::register_block`. `IslandRegistry`
 mounts your Dioxus components inside blocks. `EntityLinkExtension` supplies entity search,
 preview, and open callbacks; entity links use `semantic:entity:<id>` URLs.
+`is_safe_url` is the one rule for the addresses of links, `is_browser_url` leaves out entities.
+Markdown with other addresses can be edited: such a link or image is kept as its source.
 
 Read-only `MarkdownEditor`, `Editor` and `DocumentView` take `images_as_links` for
 text from authors who must not make the reader's browser load an address.
@@ -53,7 +55,8 @@ text from authors who must not make the reader's browser load an address.
 `on_ready` provides a `ComponentEditorHandle` for commands, undo/redo, insertion,
 snapshots, and document replacement. `on_change` emits a validated
 `ComponentChange` containing the document, revision, and dirty block IDs.
-`on_invalid_change` reports invalid edits. Use `external_revision` to acknowledge
+`on_invalid_change` reports edits that the catalog does not allow, with the document,
+so that a host can keep what was typed. Use `external_revision` to acknowledge
 controlled updates and `HistoryPolicy` to choose replacement undo behavior.
 
 ## Features and platforms

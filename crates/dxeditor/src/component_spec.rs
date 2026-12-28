@@ -16,7 +16,7 @@ use crate::document_v2::{
     COMPONENT_PARAGRAPH_V2, COMPONENT_TABLE_CELL_V2, COMPONENT_TABLE_HEADER,
     COMPONENT_TABLE_ROW_V2, COMPONENT_TABLE_V2, COMPONENT_TASK_ITEM, COMPONENT_TASK_LIST,
     COMPONENT_TEXT_V2, COMPONENT_THEMATIC_BREAK, COMPONENT_UNKNOWN, ComponentDocumentV2,
-    ComponentId, ComponentNode, DocumentValidationError, MARK_BOLD_V2, MARK_CODE_V2,
+    ComponentId, ComponentMark, ComponentNode, DocumentValidationError, MARK_BOLD_V2, MARK_CODE_V2,
     MARK_ITALIC_V2, MARK_LINK_V2, MARK_STRIKE, UnknownComponentPolicy, ValidationIssue,
     ValidationLimits,
 };
@@ -1146,8 +1146,50 @@ fn has_safe_unknown_fallback(node: &ComponentNode) -> bool {
         && node.content.is_empty()
 }
 
+/// Whether a link may have this address: a page, a mail or phone address, or an item of the host.
+/// Every surface asks this one rule, before it makes, stores or shows a link.
 pub fn is_safe_url(url: &str) -> bool {
     is_safe_url_for_role(url, UrlRole::Hyperlink)
+}
+
+/// Whether the browser can open the address. The address of an item only means something to the
+/// host.
+pub fn is_browser_url(url: &str) -> bool {
+    is_safe_url(url) && entity_id_of_url(url).is_none()
+}
+
+const ENTITY_SCHEME: &str = "semantic:entity:";
+
+/// The address by which a link names an item of the host.
+pub fn entity_url(id: &str) -> String {
+    format!("{ENTITY_SCHEME}{id}")
+}
+
+/// The item that an address names.
+pub fn entity_id_of_url(url: &str) -> Option<&str> {
+    url.strip_prefix(ENTITY_SCHEME)
+        .filter(|id| is_entity_id(id))
+}
+
+pub(crate) fn is_entity_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control)
+}
+
+/// The mark of a link to a safe address. A link to an item has a mark of its own, without a title.
+pub(crate) fn link_mark(url: &str, title: Option<&str>) -> Option<ComponentMark> {
+    if let Some(id) = entity_id_of_url(url) {
+        let mut mark = ComponentMark::new("entity_link");
+        mark.attrs.insert("entity_id".into(), json!(id));
+        return Some(mark);
+    }
+    is_safe_url(url).then(|| {
+        let mut mark = ComponentMark::new("link");
+        mark.attrs.insert("href".into(), json!(url));
+        if let Some(title) = title.filter(|title| !title.is_empty()) {
+            mark.attrs.insert("title".into(), json!(title));
+        }
+        mark
+    })
 }
 
 /// Completes a link address as people type it: bare domains (`example.com`,
@@ -1183,6 +1225,9 @@ pub fn is_safe_media_url(url: &str) -> bool {
 }
 
 pub fn is_safe_url_for_role(url: &str, role: UrlRole) -> bool {
+    if role == UrlRole::Hyperlink && entity_id_of_url(url).is_some() {
+        return true;
+    }
     if url.is_empty()
         || url != url.trim()
         || url

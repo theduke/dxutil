@@ -211,7 +211,7 @@ fn FormatButtons(
             }
             if has("entity_link") && marked {
                 BarButton {
-                    label: "Link to entity",
+                    label: "Link to item",
                     icon: "entity_embed",
                     onclick: {
                         let handle = handle.clone();

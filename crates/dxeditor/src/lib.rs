@@ -3,7 +3,7 @@ pub use block_spec::{
     IslandSpec, PathStep,
 };
 pub use component_editor::{
-    ComponentChange, ComponentEditor, ComponentEditorEvent, ComponentEditorHandle,
+    ComponentChange, ComponentEditor, ComponentEditorEvent, ComponentEditorHandle, InvalidChange,
 };
 pub use islands::{IslandContext, IslandRegistry, IslandRenderer, IslandState};
 pub use list_marker::ListDepth;
@@ -46,9 +46,9 @@ pub use component_spec::{
     AttributeSpec, AttributeType, ClipboardPolicy, ComponentBehavior, ComponentCatalog,
     ComponentCatalogError, ComponentKind, ComponentSpec, ContentRule, DomDescriptor,
     FORMAT_MARKDOWN, FORMAT_PLAIN_TEXT, FORMAT_TYPED_DOCUMENT, FormatCapability, IdentityPolicy,
-    InsertGroup, InsertSpec, PlainTextFallback, UrlRole, is_safe_media_url, is_safe_url,
-    is_safe_url_for_role, normalize_link_url, register_standard_component_specs,
-    validate_component_document,
+    InsertGroup, InsertSpec, PlainTextFallback, UrlRole, entity_id_of_url, entity_url,
+    is_browser_url, is_safe_media_url, is_safe_url, is_safe_url_for_role, normalize_link_url,
+    register_standard_component_specs, validate_component_document,
 };
 pub use document::{
     BlockNode, EditorDocument, InlineNode, Mark, NodeContent, NodeId, TableCell, TableNode,

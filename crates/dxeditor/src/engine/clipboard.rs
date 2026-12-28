@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ClipboardPolicy, ComponentCatalog, ComponentNode, ComponentSpec, PlainTextFallback,
-    component_spec::{is_safe_media_url, is_safe_url},
+    component_spec::{entity_id_of_url, entity_url, is_entity_id, is_safe_media_url, is_safe_url},
     profiles::composer::ComposerValue,
 };
 
@@ -505,7 +505,7 @@ fn valid_node(
                 .attrs
                 .get("entity_id")
                 .and_then(Value::as_str)
-                .is_some_and(valid_entity_id)
+                .is_some_and(is_entity_id)
         {
             return false;
         }
@@ -618,20 +618,13 @@ pub enum ClassifiedUrl {
     External(String),
 }
 
-fn valid_entity_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control)
-}
-
 /// Resolve application entity URLs only against the actual page origin; URLs to
 /// another host that happen to contain `/entities/` remain ordinary links.
 pub fn classify_url(text: &str, origin: Option<&str>) -> Option<ClassifiedUrl> {
     if text != text.trim() || text.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return None;
     }
-    if let Some(id) = text
-        .strip_prefix("semantic:entity:")
-        .filter(|id| valid_entity_id(id))
-    {
+    if let Some(id) = entity_id_of_url(text) {
         return Some(ClassifiedUrl::Entity {
             id: id.into(),
             href: text.into(),
@@ -652,9 +645,9 @@ pub fn classify_url(text: &str, origin: Option<&str>) -> Option<ClassifiedUrl> {
                         return Some(ClassifiedUrl::External(text.into()));
                     }
                     let id = decode_path_segment(id)?;
-                    if valid_entity_id(&id) {
+                    if is_entity_id(&id) {
                         return Some(ClassifiedUrl::Entity {
-                            href: format!("semantic:entity:{id}"),
+                            href: entity_url(&id),
                             id,
                         });
                     }

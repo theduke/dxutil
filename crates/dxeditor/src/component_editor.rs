@@ -3,8 +3,8 @@ mod change_validation;
 use crate::engine::{Command, EditorEngine, EngineInput, EngineOptions, EngineOutput, Profile};
 use crate::styles::{self, Style};
 use crate::{
-    AttributeMap, ComponentDocumentV2, ComponentNode, EditorCatalog, EngineEvent, HistoryPolicy,
-    InsertAt,
+    AttributeMap, ComponentDocumentV2, ComponentNode, DocumentValidationError, EditorCatalog,
+    EngineEvent, HistoryPolicy, InsertAt,
 };
 use dioxus::core::{current_scope_id, parent_scope};
 use dioxus::html::HasFileData;
@@ -22,6 +22,25 @@ pub struct ComponentChange {
     pub dirty_blocks: Vec<String>,
 }
 pub type ComponentEditorEvent = EngineEvent;
+
+/// Undo takes back what the document or its format cannot say.
+pub(crate) const NOT_SAVED: &str =
+    "The last change can't be saved. Undo it, or copy your text before you leave.";
+
+/// A change that did not become a [`ComponentChange`]. `Display` says it to people, `Debug` has
+/// the reasons.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum InvalidChange {
+    /// What somebody wrote, and the catalog does not allow. The editor goes on showing it.
+    #[error("{NOT_SAVED}")]
+    Edit {
+        document: Box<ComponentDocumentV2>,
+        problem: DocumentValidationError,
+    },
+    /// Another document of the host, which the editor did not take.
+    #[error("A newer version of this text can't be shown here.")]
+    Replacement { problem: String },
+}
 
 type OutputHandler = Rc<dyn Fn(Vec<EngineOutput>)>;
 #[derive(Default)]
@@ -297,7 +316,9 @@ pub fn ComponentEditor(
     on_change: EventHandler<ComponentChange>,
     #[props(default)] on_ready: EventHandler<ComponentEditorHandle>,
     #[props(default)] on_event: EventHandler<ComponentEditorEvent>,
-    #[props(default)] on_invalid_change: EventHandler<String>,
+    /// Says a refused change in place of the editor, or keeps it in another way.
+    #[props(default)]
+    on_invalid_change: Option<EventHandler<InvalidChange>>,
     #[props(default)] ondrop: Option<EventHandler<DragEvent>>,
     #[props(default)] ondragover: Option<EventHandler<DragEvent>>,
     #[props(default)] onblur: Option<EventHandler<FocusEvent>>,
@@ -370,6 +391,10 @@ pub fn ComponentEditor(
     let callback: OutputHandler = Rc::new(move |outputs| {
         callback_runtime.in_scope(callback_scope, || {
             let mut error = error;
+            let mut refuse = move |change: InvalidChange| match on_invalid_change {
+                Some(host) => host.call(change),
+                None => error.set(change.to_string()),
+            };
             let Some(engine) = output_handle.engine() else {
                 return;
             };
@@ -440,9 +465,9 @@ pub fn ComponentEditor(
                                 });
                             }
                             Err(problem) => {
-                                let message = format!("{problem}: {:?}", problem.issues);
-                                error.set(message.clone());
-                                on_invalid_change.call(message);
+                                let document = document.unwrap_or_else(|| engine.borrow().document().clone());
+                                let change = InvalidChange::Edit { document: Box::new(document), problem };
+                                refuse(change);
                             }
                         }
                     }
@@ -457,8 +482,12 @@ pub fn ComponentEditor(
                     }
                     EngineOutput::Request(event) => {
                         if let EngineEvent::Error { code, message, .. } = &event {
-                            error.set(message.clone());
-                            if code == "invalid_external_document" { on_invalid_change.call(message.clone()); }
+                            if code == "invalid_external_document" {
+                                let change = InvalidChange::Replacement { problem: message.clone() };
+                                refuse(change);
+                            } else {
+                                error.set(message.clone());
+                            }
                         }
                         if let EngineEvent::ConvertMarkdownRequest { request_id, .. } = &event {
                             let request_id = *request_id;

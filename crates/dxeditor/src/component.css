@@ -615,6 +615,19 @@
   text-align: left;
 }
 
+.dxeditor__textarea {
+  width: 100%;
+  min-height: 12em;
+  box-sizing: border-box;
+  field-sizing: content;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  resize: vertical;
+}
+
 .dxeditor__error {
   border: 1px solid var(--dx-bad, #b42318);
   border-radius: 6px;

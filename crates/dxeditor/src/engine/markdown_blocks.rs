@@ -75,6 +75,7 @@ pub fn to_blocks(standard: &ComponentDocumentV2) -> ComponentDocumentV2 {
     if blocks.is_empty() {
         blocks.push(wrap(ComponentNode::new("paragraph"), Vec::new()));
     }
+    blocks.iter_mut().for_each(read_entity_marks);
     let mut metadata = standard.metadata.clone();
     metadata.insert(
         ORIGIN.into(),
@@ -543,6 +544,24 @@ fn backward(blocks: &[ComponentNode], origins: &Origins) -> Vec<ComponentNode> {
     result
 }
 
+/// The editor has a mark of its own for a link to an item, a Markdown file has only an address.
+/// A link with a title stays as it is, since the mark has no place for it.
+fn read_entity_marks(node: &mut ComponentNode) {
+    for mark in &mut node.marks {
+        let href = mark.attrs.get("href").and_then(Value::as_str);
+        if mark.kind.0 == "link"
+            && !mark.attrs.contains_key("title")
+            && let Some(entity) = href.filter(|href| crate::entity_id_of_url(href).is_some())
+            && let Some(link) = crate::component_spec::link_mark(entity, None)
+        {
+            *mark = link;
+        }
+    }
+    for child in &mut node.content {
+        read_entity_marks(child);
+    }
+}
+
 fn convert_entity_marks(node: &mut ComponentNode) {
     for mark in &mut node.marks {
         if mark.kind.0 == "entity_link" {
@@ -553,7 +572,7 @@ fn convert_entity_marks(node: &mut ComponentNode) {
                 .unwrap_or_default();
             mark.kind = "link".into();
             mark.attrs
-                .insert("href".into(), json!(format!("semantic:entity:{entity}")));
+                .insert("href".into(), json!(crate::entity_url(&entity)));
         }
     }
     for child in &mut node.content {

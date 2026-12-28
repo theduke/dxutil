@@ -890,7 +890,7 @@ fn mark(doc: &Document, m: &ComponentMark) -> Result<Option<Element>, JsValue> {
         }
         "entity_link" => {
             if let Some(id) = m.attrs.get("entity_id").and_then(|v| v.as_str()) {
-                el.set_attribute("href", &format!("semantic:entity:{id}"))?;
+                el.set_attribute("href", &crate::entity_url(id))?;
                 el.set_attribute("data-entity-id", id)?;
                 el.set_class_name("dxeditor-engine__entity-link");
             }
@@ -946,7 +946,7 @@ pub fn render_inline(
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
                 atom.set_attribute("data-semantic-mention", id)?;
-                atom.set_attribute("href", &format!("semantic:entity:{id}"))?;
+                atom.set_attribute("href", &crate::entity_url(id))?;
                 atom.set_class_name("dxeditor-engine__mention dxeditor-engine__entity-link");
                 atom.set_text_content(Some(&format!(
                     "@{}",

@@ -1,6 +1,7 @@
 mod inline;
 #[cfg(test)]
 mod properties;
+mod refused;
 mod source;
 mod write;
 
@@ -17,7 +18,9 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     EditorPayload,
-    component_spec::{ComponentCatalog, FORMAT_MARKDOWN, validate_component_document},
+    component_spec::{
+        ComponentCatalog, FORMAT_MARKDOWN, entity_id_of_url, validate_component_document,
+    },
     document::NodeId,
     document_v2::{
         COMPONENT_BLOCKQUOTE, COMPONENT_BULLET_LIST, COMPONENT_CODE_BLOCK, COMPONENT_HARD_BREAK,
@@ -126,7 +129,7 @@ impl DocumentFormat for MarkdownDocumentFormat {
                 message: "input exceeds the configured text-size limit".to_string(),
             });
         }
-        let document = parse(source).document;
+        let document = read(source)?.document;
         validate_component_document(
             &document,
             catalog,
@@ -147,15 +150,11 @@ impl DocumentFormat for MarkdownDocumentFormat {
     fn encode(
         &self,
         document: &ComponentDocumentV2,
-        catalog: &ComponentCatalog,
+        _catalog: &ComponentCatalog,
         options: EncodeOptions,
     ) -> Result<EncodedPayload, FormatError> {
-        validate_component_document(
-            document,
-            catalog,
-            &options.validation_limits,
-            UnknownComponentPolicy::PreserveOpaque,
-        )?;
+        // The writer refuses what Markdown has no way to say. Addresses and limits are checked
+        // when a text is read, wherever it comes from: here a refusal would only lose the text.
         let source = options
             .source_state
             .as_ref()
@@ -185,8 +184,19 @@ struct BlockSource {
     text: Range<usize>,
 }
 
+/// What the source says, with the addresses it has.
+#[cfg(test)]
 fn parse(source: &str) -> ParsedMarkdown {
     MarkdownV2Parser::new(source).parse()
+}
+
+/// What an editor may show of the source: links and images with an address that is not allowed
+/// are kept as their source.
+fn read(source: &str) -> Result<ParsedMarkdown, FormatError> {
+    let mut parser = MarkdownV2Parser::new(source);
+    let mut parsed = parser.parse();
+    refused::keep_as_source(&mut parsed.document.root, &mut parser)?;
+    Ok(parsed)
 }
 
 struct MarkdownV2Parser<'a> {
@@ -212,7 +222,7 @@ impl<'a> MarkdownV2Parser<'a> {
         }
     }
 
-    fn parse(mut self) -> ParsedMarkdown {
+    fn parse(&mut self) -> ParsedMarkdown {
         let mut content = Vec::new();
         let mut blocks = Vec::new();
         while let Some((event, text)) = self.events.pop_front() {
@@ -427,7 +437,7 @@ impl<'a> MarkdownV2Parser<'a> {
                 .attrs
                 .get("href")
                 .and_then(Value::as_str)
-                .and_then(|href| href.strip_prefix("semantic:entity:"))
+                .and_then(entity_id_of_url)
             && let Some(label) = text.strip_prefix('@')
         {
             let mut node = ComponentNode::new(COMPONENT_MENTION_V2);

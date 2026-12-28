@@ -451,7 +451,7 @@ pub fn App() -> Element {
                             }
                         },
                         on_event:move |event:dxeditor::EngineEvent| events.write().push(serde_json::to_value(event).unwrap()),
-                        on_invalid_change:move |problem|events.write().push(json!({"invalid":problem})),
+                        on_invalid_change:move |problem|events.write().push(json!({"invalid":format!("{problem:?}")})),
                     }
                 }
             }

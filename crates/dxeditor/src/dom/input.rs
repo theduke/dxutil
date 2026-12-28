@@ -632,7 +632,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
         if let Some(link) = target.closest("a[href]").ok().flatten() {
             let href = link.get_attribute("href").unwrap_or_default();
-            if let Some(id) = href.strip_prefix("semantic:entity:") {
+            if let Some(id) = crate::entity_id_of_url(&href) {
                 event.prevent_default();
                 if !link.has_attribute("data-deleted") {
                     DomHost::publish(

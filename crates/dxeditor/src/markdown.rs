@@ -248,7 +248,7 @@ impl MarkdownParser {
             .find(|mark| mark.component == COMPONENT_LINK)
             .and_then(|mark| mark.attrs.get("href"))
             .and_then(Value::as_str);
-        if let Some(entity_id) = link.and_then(|href| href.strip_prefix("semantic:entity:"))
+        if let Some(entity_id) = link.and_then(crate::entity_id_of_url)
             && let Some(label) = text.strip_prefix('@')
         {
             let mut node =

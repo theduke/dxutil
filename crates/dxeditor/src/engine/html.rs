@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{ComponentMark, ComponentNode, document::NodeId, is_safe_media_url, is_safe_url};
+use crate::{
+    ComponentMark, ComponentNode, component_spec::link_mark, document::NodeId, is_safe_media_url,
+    is_safe_url,
+};
 
 use super::clipboard::{MAX_CLIPBOARD_DEPTH, MAX_CLIPBOARD_NODES};
 
@@ -259,27 +262,9 @@ fn inline(node: &HtmlNode, marks: &[ComponentMark], output: &mut Vec<ComponentNo
                     );
                     Some(mark)
                 }
-                "a" => attrs.get("href").and_then(|href| {
-                    if let Some(id) = href.strip_prefix("semantic:entity:").filter(|id| {
-                        !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control)
-                    }) {
-                        let mut mark = ComponentMark::new("entity_link");
-                        mark.attrs
-                            .insert("entity_id".into(), Value::String(id.into()));
-                        Some(mark)
-                    } else if is_safe_url(href) {
-                        let mut mark = ComponentMark::new("link");
-                        mark.attrs
-                            .insert("href".into(), Value::String(href.clone()));
-                        if let Some(title) = attrs.get("title") {
-                            mark.attrs
-                                .insert("title".into(), Value::String(title.clone()));
-                        }
-                        Some(mark)
-                    } else {
-                        None
-                    }
-                }),
+                "a" => attrs
+                    .get("href")
+                    .and_then(|href| link_mark(href, attrs.get("title").map(String::as_str))),
                 "span" => attrs
                     .get("data-color")
                     .and_then(|color| safe_color(Some(color)))

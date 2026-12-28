@@ -223,7 +223,7 @@ fn render_marked_text(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let title = mark.attrs.get("title").and_then(Value::as_str);
-            if let Some(entity_id) = href.strip_prefix("semantic:entity:") {
+            if let Some(entity_id) = crate::entity_id_of_url(href) {
                 rsx! { ReadOnlyEntityLink { entity_id: entity_id.to_string(), label: text, entity_links } }
             } else if is_safe_url(href) {
                 rsx! { a { href, title, rel: "noopener noreferrer", {child} } }
@@ -243,7 +243,7 @@ fn ReadOnlyEntityLink(
 ) -> Element {
     let mut preview = use_signal(|| None::<crate::entity_link::EntityLinkPreview>);
     let mut request_generation = use_signal(|| 0_u64);
-    let href = format!("semantic:entity:{entity_id}");
+    let href = crate::entity_url(&entity_id);
     let provider = entity_links.map(|extension| extension.provider());
     let open_provider = provider.clone();
     let open_entity_id = entity_id.clone();

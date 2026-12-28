@@ -231,7 +231,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
                             style: "{menu_attrs.1}",
                             if has("entity_link") {
                                 MenuRow {
-                                    label: "Link to entity…",
+                                    label: "Link to item…",
                                     icon: "entity_embed",
                                     onclick: {
                                         let handle = handle.clone();
@@ -348,7 +348,7 @@ pub(super) fn LinkPopover(ui: EditorUiState, handle: EngineHandle) -> Element {
                 icon: "check",
                 onclick: move |_| apply_link(&apply, &value(), &title(), &mut error),
             }
-            if crate::is_safe_url(&crate::normalize_link_url(&value())) && !value().trim().is_empty() {
+            if crate::is_browser_url(&crate::normalize_link_url(&value())) {
                 IconButton {
                     label: "Open link",
                     icon: "open",
@@ -399,7 +399,7 @@ pub(super) fn LinkPreview(ui: EditorUiState, handle: EngineHandle) -> Element {
         },
         Side::Top,
     );
-    let safe = crate::is_safe_url(&href);
+    let safe = crate::is_browser_url(&href);
     let keys = handle.clone();
     let open = href.clone();
     let edit = handle.clone();
@@ -442,15 +442,10 @@ pub(super) fn LinkPreview(ui: EditorUiState, handle: EngineHandle) -> Element {
 }
 fn apply_link(handle: &EngineHandle, value: &str, title: &str, error: &mut Signal<String>) {
     let value = crate::normalize_link_url(value);
-    if !crate::is_safe_url(&value) || value.is_empty() {
+    let Some(mark) = crate::component_spec::link_mark(&value, Some(title)) else {
         error.set("Enter a valid URL".into());
         return;
-    }
-    let mut mark = ComponentMark::new("link");
-    mark.attrs.insert("href".into(), serde_json::json!(value));
-    if !title.is_empty() {
-        mark.attrs.insert("title".into(), serde_json::json!(title));
-    }
+    };
     handle.run(Command::SetMark(mark));
     handle.close();
 }
@@ -471,7 +466,7 @@ pub(super) fn BookmarkPopover(ui: EditorUiState, handle: EngineHandle) -> Elemen
     );
     let apply = move |handle: &EngineHandle, value: String, error: &mut Signal<String>| {
         let value = crate::normalize_link_url(&value);
-        if !crate::is_safe_url(&value) || !value.contains("://") {
+        if !crate::is_browser_url(&value) || !value.contains("://") {
             error.set("Enter a valid URL".into());
             return;
         }

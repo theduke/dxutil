@@ -37,7 +37,7 @@ test('create from selection captures the range through host completion',async ({
 test('link selected text through the searchable entity picker', async ({page}) => {
   await open(page); await caret(page); await page.keyboard.type('Linked title');
   await selectText(editor(page).locator('[data-content-kind=paragraph]'));
-  await page.getByRole('button', {name:'Link to entity…', exact:true}).click();
+  await page.getByRole('button', {name:'Link to item…', exact:true}).click();
   const search = page.getByRole('searchbox', {name:'Search entities', exact:true});
   await expect(search).toBeFocused();
   await search.fill('Ada');

@@ -2363,9 +2363,6 @@ impl EditorEngine {
                 };
                 // The catalog can omit semantic links even in a block profile.
                 if !self.schema.marks.contains(&mark.kind.0) {
-                    if !crate::is_safe_url(&text) {
-                        return self.run(Command::InsertText(text));
-                    }
                     mark = ComponentMark::new("link");
                     mark.attrs.insert("href".into(), serde_json::json!(text));
                 }

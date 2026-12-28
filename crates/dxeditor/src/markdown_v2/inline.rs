@@ -389,7 +389,7 @@ fn atom_tokens(node: &ComponentNode, tokens: &mut Vec<Token>) {
         COMPONENT_MENTION_V2 => {
             tokens.push(Token::LinkStart("[@"));
             tokens.extend(chars(text("label")));
-            let target = format!("semantic:entity:{}", text("entity_id"));
+            let target = crate::entity_url(text("entity_id"));
             tokens.push(Token::LinkEnd(format!("]({})", destination(&target))));
         }
         _ => tokens.push(Token::Raw(text("source").to_owned())),

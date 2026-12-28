@@ -663,7 +663,7 @@ impl DomHost {
                                     let _ = el.remove_attribute("data-deleted");
                                     let _ = el.set_attribute(
                                         "href",
-                                        &format!("semantic:entity:{}", preview.entity_id),
+                                        &crate::entity_url(&preview.entity_id),
                                     );
                                     if el.has_attribute("data-semantic-mention") {
                                         if let Some(value) = &preview.preview {

@@ -50,6 +50,9 @@ const CORPUS: &[&str] = &[
     "| image |\n| --- |\n| ![cell](https://example.com/cell.png \"title\") |",
     "before\n\n<section data-x=\"1\">raw</section>\n\nafter",
     "text <kbd>opaque</kbd> and [@Ada](semantic:entity:user-1)",
+    "a [linked **item**](semantic:entity:user-1), [with a title](semantic:entity:user-1 \"t\")",
+    "kept: [a **b**](ftp://a.b/c), ![x](images/x.png), [no](javascript:alert(1))",
+    "> [two\n> lines](ftp://a.b/c)\n\n| a |\n| --- |\n| [cell](ftp://a.b/c) |",
     "before[^a]\n\n[^a]: opaque footnote",
 ];
 
@@ -215,4 +218,32 @@ fn a_preexisting_null_origin_metadata_value_is_restored() {
         .metadata
         .insert("dxeditor.markdown-origin".into(), serde_json::Value::Null);
     assert_eq!(to_standard(&to_blocks(&standard)), standard);
+}
+
+#[test]
+fn selected_words_linked_to_an_item_are_saved_and_read_again() {
+    use dxeditor::engine::{Command, EditorEngine, EngineOptions, Profile};
+    let mut engine = EditorEngine::new(
+        to_blocks(&decode("words")),
+        &EditorCatalog::markdown_notes(),
+        Profile::MarkdownNotes,
+        EngineOptions::default(),
+    )
+    .unwrap();
+    engine.run(Command::SelectAll);
+    let mut link = dxeditor::ComponentMark::new("entity_link");
+    link.attrs.insert("entity_id".into(), "user 1".into());
+    engine.run(Command::SetMark(link.clone()));
+    let saved = encode(&to_standard(engine.document()));
+    assert_eq!(saved, "[words](<semantic:entity:user 1>)");
+    let again = to_blocks(&decode(&saved));
+    let words = &again.root.content[0].content[0].content[0].content[0];
+    assert_eq!(words.marks, [link]);
+
+    // A script is never a link, and does not keep the rest of the text from being edited.
+    let refused = "[words](javascript:alert(1)) and more";
+    let read = decode(refused);
+    let paragraph = &read.root.content[0];
+    assert!(paragraph.content.iter().all(|node| node.marks.is_empty()));
+    assert_eq!(encode(&read), refused);
 }

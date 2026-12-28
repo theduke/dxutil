@@ -1,7 +1,7 @@
 //! The writer against the parser, over documents that nobody would write by hand.
 use serde_json::json;
 
-use super::{parse, source, write};
+use super::{parse, read, source, write};
 use crate::{ComponentDocumentV2, ComponentMark, ComponentNode};
 
 /// The same numbers in each run, so that a failure can be repeated.
@@ -340,7 +340,7 @@ fn a_change_of_one_block_reads_back_whatever_the_source_was() {
             0 => text(&mut random, 30),
             _ => write::document(&ComponentDocumentV2::new(blocks(&mut random, 2))).unwrap(),
         };
-        let mut document = parse(&source).document;
+        let mut document = read(&source).unwrap().document;
         let unchanged = source::write(&source, &document).unwrap();
         if unchanged != source {
             failures.push(format!("{source:?} became {unchanged:?} without a change"));
@@ -367,7 +367,8 @@ fn a_change_of_one_block_reads_back_whatever_the_source_was() {
         }
         let written = source::write(&source, &document).unwrap();
         let anew = write::document(&document).unwrap();
-        let meaning = |text: &str| write::meaning(&parse(text).document.root.content).unwrap();
+        let meaning =
+            |text: &str| write::meaning(&read(text).unwrap().document.root.content).unwrap();
         if meaning(&written) != meaning(&anew) {
             failures.push(format!("{source:?} became {written:?}"));
         }
