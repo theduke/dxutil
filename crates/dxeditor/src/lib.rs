@@ -22,6 +22,7 @@ pub mod entity_link;
 #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
 mod fallback;
 pub mod format;
+mod format_bar;
 mod image_links;
 pub mod islands;
 mod list_marker;
@@ -75,6 +76,7 @@ pub use format::{
 };
 #[cfg(feature = "markdown")]
 pub use markdown_v2::MarkdownDocumentFormat;
+pub use format_bar::{FormatBar, TextFormat, use_format_bar};
 pub use migrate::{
     MigrationError, MigrationOptions, migrate_v1_to_v2, migrate_v1_to_v2_with, migrate_v2_to_v1,
 };

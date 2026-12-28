@@ -31,6 +31,9 @@ fn App() -> Element {
 Editor components include their styles. A host with cascade layers provides
 the context `dxeditor::StyleLayer("name")`, and they go into that layer.
 
+Buttons that stand outside of the editor, such as in the foot of a dialog, format
+its text through a `FormatBar`: `use_format_bar()` in a component around both.
+
 ## Editor APIs
 
 | Component | Value and use |

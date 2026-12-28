@@ -366,6 +366,7 @@ pub fn ComponentEditor(
         });
     #[allow(unused_mut)]
     let mut ui_state = use_signal(|| initial_ui);
+    crate::format_bar::use_connection(ui_state, &handle);
     let validation_catalog = catalog.clone();
     let validation_schema = catalog.schema_fingerprint();
     let validation_cache = use_hook(|| {
