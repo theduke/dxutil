@@ -1850,7 +1850,7 @@ impl Mounted {
     /// Where the open menu lies, once it stays there.
     async fn menu(&self) -> (Element, web_sys::DomRect) {
         let menu = until("a menu is open", || {
-            self.around.query_selector("[role=listbox]").unwrap()
+            self.around.query_selector(":popover-open").unwrap()
         })
         .await;
         // It is measured in the frame after it opened.
@@ -1882,28 +1882,46 @@ async fn a_menu_floats_over_every_box_around_the_editor_and_stays_in_the_window(
     let page = window.document().unwrap();
     let size = |side: Result<JsValue, JsValue>| side.unwrap().as_f64().unwrap();
     let (width, height) = (size(window.inner_width()), size(window.inner_height()));
-    for (around, style, catalog) in [
+    for (around, style, catalog, opens, least) in [
         (
             "a low box that scrolls",
             "position:absolute;left:20px;top:40px;width:300px;height:60px;overflow:auto",
             EditorCatalog::markdown_notes(),
+            "/",
+            160.,
+        ),
+        (
+            "the box of a link in a low box",
+            "position:absolute;left:20px;top:40px;width:300px;height:30px;overflow:hidden",
+            EditorCatalog::markdown_notes(),
+            "Ctrl+K",
+            30.,
         ),
         (
             "a dialog at the foot of the window",
             "position:fixed;left:20px;bottom:0;width:300px;height:90px;overflow:hidden;transform:translateY(0)",
             EditorCatalog::block_document(),
+            "/",
+            160.,
         ),
         (
             "a map at half the scale",
             "position:absolute;left:20px;top:40px;width:300px;height:60px;overflow:hidden;transform:scale(.5)",
             EditorCatalog::graph_node(),
+            "/",
+            160.,
         ),
     ] {
         let editor = Mounted::new(style, catalog).await;
         editor.handle.focus();
-        editor.handle.insert_text("/".into());
+        if opens == "/" {
+            editor.handle.insert_text(opens.into());
+        } else {
+            let text = editor.around.query_selector("[contenteditable=true]");
+            key(&text.unwrap().unwrap(), "k", true, false);
+        }
         let (menu, place) = editor.menu().await;
-        assert!(place.height() >= 160., "{around}: {}", place.height());
+        assert!(place.height() >= least, "{around}: {}", place.height());
         assert!(
             place.left() >= 0.
                 && place.top() >= 0.

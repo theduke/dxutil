@@ -173,13 +173,7 @@ fn paste(host: &Host, data: &DataTransfer) {
     if host.borrow().engine.borrow().read_only() {
         return;
     }
-    let code = {
-        let current = host.borrow();
-        let engine = current.engine.borrow();
-        commands::blocks::current_uid(&engine)
-            .and_then(|uid| model::content(engine.document(), &uid))
-            .is_some_and(|node| node.kind.0 == "code_block")
-    };
+    let code = host.borrow().engine.borrow().selected_within() == Some("code_block");
     if code {
         DomHost::run(
             host,
