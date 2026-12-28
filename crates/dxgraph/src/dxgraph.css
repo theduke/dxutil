@@ -139,8 +139,10 @@
 .dxgraph-edge-hit:focus {
   outline: none;
 }
-.dxgraph-edge:hover > path:not(.dxgraph-edge-hit),
-.dxgraph-edge:has(> .dxgraph-edge-hit:focus-visible) > path:not(.dxgraph-edge-hit) {
+/* The line has a class: with `path` alone, a browser would restyle every icon below any element that
+   is hovered, on all pages with this sheet. */
+.dxgraph-edge:hover > .dxgraph-edge-line,
+.dxgraph-edge-hit:focus-visible ~ .dxgraph-edge-line {
   stroke: var(--primary, var(--dx-accent, #6366f1));
 }
 .dxgraph-arrow {

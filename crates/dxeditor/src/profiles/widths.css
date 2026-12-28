@@ -24,10 +24,13 @@
   &[data-block-kind=table] { --e-before: var(--dx-before); --e-after: var(--dx-after); }
   &::before { content: ''; flex: 0 1 var(--e-before); }
   &::after { content: ''; flex: 0 1 var(--e-after); }
-  & > * { flex: none; }
   /* Lines of code begin with the text and stay there while one types. */
-  &:is([data-block-kind=code], [data-block-kind=code_block]) { &::before { flex-shrink: 0; } & > * { max-width: calc(100% - var(--e-before)); } }
+  &:is([data-block-kind=code], [data-block-kind=code_block]) { &::before { flex-shrink: 0; } }
 }
+/* Not below the `:has()` above: a browser keeps one list of what such rules may touch, and with `*` in it
+   each change next to any other `:has()` of the page restyles everything there. */
+:is(.dx-doc, .dxeditor__read-only) .dx-block:is([data-block-kind=image], [data-block-kind=code], [data-block-kind=code_block], [data-block-kind=table]) > * { flex: none; }
+:is(.dx-doc, .dxeditor__read-only) .dx-block:is([data-block-kind=code], [data-block-kind=code_block]) > :not(.dx-block-group) { max-width: calc(100% - var(--e-before)); }
 :is(.dx-doc, .dxeditor__read-only) :is(.dx-table-wrapper, .dx-block > pre, .dx-doc-code) { box-sizing: border-box; width: max-content; min-width: calc(100% - var(--e-before, 0px) - var(--e-after, 0px)); max-width: 100%; }
 /* A quote has its own frame. */
 .dxeditor__read-only blockquote { --dx-before: 0px; --dx-after: 0px; }

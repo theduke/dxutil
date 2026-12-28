@@ -172,7 +172,7 @@
 
     &[data-bare] { padding: 0; }
     &:focus-visible { outline: none; }
-    &:focus-visible > :first-child { outline: 2px solid var(--dx-accent); outline-offset: 2px; }
+    &:focus-visible > :is(.dxc-check, .dxc-radio, .dxc-switch) { outline: 2px solid var(--dx-accent); outline-offset: 2px; }
     &:disabled { cursor: not-allowed; opacity: .5; }
     &[aria-readonly="true"] { cursor: default; }
     &[aria-busy="true"] { cursor: progress; }
