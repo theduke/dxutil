@@ -84,6 +84,7 @@ pub struct SuggestionUi {
     pub active_index: usize,
     pub generation: u64,
     pub searching: bool,
+    pub error: Option<String>,
     pub listbox_id: String,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -332,6 +333,7 @@ impl EditorUiState {
                     active_index: engine.suggestion.active_index,
                     generation: engine.suggestion.generation,
                     searching: engine.suggestion.searching,
+                    error: engine.suggestion.error.clone(),
                     listbox_id: engine.listbox_id.clone(),
                 }),
             table,

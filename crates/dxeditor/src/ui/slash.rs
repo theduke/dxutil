@@ -92,6 +92,9 @@ pub(super) fn Suggestions(ui: EditorUiState, handle: EngineHandle) -> Element {
             if suggestion.searching {
                 div { role: "status", "Searching…" }
             }
+            if let Some(error) = &suggestion.error {
+                div { role: "alert", class: "dxeditor-slash-empty", "The search failed. {error}" }
+            }
             for (index , item) in suggestion.items.iter().enumerate() {
                 {
                     let next = item.data.get("group").and_then(serde_json::Value::as_str).unwrap_or_default();
@@ -114,7 +117,7 @@ pub(super) fn Suggestions(ui: EditorUiState, handle: EngineHandle) -> Element {
                     }
                 }
             }
-            if suggestion.items.is_empty() && !suggestion.searching {
+            if suggestion.items.is_empty() && !suggestion.searching && suggestion.error.is_none() {
                 div { role: "status", class: "dxeditor-slash-empty",
                     if slash { "No block for “{query}”. " } else { "Nothing found for “{query}”. " }
                     kbd { "Esc" }

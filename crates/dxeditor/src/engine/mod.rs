@@ -457,6 +457,11 @@ impl EditorEngine {
     pub fn set_recent_mentions(&mut self, candidates: Vec<crate::EntityLinkCandidate>) {
         self.recent_mentions = candidates.into_iter().take(5).collect();
     }
+    /// Nothing is offered then, also not to create what may be there already.
+    pub fn fail_suggestions(&mut self, generation: u64, error: String) -> Vec<EngineOutput> {
+        self.suggestion.fail(generation, error);
+        self.publish_ui(Vec::new())
+    }
     pub fn set_suggestion_items(
         &mut self,
         generation: u64,

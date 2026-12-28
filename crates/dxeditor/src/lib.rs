@@ -65,7 +65,7 @@ pub use document_v2::{
 };
 pub use entity_link::{
     EntityLinkCandidate, EntityLinkExtension, EntityLinkPreview, EntityLinkProvider,
-    EntityPreviewField,
+    EntityPreviewField, EntitySearchResult,
 };
 pub use format::{
     DecodeOptions, DecodedDocument, DiagnosticSeverity, DocumentFormat, DocumentFormatRegistry,

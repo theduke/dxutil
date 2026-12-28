@@ -546,25 +546,31 @@ pub fn ComponentEditor(
                             }
                             let candidates = match provider {
                                 Some(provider) => provider.search_for_trigger(query, trigger).await,
-                                None => Vec::new(),
+                                None => Ok(Vec::new()),
                             };
                             if query_generation.get() != generation {
                                 return;
                             }
-                            let items = candidates
-                                .into_iter()
-                                .map(|candidate| crate::SuggestionItem {
-                                    id: candidate.id.clone(),
-                                    label: candidate.label.clone(),
-                                    description: candidate.detail.clone(),
-                                    icon: None,
-                                    data: serde_json::json!({"entity": candidate}),
-                                    priority: 0,
-                                })
-                                .collect();
+                            let items = candidates.map(|candidates| {
+                                candidates
+                                    .into_iter()
+                                    .map(|candidate| crate::SuggestionItem {
+                                        id: candidate.id.clone(),
+                                        label: candidate.label.clone(),
+                                        description: candidate.detail.clone(),
+                                        icon: None,
+                                        data: serde_json::json!({"entity": candidate}),
+                                        priority: 0,
+                                    })
+                                    .collect()
+                            });
                             if let Some(engine) = output_handle.engine() {
-                                let outputs =
-                                    engine.borrow_mut().set_suggestion_items(generation, items);
+                                let mut engine = engine.borrow_mut();
+                                let outputs = match items {
+                                    Ok(items) => engine.set_suggestion_items(generation, items),
+                                    Err(error) => engine.fail_suggestions(generation, error),
+                                };
+                                drop(engine);
                                 #[cfg(all(feature = "web", target_arch = "wasm32"))]
                                 if let Some(dom) = output_handle.runtime.borrow().dom.as_ref() {
                                     let _ = dom.borrow_mut().refresh(&outputs);

@@ -2,9 +2,9 @@ use dioxus::prelude::*;
 use dxeditor::{
     AttributeSpec, AttributeType, BlockInsert, ComponentDocumentV2, ComponentNode, ComponentSpec,
     ContainerSpec, EditorCatalog, EntityLinkCandidate, EntityLinkExtension, EntityLinkPreview,
-    EntityLinkProvider, InsertGroup, InsertSpec, IslandIdentity, IslandRegistry, IslandSpec,
-    PlainTextFallback, SuggestionItem, SuggestionProvider, SuggestionQueryContext,
-    SuggestionRegistry,
+    EntityLinkProvider, EntitySearchResult, InsertGroup, InsertSpec, IslandIdentity,
+    IslandRegistry, IslandSpec, PlainTextFallback, SuggestionItem, SuggestionProvider,
+    SuggestionQueryContext, SuggestionRegistry,
     engine::{identity::new_uid, model},
     profiles::composer::*,
 };
@@ -278,9 +278,9 @@ struct Entities {
     on_open: EventHandler<String>,
 }
 impl EntityLinkProvider for Entities {
-    fn search(&self, query: String) -> LocalBoxFuture<'static, Vec<EntityLinkCandidate>> {
+    fn search(&self, query: String) -> LocalBoxFuture<'static, EntitySearchResult> {
         Box::pin(async move {
-            ["Ada", "Alan", "Grace"]
+            Ok(["Ada", "Alan", "Grace"]
                 .into_iter()
                 .filter(|label| label.to_lowercase().contains(&query.to_lowercase()))
                 .map(|label| EntityLinkCandidate {
@@ -288,7 +288,7 @@ impl EntityLinkProvider for Entities {
                     label: label.into(),
                     detail: Some("Harness entity".into()),
                 })
-                .collect()
+                .collect())
         })
     }
     fn open(&self, entity_id: String) {

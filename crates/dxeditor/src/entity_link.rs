@@ -30,19 +30,22 @@ pub struct EntityLinkPreview {
     pub fields: Vec<EntityPreviewField>,
 }
 
+/// What was found, or why nothing could be searched, in words for the reader.
+pub type EntitySearchResult = Result<Vec<EntityLinkCandidate>, String>;
+
 /// Application-owned entity lookup used by the editor integration.
 ///
 /// `dxeditor` deliberately knows nothing about entity storage, schemas, or display
 /// conventions. Applications opt in by providing this interface.
 pub trait EntityLinkProvider {
-    fn search(&self, query: String) -> LocalBoxFuture<'static, Vec<EntityLinkCandidate>>;
+    fn search(&self, query: String) -> LocalBoxFuture<'static, EntitySearchResult>;
 
     /// Applications can narrow `[[` searches to documents.
     fn search_for_trigger(
         &self,
         query: String,
         _trigger: String,
-    ) -> LocalBoxFuture<'static, Vec<EntityLinkCandidate>> {
+    ) -> LocalBoxFuture<'static, EntitySearchResult> {
         self.search(query)
     }
 
@@ -101,8 +104,8 @@ mod tests {
     struct EmptyProvider;
 
     impl EntityLinkProvider for EmptyProvider {
-        fn search(&self, _query: String) -> LocalBoxFuture<'static, Vec<EntityLinkCandidate>> {
-            Box::pin(async { Vec::new() })
+        fn search(&self, _query: String) -> LocalBoxFuture<'static, EntitySearchResult> {
+            Box::pin(async { Ok(Vec::new()) })
         }
 
         fn preview(

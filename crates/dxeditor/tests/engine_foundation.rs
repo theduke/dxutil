@@ -709,6 +709,22 @@ fn picked_embed_leaves_the_caret_below_it() {
     }
 }
 #[test]
+fn a_failed_search_says_so_until_the_next_one() {
+    let mut e = engine("");
+    type_text(&mut e, "@a");
+    let first = e.suggestion().generation;
+    let error = |e: &EditorEngine| e.ui_state().suggestion.unwrap().error;
+    e.fail_suggestions(first, "No connection".into());
+    assert_eq!(error(&e).as_deref(), Some("No connection"));
+    assert!(!e.suggestion().searching);
+
+    type_text(&mut e, "d");
+    assert_eq!(error(&e), None);
+    // The answer to an old question says nothing about this one.
+    e.fail_suggestions(first, "No connection".into());
+    assert_eq!(error(&e), None);
+}
+#[test]
 fn inline_entity_picker_preserves_selected_text_for_link_mode() {
     let mut e = engine("Ada Lovelace");
     let id = uid(&e);
