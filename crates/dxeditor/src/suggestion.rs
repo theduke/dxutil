@@ -21,6 +21,9 @@ pub struct SuggestionItem {
 #[derive(Clone)]
 pub struct SuggestionQueryContext {
     pub query: String,
+    /// The list has just opened: what a provider loads once for as long as it is open, it
+    /// loads now.
+    pub opens: bool,
     pub catalog: EditorCatalog,
 }
 

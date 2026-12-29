@@ -550,6 +550,8 @@ mod web {
         let runtime: Runtime = use_hook(|| Rc::new(RefCell::new(None)));
         let alive = use_hook(|| Rc::new(Cell::new(true)));
         let query_task = use_hook(|| Rc::new(RefCell::new(None::<Task>)));
+        // The trigger of the open list.
+        let listed = use_hook(|| Rc::new(Cell::new(None::<char>)));
         let state = use_signal(|| engine.borrow().ui_state());
         let mut providers = use_signal(|| suggestions.clone());
         use_effect(use_reactive((&suggestions,), move |(next,)| {
@@ -563,6 +565,7 @@ mod web {
             let weak = Rc::downgrade(&runtime);
             let engine = Rc::downgrade(&engine);
             let query_task = query_task.clone();
+            let listed = listed.clone();
             let alive = alive.clone();
             Rc::new(move |outputs: Vec<EngineOutput>| {
                 if !alive.get() {
@@ -599,6 +602,7 @@ mod web {
                             },
                             EngineOutput::UiState(next) => {
                                 if next.suggestion.is_none() {
+                                    listed.set(None);
                                     if let Some(task) = query_task.borrow_mut().take() {
                                         task.cancel();
                                     }
@@ -622,13 +626,13 @@ mod web {
                     if let Some(task) = query_task.borrow_mut().take() {
                         task.cancel();
                     }
-                    let provider = trigger
-                        .chars()
-                        .next()
-                        .and_then(|trigger| providers.peek().provider(trigger));
+                    let trigger = trigger.chars().next();
+                    let opens = listed.replace(trigger) != trigger;
+                    let provider = trigger.and_then(|trigger| providers.peek().provider(trigger));
                     let answer = match provider {
                         Some(provider) => provider.answer(SuggestionQueryContext {
                             query,
+                            opens,
                             catalog: EditorCatalog::composer(),
                         }),
                         None => SuggestionAnswer::Now(Vec::new()),
