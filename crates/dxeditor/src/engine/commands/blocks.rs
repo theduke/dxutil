@@ -435,6 +435,11 @@ fn delete_cross_range(e: &mut EditorEngine) -> Vec<EngineOutput> {
     let to_cell = e
         .content(&last)
         .is_some_and(|content| cell_position(content, &end).is_some());
+    // Code and other text do not join: what is left of the last block stays what it was.
+    let apart = !from_cell
+        && !to_cell
+        && e.content(&last)
+            .is_some_and(|last| is_code(last) != is_code(first));
     let mut edits = Vec::new();
     if from_cell {
         let to = (kept == last).then_some(&end);
@@ -442,14 +447,14 @@ fn delete_cross_range(e: &mut EditorEngine) -> Vec<EngineOutput> {
     } else {
         let mut after = first.clone();
         after.content = text::split(&first.content, start.offset).0;
-        if !to_cell {
+        if !to_cell && !apart {
             after.content.extend(tail.iter().cloned());
         }
         after.content = text::compact(after.content);
         edits.push((kept.clone(), after));
     }
     let mut removed = order[si + 1..=ei].to_vec();
-    if kept != last && (to_cell || from_cell && !tail.is_empty()) {
+    if kept != last && (to_cell || (from_cell || apart) && !tail.is_empty()) {
         let Some(before) = e.content(&last) else {
             return vec![];
         };
@@ -486,6 +491,10 @@ fn delete_cross_range(e: &mut EditorEngine) -> Vec<EngineOutput> {
         EditorSelection::caret(start.container, start.offset),
         TxKind::Deleting,
     )
+}
+/// Whether the text of a block is code, with lines of its own.
+fn is_code(content: &ComponentNode) -> bool {
+    content.kind.0 == "code_block"
 }
 /// The row and column of a point in a cell of `table`.
 fn cell_position(table: &ComponentNode, point: &TextPoint) -> Option<(usize, usize)> {
@@ -926,6 +935,18 @@ fn merge(e: &mut EditorEngine, direction: Direction) -> Vec<EngineOutput> {
     };
     if !model::is_text_kind(&other.kind.0) {
         return select(e, EditorSelection::Node(adjacent));
+    }
+    // Code and other text do not join either: the caret only goes there.
+    let own_empty = before.content.is_empty();
+    let other_empty = other.content.is_empty();
+    if is_code(&before) != is_code(&other) && !own_empty && !other_empty {
+        let at = if direction == Direction::Backward {
+            text::len(&other.content)
+        } else {
+            0
+        };
+        let caret = EditorSelection::caret(InlineContainerRef::Block(adjacent), at);
+        return select(e, caret);
     }
     let (keep, remove, mut after, append) = if direction == Direction::Backward {
         (adjacent.clone(), uid.clone(), other.clone(), before.content)

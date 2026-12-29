@@ -2575,87 +2575,139 @@ impl EditorEngine {
             .is_some_and(|own| model::is_text_kind(&own.kind.0) && own.content.is_empty())
             && model::children(&self.doc, Some(uid)).is_none_or(Vec::is_empty)
     }
+    /// Pastes blocks at a selection of text: the block of the caret is split there. A first
+    /// paragraph joins what is before, a last paragraph takes what is after, and other blocks
+    /// go between. Cells, code and captions take whole blocks after them.
     fn insert_pasted_blocks(&mut self, mut blocks: Vec<crate::ComponentNode>) -> Vec<EngineOutput> {
         if blocks.is_empty() {
             return Vec::new();
         }
+        let across = matches!(&self.selection, EditorSelection::Text(range)
+            if range.anchor.container != range.head.container);
+        if across {
+            return self.batch_edit(TxKind::Paste, |engine| {
+                let mut outputs = engine.run(Command::Delete {
+                    direction: text::Direction::Backward,
+                    unit: text::DeleteUnit::Selection,
+                });
+                if engine.selection.is_collapsed() {
+                    outputs.extend(engine.insert_pasted_blocks(blocks));
+                }
+                outputs
+            });
+        }
         for block in &mut blocks {
             identity::rekey_in(block, &self.schema.catalog);
         }
-        // Plain/HTML paragraph slices merge at the caret. Whole internal blocks retain boundaries.
-        if let Some(range) = self
-            .selection
-            .text_range()
-            .filter(|r| r.anchor.container == r.head.container)
+        let Some(range) = self.selection.text_range().cloned() else {
+            return self.insert_whole_blocks(blocks);
+        };
+        let InlineContainerRef::Block(uid) = &range.head.container else {
+            return self.insert_whole_blocks(blocks);
+        };
+        let Some(before) = self
+            .content(uid)
+            .filter(|n| model::is_text_kind(&n.kind.0) && n.kind.0 != "code_block")
             .cloned()
-        {
-            if let InlineContainerRef::Block(uid) = &range.head.container {
-                if blocks
-                    .iter()
-                    .all(|b| b.content.first().is_some_and(|n| n.kind.0 == "paragraph"))
-                    && self
-                        .content(uid)
-                        .is_some_and(|n| model::is_text_kind(&n.kind.0) && !n.content.is_empty())
-                {
-                    let Some(before) = self.content(uid).cloned() else {
-                        return vec![];
-                    };
-                    let start = range.anchor.offset.min(range.head.offset);
-                    let end = range.anchor.offset.max(range.head.offset);
-                    let (mut head, _) = text::split(&before.content, start);
-                    let (_, tail) = text::split(&before.content, end);
-                    head.extend(blocks[0].content[0].content.clone());
-                    let mut after = before.clone();
-                    if blocks.len() == 1 {
-                        head.extend(tail);
-                        after.content = text::compact(head);
-                        let point = EditorSelection::caret(
-                            range.head.container.clone(),
-                            start + text::len(&blocks[0].content[0].content),
-                        );
-                        let tx = Transaction::new(
-                            vec![Op::SetContent {
-                                uid: uid.clone(),
-                                before,
-                                after,
-                            }],
-                            self.selection.clone(),
-                            point,
-                            TxKind::Paste,
-                        );
-                        return self.transact(tx).unwrap_or_else(|e| vec![error_output(e)]);
-                    }
-                    after.content = text::compact(head);
-                    blocks.remove(0);
-                    let last = blocks.last_mut().unwrap();
-                    let offset = text::len(&last.content[0].content);
-                    last.content[0].content.extend(tail);
-                    let last_uid = last.id.as_ref().unwrap().0.clone();
-                    let Some((parent, index)) = self.location(uid) else {
-                        return vec![];
-                    };
-                    let tx = Transaction::new(
-                        vec![
-                            Op::SetContent {
-                                uid: uid.clone(),
-                                before,
-                                after,
-                            },
-                            Op::InsertBlocks {
-                                parent,
-                                index: index + 1,
-                                blocks,
-                            },
-                        ],
-                        self.selection.clone(),
-                        EditorSelection::caret(InlineContainerRef::Block(last_uid), offset),
-                        TxKind::Paste,
-                    );
-                    return self.transact(tx).unwrap_or_else(|e| vec![error_output(e)]);
+        else {
+            return self.insert_whole_blocks(blocks);
+        };
+        let Some((parent, index)) = self.location(uid) else {
+            return Vec::new();
+        };
+        let start = range.anchor.offset.min(range.head.offset);
+        let end = range.anchor.offset.max(range.head.offset);
+        let (mut head, _) = text::split(&before.content, start);
+        let (_, tail) = text::split(&before.content, end);
+        let is_paragraph = |block: &crate::ComponentNode| {
+            block
+                .content
+                .first()
+                .is_some_and(|n| n.kind.0 == "paragraph")
+                && block.content.iter().all(|n| n.kind.0 != "block_children")
+        };
+        let has_children = model::children(&self.doc, Some(uid)).is_some_and(|c| !c.is_empty());
+        // Before an empty head several blocks stand as they are.
+        let joins =
+            is_paragraph(&blocks[0]) && (!head.is_empty() || blocks.len() == 1 || has_children);
+        let mut caret = None;
+        if joins {
+            let first = blocks.remove(0);
+            head.extend(first.content[0].content.clone());
+            let at = start + text::len(&first.content[0].content);
+            caret = Some(EditorSelection::caret(range.head.container.clone(), at));
+        }
+        if let Some(last) = blocks.last_mut() {
+            let id = last.id.as_ref().map(|id| id.0.clone()).unwrap_or_default();
+            let takes_tail = is_paragraph(last);
+            // After what was pasted, if that ends in text.
+            if let Some(own) = last.content.first_mut() {
+                let container = if model::is_text_kind(&own.kind.0) {
+                    Some(InlineContainerRef::Block(id))
+                } else if own.kind.0 == "image" {
+                    Some(InlineContainerRef::Caption(id))
+                } else {
+                    None
+                };
+                caret = container.map(|c| EditorSelection::caret(c, text::len(&own.content)));
+                if takes_tail {
+                    own.content.extend(tail.iter().cloned());
+                    own.content = text::compact(std::mem::take(&mut own.content));
                 }
             }
+            if !takes_tail && !tail.is_empty() {
+                let mut rest = model::block_node(crate::ComponentNode {
+                    content: tail.clone(),
+                    ..before.clone()
+                });
+                identity::rekey_in(&mut rest, &self.schema.catalog);
+                if caret.is_none()
+                    && let Some(id) = &rest.id
+                {
+                    let container = InlineContainerRef::Block(id.0.clone());
+                    caret = Some(EditorSelection::caret(container, 0));
+                }
+                blocks.push(rest);
+            }
+        } else {
+            head.extend(tail);
         }
-        self.insert_whole_blocks(blocks)
+        let caret = caret.or_else(|| {
+            let id = blocks.last()?.id.as_ref()?;
+            Some(EditorSelection::Node(id.0.clone()))
+        });
+        let Some(caret) = caret else {
+            return Vec::new();
+        };
+        let replaced = !joins && head.is_empty() && !has_children;
+        let mut ops = Vec::new();
+        if replaced {
+            let Some(block) = self.block(uid).cloned() else {
+                return Vec::new();
+            };
+            ops.push(Op::RemoveBlocks {
+                parent: parent.clone(),
+                index,
+                blocks: vec![block],
+            });
+        } else {
+            let mut after = before.clone();
+            after.content = text::compact(head);
+            ops.push(Op::SetContent {
+                uid: uid.clone(),
+                before,
+                after,
+            });
+        }
+        if !blocks.is_empty() {
+            ops.push(Op::InsertBlocks {
+                parent,
+                index: index + usize::from(!replaced),
+                blocks,
+            });
+        }
+        let tx = Transaction::new(ops, self.selection.clone(), caret, TxKind::Paste);
+        self.transact(tx).unwrap_or_else(|e| vec![error_output(e)])
     }
 }
 fn selection_exists(doc: &ComponentDocumentV2, selection: &EditorSelection) -> bool {

@@ -295,13 +295,20 @@ fn one_undo_after_pasted_markdown_gives_its_text() {
     // What is selected, how many blocks stay before it, what is left of the selected ones
     // before and after the pasted blocks, and where the blocks after them start.
     let cases = [
-        ("caret", Text((0, 9), (0, 9)), 1, "", "", 1),
+        (
+            "caret",
+            Text((0, 9), (0, 9)),
+            0,
+            "joins paragraph alpha one",
+            "",
+            1,
+        ),
         (
             "part of a block",
             Text((0, 0), (0, 5)),
             0,
-            "paragraph  one",
             "",
+            "paragraph  one",
             1,
         ),
         ("text of a block", Text((1, 0), (1, 8)), 1, "", "", 2),
@@ -311,8 +318,8 @@ fn one_undo_after_pasted_markdown_gives_its_text() {
             "parts of two",
             Text((0, 5), (1, 4)),
             0,
-            "paragraph alpha two",
-            "",
+            "joins paragraph alpha",
+            "paragraph  two",
             2,
         ),
         ("into a list", Text((1, 0), (3, 10)), 1, "", "", 4),
@@ -321,8 +328,8 @@ fn one_undo_after_pasted_markdown_gives_its_text() {
             "into code",
             Text((3, 0), (5, 4)),
             3,
-            "bulleted_list_item  five",
             "",
+            "code_block  five",
             6,
         ),
         (
@@ -413,8 +420,17 @@ fn one_undo_after_pasted_markdown_gives_its_text() {
         paste_text(&mut engine, source);
         let read = shown(&engine);
         let mut expected = opened[..start].to_vec();
-        expected.extend((!left.is_empty()).then(|| left.to_string()));
-        expected.extend(pasted.map(String::from));
+        // The first pasted paragraph may join what is left before it.
+        match left.strip_prefix("joins ") {
+            Some(head) => {
+                expected.push(format!("{head}Intro * line"));
+                expected.extend(pasted[1..].iter().map(|block| block.to_string()));
+            }
+            None => {
+                expected.extend((!left.is_empty()).then(|| left.to_string()));
+                expected.extend(pasted.map(String::from));
+            }
+        }
         expected.extend((!right.is_empty()).then(|| right.to_string()));
         expected.extend_from_slice(&opened[end..]);
         assert_eq!(read, expected, "{name}");
@@ -429,5 +445,127 @@ fn one_undo_after_pasted_markdown_gives_its_text() {
         engine.undo();
         engine.undo();
         assert_eq!(engine.document(), &before, "{name}");
+    }
+}
+
+#[test]
+fn pasting_and_deleting_split_blocks_where_the_selection_is() {
+    let block = |(kind, text): (&str, &str)| {
+        let content = match text {
+            "" => vec![],
+            text => vec![ComponentNode::text(text)],
+        };
+        model::block_node(ComponentNode::container(kind, None, content))
+    };
+    let shown = |engine: &EditorEngine| {
+        let blocks = model::children(engine.document(), None).unwrap();
+        let own = blocks.iter().map(|block| &block.content[0]);
+        own.map(|own| {
+            let text = dxeditor::engine::text::plain(&own.content);
+            format!("{} {text}", own.kind.0)
+        })
+        .collect::<Vec<_>>()
+    };
+    let p = "paragraph";
+    // Elements by tag and text; an `li` stands in a list.
+    let element = |(tag, text): &(&str, &str)| {
+        let own = HtmlNode::element(*tag, vec![HtmlNode::text(*text)]);
+        match *tag {
+            "li" => HtmlNode::element("ul", vec![own]),
+            _ => own,
+        }
+    };
+    let list = &[("h2", "A"), ("li", "b")][..];
+    let code = ("code_block", "one\ntwo\nthree");
+    // Blocks, selection from block and offset to block and offset, HTML to paste or none to
+    // delete, and what is there then.
+    let cases = [
+        (
+            &[(p, "headtail")][..],
+            ((0, 4), (0, 4)),
+            Some(list),
+            &[
+                "paragraph head",
+                "heading A",
+                "bulleted_list_item b",
+                "paragraph tail",
+            ][..],
+        ),
+        (
+            &[(p, "tail")],
+            ((0, 0), (0, 0)),
+            Some(list),
+            &["heading A", "bulleted_list_item b", "paragraph tail"],
+        ),
+        (
+            &[(p, "head")],
+            ((0, 4), (0, 4)),
+            Some(list),
+            &["paragraph head", "heading A", "bulleted_list_item b"],
+        ),
+        (
+            &[(p, "head-tail")],
+            ((0, 4), (0, 5)),
+            Some(&[("p", "one"), ("h2", "A"), ("p", "two")][..]),
+            &["paragraph headone", "heading A", "paragraph twotail"],
+        ),
+        (
+            &[(p, "headgone"), code],
+            ((0, 4), (1, 4)),
+            None,
+            &["paragraph head", "code_block two\nthree"],
+        ),
+        (
+            &[code, (p, "gonetail")],
+            ((0, 4), (1, 4)),
+            None,
+            &["code_block one\n", "paragraph tail"],
+        ),
+        (
+            &[(p, "headgone"), code],
+            ((0, 4), (1, 4)),
+            Some(&[("p", "new")][..]),
+            &["paragraph headnew", "code_block two\nthree"],
+        ),
+        (
+            &[(p, "headgone"), (p, "gonetail")],
+            ((0, 4), (1, 4)),
+            None,
+            &["paragraph headtail"],
+        ),
+    ];
+    for (blocks, (from, to), html, expected) in cases {
+        let catalog = EditorCatalog::block_document();
+        let document = model::document(blocks.iter().copied().map(block).collect());
+        let mut engine = EditorEngine::new(
+            document,
+            &catalog,
+            Profile::BlockDocument,
+            EngineOptions::default(),
+        )
+        .unwrap();
+        let before = shown(&engine);
+        let order = model::block_order(engine.document());
+        let point = |(at, offset): (usize, usize)| {
+            TextPoint::new(InlineContainerRef::Block(order[at].clone()), offset)
+        };
+        engine.run(Command::SetSelection(EditorSelection::Text(TextRange {
+            anchor: point(from),
+            head: point(to),
+        })));
+        match html {
+            Some(html) => engine.handle(EngineInput::Paste(PasteContent {
+                html: Some(HtmlNode::element("div", html.iter().map(element).collect())),
+                ..Default::default()
+            })),
+            None => engine.run(Command::Delete {
+                direction: dxeditor::engine::text::Direction::Backward,
+                unit: dxeditor::engine::text::DeleteUnit::Selection,
+            }),
+        };
+        assert_eq!(shown(&engine), expected, "{blocks:?} {html:?}");
+        assert_valid(&engine, &catalog);
+        engine.run(Command::Undo);
+        assert_eq!(shown(&engine), before, "{blocks:?} {html:?}");
     }
 }
