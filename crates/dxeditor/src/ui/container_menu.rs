@@ -292,12 +292,22 @@ fn TabPanel(
     let mut value = name;
     let keys = handle.clone();
     let enter = handle.clone();
+    let open = use_signal(|| true);
+    use_dismiss(open, {
+        let handle = handle.clone();
+        move || {
+            cancelled.set(true);
+            handle.close();
+        }
+    });
     rsx! {
         div {
             class: "dxeditor-engine__surface dxeditor-engine__block-menu dxeditor-tab-menu",
             role: "dialog",
             aria_label: "Tab “{label}”",
             style: "{placement}",
+            popover: "manual",
+            onmounted: raised,
             onkeydown: move |event| {
                 if event.key() == Key::Escape {
                     cancelled.set(true);

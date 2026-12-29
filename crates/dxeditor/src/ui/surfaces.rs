@@ -2,9 +2,10 @@ use super::position::{self, Side, Size};
 use crate::engine::{
     Command, EditorSelection, EditorUiState, InlineContainerRef,
     commands::{Axis, TableCommand},
-    ui_state::Rect,
+    ui_state::{Geometry, Rect},
 };
-use crate::{AttributeMap, ComponentMark, EditorCatalog, EngineEvent};
+use crate::styles::{self, Style};
+use crate::{AttributeMap, ComponentMark, DismissLayer, EditorCatalog, EngineEvent};
 use dioxus::prelude::*;
 use std::{
     rc::Rc,
@@ -29,6 +30,11 @@ mod image_menu;
 mod slash;
 #[path = "table_menu.rs"]
 mod table_menu;
+#[path = "touch.rs"]
+mod touch;
+
+/// Between a surface and what it belongs to.
+const GAP: f64 = 8.;
 
 #[derive(Clone)]
 pub struct EngineHandle(Rc<dyn Fn(Command)>);
@@ -75,24 +81,53 @@ fn attr(value: serde_json::Value) -> AttributeMap {
     value.as_object().cloned().unwrap_or_default()
 }
 fn style(ui: &EditorUiState, anchor: Option<Rect>, size: Size, side: Side) -> String {
-    place_surface(ui, anchor, size, side).0
+    place_surface(&ui.geometry, anchor, size, side).0
 }
-/// Places a floating surface of `size` next to `anchor` (the caret or block
-/// when absent), returning its inline style and its placement in the
-/// editor's local coordinates.
-fn place_surface(
-    ui: &EditorUiState,
+/// Places a floating surface of `size` next to `anchor` (the caret or block when absent). Returns
+/// its inline style and its place in the window.
+///
+/// The style only sets the variables that `float.css` places a surface with. [`raise`] puts the
+/// surface above every box around the editor, so the window alone limits it.
+pub(crate) fn place_surface(
+    geometry: &Geometry,
     anchor: Option<Rect>,
     size: Size,
     side: Side,
 ) -> (String, position::Placement) {
     let anchor = anchor
-        .or(ui.geometry.caret)
-        .or(ui.geometry.block)
+        .or(geometry.caret)
+        .or(geometry.block)
         .unwrap_or_default();
-    let viewport = ui.geometry.viewport;
-    let viewport = if viewport.width > 0.0 {
-        viewport
+    let anchor = geometry.in_window(anchor);
+    let placed = position::place(anchor.into(), size, window_of(geometry).into(), side, GAP);
+    // Above its anchor a surface is placed by its bottom edge, so it touches the anchor whatever
+    // its rendered height (the size is only an estimate).
+    let (top, lift) = match placed.side {
+        Side::Top => (placed.y + size.height.min(placed.max_height), true),
+        _ => (placed.y, false),
+    };
+    let style = surface_style(geometry, anchor, (placed.x, top), lift);
+    let room = placed.max_height;
+    (
+        format!("{style}--dx-room:{room}px;{}", docked(geometry)),
+        placed,
+    )
+}
+/// The variables of a surface at `place`. While what it belongs to is scrolled away, it is not seen.
+fn surface_style(geometry: &Geometry, anchor: Rect, place: (f64, f64), lift: bool) -> String {
+    let (left, top) = place;
+    let lift = if lift { "--dx-lift:-100%;" } else { "" };
+    let away = if geometry.is_hidden(anchor) {
+        "--dx-seen:0;--dx-hit:none;"
+    } else {
+        ""
+    };
+    format!("--dx-left:{left}px;--dx-top:{top}px;{lift}{away}")
+}
+/// The window, or a likely one before it was measured.
+fn window_of(geometry: &Geometry) -> Rect {
+    if geometry.window.width > 0. {
+        geometry.window
     } else {
         Rect {
             x: 0.,
@@ -100,97 +135,168 @@ fn place_surface(
             width: 800.,
             height: 600.,
         }
+    }
+}
+/// Where a sheet at the foot of the window goes, for `chrome.css`. Only small screens and fingers
+/// get one.
+fn docked(geometry: &Geometry) -> String {
+    let window = geometry.window;
+    if window.height <= 0. {
+        return String::new();
+    }
+    let half = (window.height / 2.).max(200.).min(window.height - 72.);
+    format!(
+        "{}--dx-touch-top:{}px;--dx-sheet-height:{half}px;",
+        edges(window),
+        window.y
+    )
+}
+/// The left edge, the width and the foot of what a bar or sheet is docked to.
+fn edges(within: Rect) -> String {
+    format!(
+        "--dx-touch-left:{}px;--dx-touch-width:{}px;--dx-touch-bottom:{}px;",
+        within.x,
+        within.width,
+        within.y + within.height
+    )
+}
+/// Puts a surface into the top layer of the browser: no box around the editor clips, covers or
+/// transforms it there. Each surface is a `popover` and calls this first once it is mounted.
+pub(crate) fn raise(event: &MountedEvent) {
+    use dioxus::web::WebEventExt;
+    let surface = event
+        .data()
+        .try_as_web_event()
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+    if let Some(surface) = surface {
+        // A browser without a top layer shows it in its place in the page.
+        let _ = surface.show_popover();
+    }
+}
+/// [`raise`] for a surface that does nothing else when it is mounted.
+fn raised(event: MountedEvent) {
+    raise(&event);
+}
+/// Scrolls what a menu at the foot of the screen is about, so that it stays in view above it. Where
+/// nothing scrolls that far, as in a dialog, the menu goes to the top of the screen.
+///
+/// `uid`: the block a menu is about, or `None` for a list at the caret.
+fn keep_in_view(event: &MountedEvent, uid: Option<&str>) {
+    use dioxus::web::WebEventExt;
+    let Some(menu) = event.data().try_as_web_event() else {
+        return;
     };
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.
+    let Some(window) = web_sys::window() else {
+        return;
     };
-    let sy = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
+    let Ok(Some(style)) = window.get_computed_style(&menu) else {
+        return;
     };
-    let placed = position::place(
-        position::Rect {
-            x: anchor.x,
-            y: anchor.y,
-            width: anchor.width,
-            height: anchor.height,
-        },
-        Size {
-            width: size.width / sx,
-            height: size.height / sy,
-        },
-        position::Rect {
-            x: viewport.x,
-            y: viewport.y,
-            width: viewport.width,
-            height: viewport.height,
-        },
-        side,
-        8. / sy,
-    );
-    // Above its anchor a surface is placed by its bottom edge, so it touches
-    // the anchor whatever its rendered height (the size is only an estimate).
-    let (top, lift) = if placed.side == Side::Top {
-        (anchor.y - 8. / sy, " translateY(-100%)")
-    } else {
-        (placed.y, "")
+    let value = |name: &str| style.get_property_value(name).unwrap_or_default();
+    if value("--dx-docked").is_empty() {
+        return;
+    }
+    let sheet = menu.get_bounding_client_rect();
+    // A list still grows with what is found, a menu does not.
+    let height = match uid {
+        Some(_) => sheet.height(),
+        None => value("max-height")
+            .trim_end_matches("px")
+            .parse()
+            .unwrap_or(sheet.height()),
     };
-    // The room on the chosen side; surfaces with a preferred height of their
-    // own cap themselves to it with `--dx-room`.
-    let room = (placed.max_height * sy).max(80.);
-    let style = format!(
-        "position:absolute;left:{}px;top:{}px;max-height:{room}px;--dx-room:{room}px;z-index:10;pointer-events:auto;transform:scale({},{}){lift};transform-origin:top left",
-        placed.x,
-        top,
-        1. / sx,
-        1. / sy
-    );
-    (style, placed)
+    let editor = menu.closest(".dxeditor").ok().flatten();
+    let block = uid.and_then(|uid| {
+        editor
+            .as_ref()?
+            .query_selector(&format!("[data-uid='{uid}']"))
+            .ok()?
+    });
+    let line = block.or_else(|| {
+        let node = window.get_selection().ok()??.focus_node()?;
+        node.dyn_ref::<web_sys::Element>()
+            .cloned()
+            .or_else(|| node.parent_element())?
+            .closest(".dx-block,[data-inline-container]")
+            .ok()?
+    });
+    let Some(line) = line else {
+        return;
+    };
+    let rect = line.get_bounding_client_rect();
+    // Of a long block its first lines are enough.
+    let mut hidden = rect.bottom().min(rect.top() + 120.) + 12. - (sheet.bottom() - height);
+    let mut ancestor = line.parent_element();
+    while let Some(element) = ancestor {
+        if hidden <= 0. {
+            return;
+        }
+        let before = element.scroll_top();
+        if element.scroll_height() > element.client_height() {
+            element.set_scroll_top(before + hidden.ceil() as i32);
+            hidden -= f64::from(element.scroll_top() - before);
+        }
+        ancestor = element.parent_element();
+    }
+    if hidden > 0. {
+        let _ = menu.set_attribute("data-edge", "top");
+    }
 }
 fn suggestion_style(ui: &EditorUiState) -> String {
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.
+    style(
+        ui,
+        ui.geometry.suggestion_anchor.or(ui.geometry.caret),
+        Size {
+            width: 304.,
+            height: 360.,
+        },
+        Side::Bottom,
+    )
+}
+/// Closes the open group of a menu that `target` is in, and goes back to its title.
+fn leave_group(target: &web_sys::Element) -> bool {
+    let Ok(Some(group)) = target.closest("details[open]") else {
+        return false;
     };
-    let sy = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
+    let Ok(Some(summary)) = group.query_selector(":scope > summary") else {
+        return false;
     };
-    let viewport = ui.geometry.viewport;
-    if viewport.width * sx > 0.0 && viewport.width * sx <= 640. {
-        let height = (viewport.height * sy * 0.55).min(420.);
-        format!(
-            "position:absolute!important;left:{}px!important;top:{}px!important;bottom:auto!important;width:{}px!important;max-height:{}px!important;box-sizing:border-box!important;min-width:0!important;max-width:none!important;z-index:10;pointer-events:auto;transform:scale({},{});transform-origin:top left",
-            viewport.x,
-            viewport.y + viewport.height - height / sy,
-            viewport.width * sx,
-            height,
-            1. / sx,
-            1. / sy
-        )
-    } else {
-        style(
-            ui,
-            ui.geometry.suggestion_anchor.or(ui.geometry.caret),
-            Size {
-                width: 320.,
-                height: 360.,
-            },
-            Side::Bottom,
-        )
+    let _ = group.remove_attribute("open");
+    if let Ok(summary) = summary.dyn_into::<web_sys::HtmlElement>() {
+        let _ = summary.focus();
+    }
+    true
+}
+/// One step out of a menu: out of the open group that `target` is in, else out of the menu.
+fn leave_menu(target: Option<&web_sys::Element>, handle: &EngineHandle) {
+    if !target.is_some_and(leave_group) {
+        handle.close();
+    }
+}
+fn focused() -> Option<web_sys::Element> {
+    web_sys::window()?.document()?.active_element()
+}
+/// Gives a surface its place in the host's order of Escape while it is open. The surfaces inside
+/// of it come after it, so they get the key first.
+fn use_dismiss(open: impl Into<ReadSignal<bool>>, dismiss: impl FnMut() + 'static) {
+    let layer = use_hook(try_consume_context::<DismissLayer>);
+    let mut dismiss = dismiss;
+    let dismiss = use_callback(move |()| dismiss());
+    if let Some(DismissLayer(use_layer)) = layer {
+        use_layer(open.into(), dismiss);
     }
 }
 fn menu_keys(event: KeyboardEvent, handle: EngineHandle) {
     let key = event.key().to_string();
+    use dioxus::web::WebEventExt;
     if key == "Escape" {
         event.prevent_default();
         event.stop_propagation();
-        handle.close();
+        let target = event
+            .data()
+            .try_as_web_event()
+            .and_then(|web| web.target()?.dyn_into::<web_sys::Element>().ok());
+        leave_menu(target.as_ref(), &handle);
         return;
     }
     if !matches!(
@@ -199,7 +305,6 @@ fn menu_keys(event: KeyboardEvent, handle: EngineHandle) {
     ) {
         return;
     }
-    use dioxus::web::WebEventExt;
     let Some(web) = event.data().try_as_web_event() else {
         return;
     };
@@ -263,13 +368,7 @@ fn menu_keys(event: KeyboardEvent, handle: EngineHandle) {
         event.stop_propagation();
         return;
     }
-    if key == "ArrowLeft"
-        && let Ok(Some(group)) = target.closest("details[open]")
-        && let Ok(Some(summary)) = group.query_selector(":scope > summary")
-        && let Ok(summary) = summary.dyn_into::<web_sys::HtmlElement>()
-    {
-        let _ = group.remove_attribute("open");
-        let _ = summary.focus();
+    if key == "ArrowLeft" && leave_group(&target) {
         event.prevent_default();
         event.stop_propagation();
         return;
@@ -335,6 +434,11 @@ fn roving(element: &web_sys::Element) {
             item.set_tab_index(if index == selected { 0 } else { -1 });
         }
     }
+}
+/// A toolbar that floats: its first control is the one the Tab key reaches.
+fn init_toolbar(event: MountedEvent) {
+    raise(&event);
+    init_roving(event);
 }
 fn init_roving(event: MountedEvent) {
     use dioxus::web::WebEventExt;
@@ -413,13 +517,31 @@ pub fn EditorSurfaces(
     handle: EngineHandle,
     catalog: EditorCatalog,
 ) -> Element {
+    let open = use_memo(move || {
+        let ui = state.read();
+        ui.open_menu.is_some() || ui.suggestion.is_some()
+    });
+    use_dismiss(open, {
+        let handle = handle.clone();
+        move || {
+            // The commands write the state, so nothing may still read it.
+            let in_menu = state.peek().open_menu.is_some();
+            if in_menu {
+                leave_menu(focused().as_ref(), &handle);
+            } else {
+                handle.run(Command::DismissSuggestion);
+                handle.run(Command::Focus);
+            }
+        }
+    });
+    let formatted_outside = crate::format_bar::use_is_formatted_outside();
     let ui = state();
     if ui.composing {
         return rsx! {};
     }
     if ui.read_only {
         return rsx! {
-            style { dangerous_inner_html: SURFACE_STYLE }
+            Style { css: styles::SURFACES }
             entity_preview::EntityPreview { ui, handle }
         };
     }
@@ -434,7 +556,14 @@ pub fn EditorSurfaces(
     // while text inside one of its cells is formatted.
     let menu = ui.open_menu.clone();
     let contextual = menu.is_none() && !manual_suggestion && ui.image.is_none();
-    let block_controls = menu.is_none()
+    // An idea of a map is too small for the bar.
+    let touch = ui.profile != crate::engine::Profile::GraphNode
+        && !formatted_outside
+        && ui.profile.has_blocks()
+        && ui.focused
+        && touch::is_touch();
+    let block_controls = !touch
+        && menu.is_none()
         && ui
             .table
             .as_ref()
@@ -444,7 +573,7 @@ pub fn EditorSurfaces(
         && !text_selected
         && ui.selection.kind.as_deref() != Some("chip");
     rsx! {
-        style { dangerous_inner_html: SURFACE_STYLE }
+        Style { css: styles::SURFACES }
         for (index, rect) in ui.geometry.link_selection.iter().enumerate() {
             div {
                 key: "{index}",
@@ -459,6 +588,8 @@ pub fn EditorSurfaces(
                 "bookmark" => rsx! { bubble::BookmarkPopover { ui: ui.clone(), handle: handle.clone() } },
                 "link" => rsx! { bubble::LinkPopover { ui: ui.clone(), handle: handle.clone() } },
                 "block" => rsx! { block_controls::BlockMenu { ui: ui.clone(), handle: handle.clone(), catalog: catalog.clone() } },
+                "turn-into" => rsx! { touch::TurnIntoSheet { ui: ui.clone(), handle: handle.clone(), catalog: catalog.clone() } },
+                "colour" => rsx! { touch::ColourSheet { ui: ui.clone(), handle: handle.clone() } },
                 "table" | "table-row" | "table-column" => rsx! {
                     table_menu::TableEdges { ui: ui.clone(), handle: handle.clone() }
                     table_menu::TableMenu { ui: ui.clone(), handle: handle.clone() }
@@ -475,7 +606,10 @@ pub fn EditorSurfaces(
         if contextual && ui.focused && ui.table.is_some() {
             table_menu::TableEdges { ui: ui.clone(), handle: handle.clone() }
         }
-        if contextual && text_selected {
+        if touch && menu.is_none() {
+            touch::TouchBar { ui: ui.clone(), handle: handle.clone(), catalog: catalog.clone() }
+        }
+        if contextual && text_selected && !touch {
             bubble::Bubble { ui: ui.clone(), handle: handle.clone(), catalog: catalog.clone() }
         } else if contextual && ui.suggestion.is_some() {
             slash::Suggestions { ui: ui.clone(), handle: handle.clone() }
@@ -491,17 +625,3 @@ pub fn EditorSurfaces(
         }
     }
 }
-const SURFACE_STYLE: &str = r#"
-.dxeditor-link-selection{position:absolute;pointer-events:none;background:color-mix(in srgb,var(--dx-accent,#176b87) 26%,transparent);border-radius:2px}
-
-.dxeditor-engine__surface{display:flex;gap:4px;padding:6px;border:1px solid var(--dx-border,#cfd8e3);border-radius:8px;background:var(--dx-surface,white);box-shadow:0 4px 16px #0002;color:var(--dx-text,#17202a);box-sizing:border-box;overflow:auto;max-width:calc(100vw - 16px)}
-.dxeditor-engine__button{min-width:28px;min-height:28px;border:0;border-radius:4px;padding:5px 8px;color:inherit;background:transparent;font:inherit;cursor:pointer;text-align:left}
-.dxeditor-engine__button:hover,.dxeditor-engine__button[aria-pressed=true],.dxeditor-engine__button[aria-selected=true]{background:var(--dx-surface-muted,#edf2f5)}
-.dxeditor-engine__surface button:focus-visible,.dxeditor-engine__surface input:focus-visible{outline:2px solid var(--dx-accent,#176b87);outline-offset:1px}
-.dxeditor-engine__surface[role=menu]{flex-direction:column;min-width:200px}.dxeditor-engine__surface input{min-height:30px;max-width:100%;box-sizing:border-box;border:1px solid var(--dx-border,#cfd8e3);border-radius:4px;padding:4px 8px;font:inherit}
-.dxeditor-color-swatches [data-color=gray]{color:#737b86}.dxeditor-color-swatches [data-color=brown]{color:#986b4c}.dxeditor-color-swatches [data-color=orange]{color:#c06a22}.dxeditor-color-swatches [data-color=yellow]{color:#a17a12}.dxeditor-color-swatches [data-color=green]{color:#38865d}.dxeditor-color-swatches [data-color=blue]{color:#387ab7}.dxeditor-color-swatches [data-color=purple]{color:#8462b5}.dxeditor-color-swatches [data-color=pink]{color:#b34f8b}.dxeditor-color-swatches [data-color=red]{color:#be4f4f}
-.dxeditor-color-swatches{display:flex;flex-wrap:wrap;max-width:240px}.dxeditor-bubble__separator{width:1px;background:var(--dx-border,#cfd8e3);margin:3px}.dxeditor-engine__slash,.dxeditor-engine__mentions{flex-direction:column;width:320px;max-height:360px}.dxeditor-engine__slash [role=option],.dxeditor-engine__mentions [role=option]{display:flex;align-items:center;gap:8px;width:100%;flex-shrink:0;min-height:44px}.dxeditor-slash-copy{display:flex;flex-direction:column;flex:1}.dxeditor-slash-description{font-size:12px;color:var(--dx-text-muted,#617084)}.dxeditor-menu-group{padding:6px;font-size:12px;color:var(--dx-text-muted,#617084)}.dxeditor-table-destructive{color:var(--semantic-color-danger,#b42318)}
-.dxeditor-gutter{display:flex;gap:2px;position:absolute;z-index:4;pointer-events:auto}.dxeditor-table-edges{position:absolute;pointer-events:none;z-index:5}.dxeditor-table-edges button{pointer-events:auto;position:absolute}
-@media(max-width:640px){.dxeditor-engine__slash,.dxeditor-engine__mentions{border-radius:12px 12px 0 0;padding:12px 12px max(12px,env(safe-area-inset-bottom))}.dxeditor-engine__button{min-height:32px}.dxeditor-engine__bubble{flex-wrap:wrap;max-width:calc(100vw - 16px)}}
-@media(prefers-reduced-motion:reduce){.dxeditor-engine__surface{scroll-behavior:auto}}
-"#;

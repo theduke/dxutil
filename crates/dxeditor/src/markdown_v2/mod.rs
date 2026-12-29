@@ -1,14 +1,26 @@
+mod inline;
+#[cfg(test)]
+mod properties;
+mod refused;
+mod source;
+mod write;
+
 use std::{
     collections::{BTreeMap, VecDeque},
     ops::Range,
 };
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+    TextMergeWithOffset,
+};
 use serde_json::{Map, Value, json};
 
 use crate::{
     EditorPayload,
-    component_spec::{ComponentCatalog, FORMAT_MARKDOWN, validate_component_document},
+    component_spec::{
+        ComponentCatalog, FORMAT_MARKDOWN, entity_id_of_url, validate_component_document,
+    },
     document::NodeId,
     document_v2::{
         COMPONENT_BLOCKQUOTE, COMPONENT_BULLET_LIST, COMPONENT_CODE_BLOCK, COMPONENT_HARD_BREAK,
@@ -21,8 +33,9 @@ use crate::{
     },
     format::{
         DecodeOptions, DecodedDocument, DocumentFormat, EncodeOptions, EncodedPayload, Fidelity,
-        FormatDescriptor, FormatError,
+        FormatDescriptor, FormatError, FormatSourceState,
     },
+    markdown_events::{RangedEvent, with_item_paragraphs},
 };
 
 /// Native Markdown codec for the v2 editor document. The legacy v1 Markdown codec remains a
@@ -116,7 +129,7 @@ impl DocumentFormat for MarkdownDocumentFormat {
                 message: "input exceeds the configured text-size limit".to_string(),
             });
         }
-        let document = MarkdownV2Parser::new(source).parse();
+        let document = read(source)?.document;
         validate_component_document(
             &document,
             catalog,
@@ -127,23 +140,30 @@ impl DocumentFormat for MarkdownDocumentFormat {
             document,
             diagnostics: Vec::new(),
             fidelity: Fidelity::Semantic,
-            source_state: None,
+            source_state: Some(FormatSourceState {
+                format: self.descriptor.id.clone(),
+                state: json!(source),
+            }),
         })
     }
 
     fn encode(
         &self,
         document: &ComponentDocumentV2,
-        catalog: &ComponentCatalog,
+        _catalog: &ComponentCatalog,
         options: EncodeOptions,
     ) -> Result<EncodedPayload, FormatError> {
-        validate_component_document(
-            document,
-            catalog,
-            &options.validation_limits,
-            UnknownComponentPolicy::PreserveOpaque,
-        )?;
-        let markdown = serialize_document(document)?;
+        // The writer refuses what Markdown has no way to say. Addresses and limits are checked
+        // when a text is read, wherever it comes from: here a refusal would only lose the text.
+        let source = options
+            .source_state
+            .as_ref()
+            .filter(|source| source.format == self.descriptor.id)
+            .and_then(|source| source.state.as_str());
+        let markdown = match source {
+            Some(source) => source::write(source, document)?,
+            None => write::document(document)?,
+        };
         Ok(EncodedPayload {
             payload: EditorPayload::new(FORMAT_MARKDOWN, Value::String(markdown)),
             diagnostics: Vec::new(),
@@ -152,7 +172,32 @@ impl DocumentFormat for MarkdownDocumentFormat {
     }
 }
 
-type RangedEvent = (Event<'static>, Range<usize>);
+/// A document with the places its blocks were read from.
+struct ParsedMarkdown {
+    document: ComponentDocumentV2,
+    blocks: Vec<BlockSource>,
+}
+
+/// One block of the text. A list of tasks and other items becomes several nodes.
+struct BlockSource {
+    nodes: Range<usize>,
+    text: Range<usize>,
+}
+
+/// What the source says, with the addresses it has.
+#[cfg(test)]
+fn parse(source: &str) -> ParsedMarkdown {
+    MarkdownV2Parser::new(source).parse()
+}
+
+/// What an editor may show of the source: links and images with an address that is not allowed
+/// are kept as their source.
+fn read(source: &str) -> Result<ParsedMarkdown, FormatError> {
+    let mut parser = MarkdownV2Parser::new(source);
+    let mut parsed = parser.parse();
+    refused::keep_as_source(&mut parsed.document.root, &mut parser)?;
+    Ok(parsed)
+}
 
 struct MarkdownV2Parser<'a> {
     source: &'a str,
@@ -167,22 +212,34 @@ impl<'a> MarkdownV2Parser<'a> {
             Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
         Self {
             source,
-            events: Parser::new_ext(source, options)
-                .into_offset_iter()
-                .map(|(event, range)| (event.into_static(), range))
-                .collect(),
+            events: with_item_paragraphs(
+                // An escaped sign in the text is no end of the text.
+                TextMergeWithOffset::new(Parser::new_ext(source, options).into_offset_iter())
+                    .map(|(event, range)| (event.into_static(), range)),
+            ),
             next_id: 1,
             task_markers: Vec::new(),
         }
     }
 
-    fn parse(mut self) -> ComponentDocumentV2 {
-        let content = self.parse_blocks(None);
-        ComponentDocumentV2::new(if content.is_empty() {
-            vec![self.node(COMPONENT_PARAGRAPH_V2, Vec::new())]
-        } else {
-            content
-        })
+    fn parse(&mut self) -> ParsedMarkdown {
+        let mut content = Vec::new();
+        let mut blocks = Vec::new();
+        while let Some((event, text)) = self.events.pop_front() {
+            let start = content.len();
+            self.parse_block(event, text.clone(), &mut content);
+            blocks.push(BlockSource {
+                nodes: start..content.len(),
+                text,
+            });
+        }
+        if content.is_empty() {
+            content.push(self.node(COMPONENT_PARAGRAPH_V2, Vec::new()));
+        }
+        ParsedMarkdown {
+            document: ComponentDocumentV2::new(content),
+            blocks,
+        }
     }
 
     fn id(&mut self, prefix: &str) -> NodeId {
@@ -195,76 +252,81 @@ impl<'a> MarkdownV2Parser<'a> {
         ComponentNode::container(kind, Some(self.id(kind)), content)
     }
 
-    fn parse_blocks(&mut self, end: Option<TagEnd>) -> Vec<ComponentNode> {
+    fn parse_blocks(&mut self, end: TagEnd) -> Vec<ComponentNode> {
         let mut blocks = Vec::new();
-        loop {
-            if matches!(self.events.front(), Some((Event::End(found), _)) if Some(*found) == end) {
-                self.events.pop_front();
+        while let Some((event, range)) = self.events.pop_front() {
+            if event == Event::End(end) {
                 break;
             }
-            let Some((event, range)) = self.events.pop_front() else {
-                break;
-            };
-            match event {
-                Event::Start(Tag::Paragraph) => {
-                    let inline = self.parse_inlines(TagEnd::Paragraph);
-                    blocks.push(self.node(COMPONENT_PARAGRAPH_V2, inline));
-                }
-                Event::Start(Tag::Heading { level, .. }) => {
-                    let inline = self.parse_inlines(TagEnd::Heading(level));
-                    let mut node = self.node(COMPONENT_HEADING_V2, inline);
-                    node.attrs
-                        .insert("level".to_string(), json!(heading_level(level)));
-                    blocks.push(node);
-                }
-                Event::Start(Tag::BlockQuote(kind)) => {
-                    let content = self.parse_blocks(Some(TagEnd::BlockQuote(kind)));
-                    blocks.push(self.node(COMPONENT_BLOCKQUOTE, content));
-                }
-                Event::Start(Tag::CodeBlock(kind)) => blocks.push(self.parse_code_block(kind)),
-                Event::Start(Tag::List(start)) => blocks.extend(self.parse_list(start)),
-                Event::Start(Tag::Table(alignments)) => blocks.push(self.parse_table(alignments)),
-                Event::Start(Tag::HtmlBlock) => blocks.push(self.parse_html_block(range.start)),
-                Event::Rule => blocks.push(self.node(COMPONENT_THEMATIC_BREAK, Vec::new())),
-                Event::Text(text) | Event::Code(text) => {
-                    let text = ComponentNode::text(text.into_string());
-                    blocks.push(self.node(COMPONENT_PARAGRAPH_V2, vec![text]));
-                }
-                Event::Html(_) | Event::InlineHtml(_) => {
-                    let raw = self
-                        .source
-                        .get(range.clone())
-                        .unwrap_or_default()
-                        .to_string();
-                    blocks.push(self.opaque(COMPONENT_OPAQUE_MARKDOWN_BLOCK, raw, "html_block"));
-                }
-                Event::SoftBreak | Event::HardBreak => {
-                    blocks.push(self.node(COMPONENT_PARAGRAPH_V2, Vec::new()));
-                }
-                Event::InlineMath(_) | Event::DisplayMath(_) | Event::FootnoteReference(_) => {
-                    let raw = self.source.get(range).unwrap_or_default().to_string();
-                    blocks.push(self.opaque(COMPONENT_OPAQUE_MARKDOWN_BLOCK, raw, "extension"));
-                }
-                Event::TaskListMarker(checked) => {
-                    if let Some(marker) = self.task_markers.last_mut() {
-                        *marker = Some(checked);
-                    }
-                }
-                Event::Start(tag) => {
-                    let end = tag.to_end();
-                    let raw_start = range.start;
-                    let raw_end = self.consume_through(end).unwrap_or(range.end);
-                    let raw = self
-                        .source
-                        .get(raw_start..raw_end)
-                        .unwrap_or_default()
-                        .to_string();
-                    blocks.push(self.opaque(COMPONENT_OPAQUE_MARKDOWN_BLOCK, raw, "unsupported"));
-                }
-                Event::End(_) => break,
-            }
+            self.parse_block(event, range, &mut blocks);
         }
         blocks
+    }
+
+    fn parse_block(
+        &mut self,
+        event: Event<'static>,
+        range: Range<usize>,
+        blocks: &mut Vec<ComponentNode>,
+    ) {
+        match event {
+            Event::Start(Tag::Paragraph) => {
+                let inline = self.parse_inlines(TagEnd::Paragraph);
+                blocks.push(self.node(COMPONENT_PARAGRAPH_V2, inline));
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                let inline = self.parse_inlines(TagEnd::Heading(level));
+                let mut node = self.node(COMPONENT_HEADING_V2, inline);
+                node.attrs
+                    .insert("level".to_string(), json!(heading_level(level)));
+                blocks.push(node);
+            }
+            Event::Start(Tag::BlockQuote(kind)) => {
+                let content = self.parse_blocks(TagEnd::BlockQuote(kind));
+                blocks.push(self.node(COMPONENT_BLOCKQUOTE, content));
+            }
+            Event::Start(Tag::CodeBlock(kind)) => blocks.push(self.parse_code_block(kind)),
+            Event::Start(Tag::List(start)) => blocks.extend(self.parse_list(start)),
+            Event::Start(Tag::Table(alignments)) => blocks.push(self.parse_table(alignments)),
+            Event::Start(Tag::HtmlBlock) => blocks.push(self.parse_html_block()),
+            Event::Rule => blocks.push(self.node(COMPONENT_THEMATIC_BREAK, Vec::new())),
+            Event::Text(text) | Event::Code(text) => {
+                let text = ComponentNode::text(text.into_string());
+                blocks.push(self.node(COMPONENT_PARAGRAPH_V2, vec![text]));
+            }
+            Event::Html(_) | Event::InlineHtml(_) => {
+                let raw = self
+                    .source
+                    .get(range.clone())
+                    .unwrap_or_default()
+                    .to_string();
+                blocks.push(self.opaque(COMPONENT_OPAQUE_MARKDOWN_BLOCK, raw, "html_block"));
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                blocks.push(self.node(COMPONENT_PARAGRAPH_V2, Vec::new()));
+            }
+            Event::InlineMath(_) | Event::DisplayMath(_) | Event::FootnoteReference(_) => {
+                let raw = self.source.get(range).unwrap_or_default().to_string();
+                blocks.push(self.opaque(COMPONENT_OPAQUE_MARKDOWN_BLOCK, raw, "extension"));
+            }
+            Event::TaskListMarker(checked) => {
+                if let Some(marker) = self.task_markers.last_mut() {
+                    *marker = Some(checked);
+                }
+            }
+            Event::Start(tag) => {
+                let end = tag.to_end();
+                let raw_start = range.start;
+                let raw_end = self.consume_through(end).unwrap_or(range.end);
+                let raw = self
+                    .source
+                    .get(raw_start..raw_end)
+                    .unwrap_or_default()
+                    .to_string();
+                blocks.push(self.opaque(COMPONENT_OPAQUE_MARKDOWN_BLOCK, raw, "unsupported"));
+            }
+            Event::End(_) => {}
+        }
     }
 
     fn parse_inlines(&mut self, end: TagEnd) -> Vec<ComponentNode> {
@@ -316,6 +378,15 @@ impl<'a> MarkdownV2Parser<'a> {
                     self.push_text(&mut inline, text.as_ref(), &code_marks);
                 }
                 Event::SoftBreak => self.push_text(&mut inline, "\n", &marks),
+                // A line of a table and of a heading has no other way to say it.
+                Event::InlineHtml(tag)
+                    if matches!(end, TagEnd::TableCell | TagEnd::Heading(_))
+                        && matches!(&*tag, "<br>" | "<br/>" | "<br />") =>
+                {
+                    let mut node = self.node(COMPONENT_HARD_BREAK, Vec::new());
+                    node.marks.clone_from(&marks);
+                    inline.push(node);
+                }
                 Event::HardBreak => {
                     let mut node = self.node(COMPONENT_HARD_BREAK, Vec::new());
                     node.marks.clone_from(&marks);
@@ -366,7 +437,7 @@ impl<'a> MarkdownV2Parser<'a> {
                 .attrs
                 .get("href")
                 .and_then(Value::as_str)
-                .and_then(|href| href.strip_prefix("semantic:entity:"))
+                .and_then(entity_id_of_url)
             && let Some(label) = text.strip_prefix('@')
         {
             let mut node = ComponentNode::new(COMPONENT_MENTION_V2);
@@ -435,7 +506,7 @@ impl<'a> MarkdownV2Parser<'a> {
                 Some((Event::Start(Tag::Item), _)) => {
                     self.events.pop_front();
                     self.task_markers.push(None);
-                    let content = self.parse_blocks(Some(TagEnd::Item));
+                    let content = self.parse_blocks(TagEnd::Item);
                     let checked = self.task_markers.pop().flatten();
                     let content = if content.is_empty() {
                         vec![self.node(COMPONENT_PARAGRAPH_V2, Vec::new())]
@@ -535,15 +606,16 @@ impl<'a> MarkdownV2Parser<'a> {
         self.node(COMPONENT_TABLE_ROW_V2, cells)
     }
 
-    fn parse_html_block(&mut self, start: usize) -> ComponentNode {
-        let mut end = start;
-        while let Some((event, range)) = self.events.pop_front() {
-            end = range.end;
-            if event == Event::End(TagEnd::HtmlBlock) {
-                break;
+    /// From the events and not the source, which has the signs of quotes around it between.
+    fn parse_html_block(&mut self) -> ComponentNode {
+        let mut raw = String::new();
+        while let Some((event, _)) = self.events.pop_front() {
+            match event {
+                Event::End(TagEnd::HtmlBlock) => break,
+                Event::Html(text) | Event::Text(text) => raw.push_str(&text),
+                _ => {}
             }
         }
-        let raw = self.source.get(start..end).unwrap_or_default().to_string();
         self.opaque(COMPONENT_OPAQUE_MARKDOWN_BLOCK, raw, "html_block")
     }
 
@@ -591,262 +663,6 @@ fn alignment_name(alignment: &Alignment) -> Option<&'static str> {
     }
 }
 
-fn serialize_document(document: &ComponentDocumentV2) -> Result<String, FormatError> {
-    document
-        .root
-        .content
-        .iter()
-        .map(serialize_block)
-        .collect::<Result<Vec<_>, _>>()
-        .map(|blocks| blocks.join("\n\n"))
-}
-
-fn serialize_block(node: &ComponentNode) -> Result<String, FormatError> {
-    match node.kind.0.as_str() {
-        COMPONENT_PARAGRAPH_V2 => serialize_inline(&node.content),
-        COMPONENT_HEADING_V2 => Ok(format!(
-            "{} {}",
-            "#".repeat(
-                node.attrs
-                    .get("level")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1)
-                    .clamp(1, 6) as usize
-            ),
-            serialize_inline(&node.content)?
-        )),
-        COMPONENT_BLOCKQUOTE => Ok(serialize_blocks(&node.content)?
-            .lines()
-            .map(|line| format!("> {line}"))
-            .collect::<Vec<_>>()
-            .join("\n")),
-        COMPONENT_CODE_BLOCK => {
-            let value = node.text_content();
-            let fence = "`".repeat(longest_backtick_run(&value).saturating_add(1).max(3));
-            Ok(format!(
-                "{fence}{}\n{value}\n{fence}",
-                node.attrs
-                    .get("info")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            ))
-        }
-        COMPONENT_THEMATIC_BREAK => Ok("---".to_string()),
-        COMPONENT_BULLET_LIST | COMPONENT_ORDERED_LIST | COMPONENT_TASK_LIST => {
-            serialize_list(node)
-        }
-        COMPONENT_TABLE_V2 => serialize_table(node),
-        COMPONENT_OPAQUE_MARKDOWN_BLOCK => Ok(required_source(node)?),
-        other => Err(unsupported(other, node)),
-    }
-}
-
-fn serialize_blocks(nodes: &[ComponentNode]) -> Result<String, FormatError> {
-    nodes
-        .iter()
-        .map(serialize_block)
-        .collect::<Result<Vec<_>, _>>()
-        .map(|blocks| blocks.join("\n\n"))
-}
-
-fn serialize_list(node: &ComponentNode) -> Result<String, FormatError> {
-    let start = node.attrs.get("start").and_then(Value::as_u64).unwrap_or(1);
-    node.content
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            if !matches!(
-                item.kind.0.as_str(),
-                COMPONENT_LIST_ITEM_V2 | COMPONENT_TASK_ITEM
-            ) {
-                return Err(unsupported(&item.kind.0, item));
-            }
-            let marker = if node.kind.0 == COMPONENT_ORDERED_LIST {
-                format!("{}. ", start + index as u64)
-            } else {
-                "- ".to_string()
-            };
-            let task = if item.kind.0 == COMPONENT_TASK_ITEM {
-                if item
-                    .attrs
-                    .get("checked")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                {
-                    "[x] "
-                } else {
-                    "[ ] "
-                }
-            } else {
-                ""
-            };
-            let body = serialize_blocks(&item.content)?;
-            let mut lines = body.lines();
-            let mut result = format!("{marker}{task}{}", lines.next().unwrap_or_default());
-            for line in lines {
-                result.push('\n');
-                if !line.is_empty() {
-                    result.push_str("    ");
-                    result.push_str(line);
-                }
-            }
-            Ok(result)
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(|items| items.join("\n"))
-}
-
-fn serialize_table(node: &ComponentNode) -> Result<String, FormatError> {
-    let Some(header) = node.content.first() else {
-        return Ok(String::new());
-    };
-    if header
-        .content
-        .iter()
-        .any(|cell| cell.kind.0 != COMPONENT_TABLE_HEADER)
-    {
-        return Err(FormatError::InvalidPayload {
-            format: FORMAT_MARKDOWN.to_string(),
-            message: "Markdown tables require a header row".to_string(),
-        });
-    }
-    for row in &node.content {
-        for cell in &row.content {
-            let colspan = cell
-                .attrs
-                .get("colspan")
-                .and_then(Value::as_u64)
-                .unwrap_or(1);
-            let rowspan = cell
-                .attrs
-                .get("rowspan")
-                .and_then(Value::as_u64)
-                .unwrap_or(1);
-            if colspan != 1 || rowspan != 1 || cell.attrs.contains_key("colwidth") {
-                return Err(FormatError::InvalidPayload {
-                    format: FORMAT_MARKDOWN.to_string(),
-                    message: format!(
-                        "table cell '{}' uses spans or widths that Markdown cannot persist",
-                        cell.id
-                            .as_ref()
-                            .map(|id| id.0.as_str())
-                            .unwrap_or("<missing>")
-                    ),
-                });
-            }
-        }
-    }
-    let row = |row: &ComponentNode| -> Result<String, FormatError> {
-        row.content
-            .iter()
-            .map(|cell| {
-                serialize_blocks(&cell.content)
-                    .map(|value| value.replace('|', "\\|").replace('\n', "<br>"))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(|cells| format!("| {} |", cells.join(" | ")))
-    };
-    let delimiter = format!(
-        "| {} |",
-        header
-            .content
-            .iter()
-            .map(
-                |cell| match cell.attrs.get("alignment").and_then(Value::as_str) {
-                    Some("left") => ":---",
-                    Some("center") => ":---:",
-                    Some("right") => "---:",
-                    _ => "---",
-                }
-            )
-            .collect::<Vec<_>>()
-            .join(" | ")
-    );
-    std::iter::once(row(header))
-        .chain(std::iter::once(Ok(delimiter)))
-        .chain(node.content.iter().skip(1).map(row))
-        .collect::<Result<Vec<_>, _>>()
-        .map(|rows| rows.join("\n"))
-}
-
-fn serialize_inline(nodes: &[ComponentNode]) -> Result<String, FormatError> {
-    nodes.iter().map(serialize_inline_node).collect()
-}
-
-fn serialize_inline_node(node: &ComponentNode) -> Result<String, FormatError> {
-    match node.kind.0.as_str() {
-        COMPONENT_TEXT_V2 => {
-            let has_code = node.marks.iter().any(|mark| mark.kind.0 == "code");
-            let mut text = if has_code {
-                code_span(node.text.as_deref().unwrap_or_default())
-            } else {
-                escape_text(node.text.as_deref().unwrap_or_default())
-            };
-            for mark in node.marks.iter().rev() {
-                match mark.kind.0.as_str() {
-                    "bold" => text = format!("**{text}**"),
-                    "italic" => text = format!("*{text}*"),
-                    "strike" => text = format!("~~{text}~~"),
-                    "code" => {}
-                    "link" => {
-                        if let Some(href) = mark.attrs.get("href").and_then(Value::as_str) {
-                            text = format!(
-                                "[{text}]({}{})",
-                                escape_destination(href),
-                                mark.attrs
-                                    .get("title")
-                                    .and_then(Value::as_str)
-                                    .map(|title| format!(" \"{}\"", escape_title(title)))
-                                    .unwrap_or_default()
-                            );
-                        }
-                    }
-                    other => return Err(unsupported(other, node)),
-                }
-            }
-            Ok(text)
-        }
-        COMPONENT_HARD_BREAK => Ok("  \n".to_string()),
-        COMPONENT_IMAGE => Ok(format!(
-            "![{}]({}{})",
-            escape_text(
-                node.attrs
-                    .get("alt")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            ),
-            escape_destination(
-                node.attrs
-                    .get("src")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            ),
-            node.attrs
-                .get("title")
-                .and_then(Value::as_str)
-                .map(|title| format!(" \"{}\"", escape_title(title)))
-                .unwrap_or_default()
-        )),
-        COMPONENT_MENTION_V2 => Ok(format!(
-            "[@{}](semantic:entity:{})",
-            escape_text(
-                node.attrs
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            ),
-            escape_destination(
-                node.attrs
-                    .get("entity_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            )
-        )),
-        COMPONENT_OPAQUE_MARKDOWN_INLINE => Ok(required_source(node)?),
-        other => Err(unsupported(other, node)),
-    }
-}
-
 fn required_source(node: &ComponentNode) -> Result<String, FormatError> {
     node.attrs
         .get("source")
@@ -871,41 +687,11 @@ fn unsupported(kind: &str, node: &ComponentNode) -> FormatError {
     }
 }
 
-fn code_span(text: &str) -> String {
-    let fence = "`".repeat(longest_backtick_run(text) + 1);
-    let padding = if text.starts_with('`') || text.ends_with('`') {
-        " "
-    } else {
-        ""
-    };
-    format!("{fence}{padding}{text}{padding}{fence}")
-}
-
 fn longest_backtick_run(text: &str) -> usize {
     text.split(|character| character != '`')
         .map(str::len)
         .max()
         .unwrap_or(0)
-}
-
-fn escape_text(text: &str) -> String {
-    text.chars()
-        .flat_map(|character| {
-            if character == '\\' || character.is_ascii_punctuation() {
-                vec!['\\', character]
-            } else {
-                vec![character]
-            }
-        })
-        .collect()
-}
-
-fn escape_destination(destination: &str) -> String {
-    destination.replace('\\', "\\\\").replace(')', "\\)")
-}
-
-fn escape_title(title: &str) -> String {
-    title.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 #[cfg(test)]
@@ -1153,5 +939,118 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.to_string().contains("text-size limit"));
+    }
+
+    /// Encodes the document after `change`, with the source it was read from.
+    fn edit(source: &str, change: impl FnOnce(&mut Vec<ComponentNode>)) -> String {
+        let decoded = MarkdownDocumentFormat::new()
+            .decode(
+                &EditorPayload::new(FORMAT_MARKDOWN, json!(source)),
+                &catalog(),
+                DecodeOptions::default(),
+            )
+            .unwrap();
+        let mut document = decoded.document;
+        change(&mut document.root.content);
+        let options = EncodeOptions {
+            source_state: decoded.source_state,
+            ..Default::default()
+        };
+        let encoded = MarkdownDocumentFormat::new().encode(&document, &catalog(), options);
+        encoded.unwrap().payload.value.as_str().unwrap().to_string()
+    }
+
+    fn written(text: &str) -> String {
+        encode(&ComponentDocumentV2::new(vec![ComponentNode::paragraph(
+            NodeId::new("paragraph-1"),
+            vec![ComponentNode::text(text)],
+        )]))
+    }
+
+    #[test]
+    fn ordinary_text_is_written_as_typed() {
+        for text in [
+            "Ship it. File a_b_c costs 2 * 3 & more (really)!",
+            "The end. Version 1.2 is out.",
+            "src/markdown_v2/inline.rs, a__b__c and _private",
+            "5*3 = 15; 2 * 3 * 4 = 24; a - b + c; x = y; 50% of $20.00",
+            "3 < 5 > 2, a <- b, i <3 u, if (a < b && c > d) { e[0] = f(x); }",
+            "https://example.com/a_b/c_d?x=1&y=2#top and www.example.com",
+            "C:\\Users\\me\\notes.txt",
+            "AT&T, R&D; Q&A",
+            "„Schöne Grüße“, sagte sie – 20 °C… 'ja'",
+            "👍 done 🎉, see #123 and @ada",
+            "[1] as said [2], a[0] (see below), [draft](not a link)",
+            "~5 km, ~/bin and ~/lib",
+            "a | b, it`s, 10^3, {x: 1}",
+            "-5 °C, +49 30 1234, #tag, 1.2, 3.14 is pi",
+            "wait... what?! (no)",
+            "Dear all,\nthis is a second line\n2. with a number",
+        ] {
+            assert_eq!(written(text), text);
+        }
+    }
+
+    #[test]
+    fn text_that_looks_like_markdown_is_escaped_where_it_does() {
+        for (text, expected) in [
+            ("1. first", "1\\. first"),
+            ("- item", "\\- item"),
+            ("+ item", "\\+ item"),
+            ("# title", "\\# title"),
+            ("> quote", "\\> quote"),
+            ("a\n---", "a\n\\---"),
+            ("a *b* c", "a \\*b\\* c"),
+            ("a _b_ c_d", "a \\_b\\_ c_d"),
+            ("__init__.py", "\\_\\_init\\_\\_.py"),
+            ("`a` b", "\\`a\\` b"),
+            ("[a](b)", "[a\\](b)"),
+            ("a <b> c", "a \\<b> c"),
+            ("&copy; me", "\\&copy; me"),
+            ("a\\*b", "a\\\\*b"),
+        ] {
+            assert_eq!(written(text), expected);
+            assert_eq!(decode(expected).text_content(), text);
+        }
+    }
+
+    #[test]
+    fn a_name_with_signs_stays_one_mention() {
+        let source = "[@Dr. \\_A\\_](semantic:entity:user-1)";
+        let document = decode(source);
+        let mention = &document.root.content[0].content[0];
+        assert_eq!(mention.attrs.get("label"), Some(&json!("Dr. _A_")));
+        assert_eq!(encode(&document), source);
+    }
+
+    #[test]
+    fn blocks_that_did_not_change_keep_their_source() {
+        const SOURCE: &str = "\nTitle\n=====\nText with *one*  and __two__ [name][1].\n\n\n* a\n* b\n    1. c\n\n* * *\n\n    code\n\n[1]: https://example.com\n\nlast\n";
+        let set = |index: usize, text: &'static str| {
+            move |blocks: &mut Vec<ComponentNode>| {
+                blocks[index].content = vec![ComponentNode::text(text)];
+            }
+        };
+        let paragraph = |text: &str| {
+            ComponentNode::paragraph(NodeId::new("new"), vec![ComponentNode::text(text)])
+        };
+        assert_eq!(edit(SOURCE, |_| {}), SOURCE);
+        assert_eq!(
+            edit(SOURCE, set(5, "last word")),
+            SOURCE.replace("last", "last word")
+        );
+        assert_eq!(
+            edit(SOURCE, |blocks| blocks.insert(3, paragraph("new"))),
+            SOURCE.replace("\n\n* * *", "\n\nnew\n\n* * *")
+        );
+        assert_eq!(
+            edit(SOURCE, |blocks| drop(blocks.remove(4))),
+            SOURCE.replace("\n\n    code", "")
+        );
+        // Without the rule, the code would belong to the list. So the text is written anew.
+        assert_eq!(
+            edit("* a\n\n***\n\n    code", |blocks| drop(blocks.remove(1))),
+            "- a\n\n```\ncode\n```"
+        );
     }
 }

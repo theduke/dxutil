@@ -287,6 +287,32 @@ fn backspace_on_selected_cells_clears_them_and_keeps_the_table() {
 }
 
 #[test]
+fn text_from_one_cell_to_another_is_replaced_and_leaves_the_other_cells() {
+    let (mut engine, uid) = table_engine(2, 2);
+    let point = |row: usize, col: usize| {
+        let row = table(&engine, &uid).content[row].id.as_ref().unwrap();
+        let row = row.0.clone();
+        dxeditor::engine::TextPoint::new(InlineContainerRef::Cell { row, col }, 2)
+    };
+    let (first, last) = (point(0, 1), point(1, 0));
+    let before = engine.document().clone();
+    for (anchor, head) in [(first.clone(), last.clone()), (last, first)] {
+        engine.run(Command::SetSelection(EditorSelection::Text(
+            dxeditor::engine::TextRange { anchor, head },
+        )));
+        engine.handle(dxeditor::engine::EngineInput::InsertText { text: "X".into() });
+        let rows = table(&engine, &uid).content.iter();
+        let cells = rows
+            .flat_map(|row| row.content.iter().map(ComponentNode::text_content))
+            .map(|text| text.trim().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(cells, ["0:0", "0:X", "0", "1:1"]);
+        engine.run(Command::Undo);
+        assert_eq!(engine.document(), &before);
+    }
+}
+
+#[test]
 fn deleting_the_table_moves_a_caret_out_of_its_cells() {
     let (mut engine, uid) = table_engine(2, 2);
     let row = table(&engine, &uid).content[0]

@@ -16,11 +16,12 @@ readme = "README.md"
 
 [features]
 default = ["viewer", "rust", "json"]
-viewer = ["dep:dioxus", "dep:serde_json", "dep:futures", "dep:gloo-timers"]
-# DOM conveniences are optional; token and line rendering never uses JavaScript.
+viewer = ["dep:dioxus", "dep:futures", "dep:gloo-timers"]
+# What it was for needs no switch any more; kept for those who name it.
 dom = ["viewer"]
-web = ["dom", "dioxus/web"]
-desktop = ["dom", "dioxus/desktop"]
+# Exact selections, the caret, and typing that can be undone.
+web = ["viewer", "dioxus/web", "dep:web-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
+desktop = ["viewer", "dioxus/desktop"]
 all-languages = ["rust", "javascript", "typescript", "tsx", "json", "toml", "yaml", "markdown", "html", "css", "python", "go", "bash", "sql", "c", "cpp"]
 rust = ["dep:arborium-rust"]
 javascript = ["dep:arborium-javascript"]
@@ -43,7 +44,6 @@ cpp = ["dep:arborium-cpp"]
 futures = { workspace = true, optional = true }
 dioxus = { workspace = true, optional = true, default-features = false, features = ["lib"] }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
 tree-sitter.workspace = true
 tree-sitter-md = { workspace = true, optional = true }
@@ -71,3 +71,7 @@ wasm-bindgen-test.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers = { workspace = true, features = ["futures"], optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+# Location: dioxus-web uses it without asking for it.
+web-sys = { workspace = true, optional = true, features = ["Document", "DocumentFragment", "Element", "Event", "EventInit", "EventTarget", "FocusOptions", "HtmlDocument", "HtmlElement", "HtmlTextAreaElement", "Location", "Node", "NodeList", "Range", "Selection", "Window"] }

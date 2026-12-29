@@ -380,9 +380,12 @@ fn SliderImpl(props: SliderImplProps) -> Element {
                 let mut movement = movement;
                 movement.set_mounted(evt.data()).await;
             },
-            onresize: move |_| async move {
-                let mut movement = movement;
-                movement.refresh_rect().await;
+            onresize: move |event| {
+                event.stop_propagation();
+                async move {
+                    let mut movement = movement;
+                    movement.refresh_rect().await;
+                }
             },
             onpointerdown: move |evt| {
                 if (ctx.disabled)() {

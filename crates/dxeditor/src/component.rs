@@ -1,4 +1,5 @@
 //! Public Markdown/payload editors and the retained read-only v1 document view.
+use crate::styles::{self, Style};
 use crate::{
     ComponentDocumentV2, EditorCatalog, EditorPayload,
     document::{
@@ -6,646 +7,10 @@ use crate::{
         COMPONENT_LIST_ITEM, COMPONENT_MENTION, COMPONENT_PARAGRAPH, COMPONENT_QUOTE,
         COMPONENT_TABLE, EditorDocument, InlineNode, Mark, NodeContent,
     },
-    format::DecodeOptions,
+    format::{DecodeOptions, DecodedDocument, FormatSourceState},
 };
 use dioxus::prelude::*;
 use serde_json::Value;
-
-pub(crate) const DXEDITOR_STYLE: &str = r#"
-.dxeditor {
-  display: grid;
-  width: min(100%, 980px);
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  border: 1px solid var(--dx-border, var(--semantic-color-border, #cfd8e3));
-  border-radius: 8px;
-  background: var(--dx-surface, var(--semantic-color-surface-1, #ffffff));
-  color: var(--dx-text, var(--semantic-color-text, #17202a));
-}
-
-.dxeditor__toolbar,
-.dxeditor__status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 8px;
-  background: var(--dx-surface-muted, var(--semantic-color-surface-2, #f6f8fa));
-}
-
-.dxeditor__toolbar {
-  border-bottom: 1px solid var(--dx-border, var(--semantic-color-border, #dfe5ec));
-}
-
-.dxeditor__toolbar-group {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding-right: 8px;
-  border-right: 1px solid var(--dx-border, var(--semantic-color-border, #dfe5ec));
-}
-
-.dxeditor__toolbar-group:last-child {
-  border-right: 0;
-}
-
-.dxeditor__button {
-  min-width: 32px;
-  min-height: 30px;
-  border: 1px solid var(--dx-border, var(--semantic-color-border, #cfd8e3));
-  border-radius: 6px;
-  background: var(--dx-surface, var(--semantic-color-surface-1, #ffffff));
-  color: var(--dx-text, var(--semantic-color-text, #17202a));
-  padding: 4px 8px;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.dxeditor__button:hover {
-  border-color: var(--dx-accent, var(--semantic-color-primary, #176b87));
-  color: var(--dx-accent, var(--semantic-color-primary, #176b87));
-}
-
-.dxeditor__button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.dxeditor__document {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-  min-height: 260px;
-  padding: 22px 28px;
-  background: var(--dx-surface, var(--semantic-color-surface-1, #ffffff));
-}
-
-.dxeditor__block {
-  min-width: 0;
-  margin: 0;
-  border: 0;
-  border-radius: 4px;
-  padding: 2px 0;
-  outline: none;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
-  white-space: pre-wrap;
-}
-
-.dxeditor__block:hover {
-  background: transparent;
-}
-
-.dxeditor__block:focus {
-  box-shadow: inset 3px 0 0 var(--dx-accent, var(--semantic-color-primary, #176b87));
-  padding-left: 8px;
-}
-
-.dxeditor__block[data-component="heading"] {
-  font-weight: 720;
-  line-height: 1.25;
-}
-
-.dxeditor__block[data-level="1"] {
-  font-size: 26px;
-}
-
-.dxeditor__block[data-level="2"] {
-  font-size: 21px;
-}
-
-.dxeditor__block[data-component="quote"] {
-  border-left: 3px solid var(--dx-border, var(--semantic-color-border, #9bb5c1));
-  border-radius: 0 4px 4px 0;
-  color: var(--dx-text-muted, var(--semantic-color-text-muted, #435367));
-  padding-left: 12px;
-}
-
-.dxeditor__block[data-component="code"] {
-  background: var(--dx-surface-muted, var(--semantic-color-surface-2, #f6f8fa));
-  border-radius: 4px;
-  padding: 8px 10px;
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
-  font-size: 13px;
-}
-
-.dxeditor__inline-code {
-  border-radius: 4px;
-  background: var(--dx-surface-muted, var(--semantic-color-surface-2, #eef2f6));
-  padding: 0 4px;
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
-  font-size: 0.92em;
-}
-
-.dxeditor__mention {
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--dx-accent, var(--semantic-color-primary, #176b87)) 12%, transparent);
-  color: var(--dx-accent, var(--semantic-color-primary, #176b87));
-  padding: 0 4px;
-}
-
-.dxeditor__divider {
-  height: 1px;
-  margin: 10px 0;
-  border: 0;
-  background: var(--dx-border, var(--semantic-color-border, #cfd8e3));
-}
-
-.dxeditor__status {
-  justify-content: space-between;
-  border-top: 1px solid var(--dx-border, var(--semantic-color-border, #dfe5ec));
-  color: var(--dx-text-muted, var(--semantic-color-text-muted, #617084));
-  font-size: 12px;
-}
-
-.dxeditor[data-engine="rust"] {
-  position: relative;
-  overflow: visible;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.dxeditor__editor-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 38px;
-  padding: 4px 8px;
-  color: var(--dx-text-muted, var(--semantic-color-text-muted, #617084));
-}
-
-.dxeditor__editor-actions-status {
-  margin-left: auto;
-  font-size: 12px;
-}
-
-.dxeditor__edge {
-  position: absolute;
-  outline: none;
-}
-
-.dxeditor__live-status {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-.dxeditor[data-engine="rust"] .dxeditor__document {
-  display: block;
-  min-height: 160px;
-  padding: 16px 20px 16px 36px;
-}
-
-.dxeditor-engine__content {
-  min-width: 0;
-  max-width: 100%;
-  min-height: 128px;
-  outline: none;
-  line-height: 1.62;
-  overflow-wrap: anywhere;
-}
-
-.dxeditor-engine__content > * {
-  margin: 0.2rem 0;
-}
-
-.dxeditor-engine__content[contenteditable="true"] {
-  cursor: text;
-}
-
-.dxeditor-engine__content ul,
-.dxeditor-engine__content ol {
-  padding-inline-start: 1.5rem;
-  list-style-position: outside;
-}
-
-.dxeditor-engine__content ul {
-  list-style-type: disc;
-}
-
-.dxeditor-engine__content ol {
-  list-style-type: decimal;
-}
-
-.dxeditor-engine__content li > p {
-  margin: 0;
-}
-
-.dxeditor__task-list {
-  margin-inline-start: 0;
-  padding-inline-start: 0;
-  list-style: none;
-}
-
-.dxeditor__task-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-}
-
-.dxeditor__task-item > input[type="checkbox"] {
-  flex: 0 0 auto;
-  margin-top: 0.35em;
-}
-
-
-.dxeditor__task-item-content {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.dxeditor__task-item-content > :first-child {
-  margin-top: 0;
-}
-
-.dxeditor__task-item-content > :last-child {
-  margin-bottom: 0;
-}
-
-.dxeditor-engine__content h1,
-.dxeditor-engine__content h2,
-.dxeditor-engine__content h3 {
-  line-height: 1.25;
-  margin-top: 1.1em;
-}
-
-.dxeditor-engine__content blockquote {
-  margin-left: 0;
-  border-left: 3px solid var(--dx-border, var(--semantic-color-border, #9bb5c1));
-  padding-left: 12px;
-  color: var(--dx-text-muted, var(--semantic-color-text-muted, #435367));
-}
-
-.dxeditor-engine__content pre {
-  overflow-x: auto;
-  border-radius: 6px;
-  background: var(--dx-surface-muted, var(--semantic-color-surface-2, #f6f8fa));
-  padding: 12px;
-}
-
-.dxeditor-engine__content table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-  overflow: hidden;
-}
-
-.dxeditor-engine__content td,
-.dxeditor-engine__content th {
-  min-width: 96px;
-  border: 1px solid var(--dx-border, var(--semantic-color-border, #cfd8e3));
-  padding: 6px 8px;
-  vertical-align: top;
-}
-
-.dxeditor-engine__content :is(td,th)[data-selected]::after {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: rgb(23 107 135 / 14%);
-  content: "";
-}
-
-.dxeditor-engine__content .dx-table-wrapper {
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-         .dxeditor-engine__mention {
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--dx-accent, var(--semantic-color-primary, #176b87)) 12%, transparent);
-  color: var(--dx-accent, var(--semantic-color-primary, #176b87));
-  padding: 1px 4px;
-         }
-
-         .dxeditor-engine__entity-link {
-           color: var(--dxeditor-entity-link-color, #176b87);
-           font-weight: 600;
-           text-decoration-color: color-mix(in srgb, var(--dxeditor-entity-link-color, #176b87) 55%, transparent);
-           text-underline-offset: 0.14em;
-           cursor: pointer;
-         }
-
-.dxeditor-engine__opaque {
-  border: 1px dashed var(--dx-border, var(--semantic-color-border, #a8b4c2));
-  white-space: pre-wrap;
-}
-
-.dxeditor__overlays {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  pointer-events: none;
-}
-
-.dxeditor-engine__surface {
-  position: absolute;
-  display: flex;
-  gap: 2px;
-  max-width: min(520px, calc(100vw - 24px));
-  border: 1px solid var(--dx-border, var(--semantic-color-border, #d8dee7));
-  border-radius: 7px;
-  background: var(--dx-surface, var(--semantic-color-surface-1, #fff));
-  box-shadow: 0 6px 24px rgb(23 32 42 / 16%);
-  padding: 4px;
-  pointer-events: auto;
-}
-
-.dxeditor-engine__surface[hidden] {
-  display: none;
-}
-
-.dxeditor-engine__button {
-  min-width: 30px;
-  min-height: 30px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: inherit;
-  padding: 4px 8px;
-  font: inherit;
-  cursor: pointer;
-}
-
-.dxeditor-engine__button:hover,
-.dxeditor-engine__button:focus-visible,
-.dxeditor-engine__button[role="option"][aria-selected="true"] {
-  background: var(--dx-surface-muted, var(--semantic-color-surface-2, #eef2f6));
-  outline: 2px solid transparent;
-}
-
-.dxeditor-engine__button:disabled {
-  color: var(--dx-text-muted, var(--semantic-color-text-muted, #a8b4c2));
-  cursor: default;
-}
-
-.dxeditor-engine__slash {
-  flex-direction: column;
-  width: 230px;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.dxeditor-engine__block-menu {
-  flex-direction: column;
-  min-width: 160px;
-}
-
-.dxeditor-engine__block-menu .dxeditor-engine__button {
-  text-align: left;
-}
-
-.dxeditor-engine__link-popover {
-  flex-direction: column;
-  width: min(320px, calc(100vw - 24px));
-  padding: 8px;
-}
-
-.dxeditor-engine__link-popover label {
-  display: grid;
-  gap: 4px;
-  color: var(--dx-text-muted, var(--semantic-color-text-muted, #435367));
-  font-size: 12px;
-}
-
-.dxeditor-engine__link-popover input {
-  min-height: 34px;
-  border: 1px solid var(--dx-border, var(--semantic-color-border, #a8b4c2));
-  border-radius: 5px;
-  padding: 4px 8px;
-  font: inherit;
-}
-
-         .dxeditor-engine__link-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-         }
-
-         .dxeditor-engine__entity-popover {
-           flex-direction: column;
-           width: min(360px, calc(100vw - 24px));
-           padding: 8px;
-         }
-
-         .dxeditor-engine__entity-popover > input {
-           min-height: 36px;
-           border: 1px solid var(--dx-border, var(--semantic-color-border, #a8b4c2));
-           border-radius: 5px;
-           padding: 5px 8px;
-           font: inherit;
-         }
-
-         .dxeditor-engine__entity-results {
-           display: grid;
-           max-height: 280px;
-           overflow-y: auto;
-         }
-
-         .dxeditor-engine__entity-results .dxeditor-engine__button {
-           text-align: left;
-         }
-
-         .dxeditor-engine__entity-preview {
-           display: grid;
-           width: min(340px, calc(100vw - 24px));
-           gap: 5px;
-           padding: 10px 12px;
-         }
-
-         .dxeditor-engine__entity-preview-detail {
-           color: var(--dx-text-muted, var(--semantic-color-text-muted, #617084));
-           font-size: 12px;
-         }
-
-         .dxeditor-engine__entity-preview dl {
-           display: grid;
-           grid-template-columns: minmax(70px, auto) 1fr;
-           gap: 3px 10px;
-           margin: 4px 0 0;
-           font-size: 12px;
-         }
-
-         .dxeditor-engine__entity-preview dt {
-           color: var(--dx-text-muted, var(--semantic-color-text-muted, #617084));
-         }
-
-         .dxeditor-engine__entity-preview dd {
-           min-width: 0;
-           margin: 0;
-           overflow-wrap: anywhere;
-         }
-
-         .dxeditor__read-only-entity-link {
-           position: relative;
-         }
-
-         .dxeditor__read-only-entity-preview {
-           position: absolute;
-           z-index: 20;
-           top: calc(100% + 5px);
-           left: 0;
-           display: grid;
-           width: min(320px, calc(100vw - 24px));
-           gap: 4px;
-           border: 1px solid var(--dx-border, var(--semantic-color-border, #d8dee7));
-           border-radius: 7px;
-           background: var(--dx-surface, var(--semantic-color-surface-1, #fff));
-           box-shadow: 0 6px 24px rgb(23 32 42 / 16%);
-           padding: 10px 12px;
-           color: var(--dx-text, var(--semantic-color-text, #17202a));
-         }
-
-         .dxeditor__read-only-entity-preview dl {
-           display: grid;
-           grid-template-columns: minmax(70px, auto) 1fr;
-           gap: 3px 10px;
-           margin: 4px 0 0;
-           font-size: 12px;
-         }
-
-         .dxeditor__read-only-entity-preview dd {
-           margin: 0;
-         }
-
-.dxeditor-engine__field-error {
-  min-height: 1em;
-  color: var(--semantic-color-danger, #b42318);
-  font-size: 12px;
-}
-
-.dxeditor-engine__slash .dxeditor-engine__button {
-  text-align: left;
-}
-
-.dxeditor-engine__block-controls {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  padding: 0;
-}
-
-.dxeditor-engine__block-controls[data-placement="inline"] {
-  border-radius: 5px;
-  background: rgb(255 255 255 / 92%);
-  box-shadow: 0 1px 6px rgb(23 32 42 / 14%);
-}
-
-.dxeditor-engine__block-controls::after,
-.dxeditor-engine__table-row-handle::after {
-  position: absolute;
-  inset-block: 0;
-  left: 100%;
-  width: 6px;
-  content: "";
-}
-
-.dxeditor-engine__block-controls .dxeditor-engine__button {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
-  padding: 0;
-  font-size: 16px;
-  line-height: 1;
-}
-
-.dxeditor-engine__table-controls,
-.dxeditor-engine__table-row-controls {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.dxeditor-engine__table-controls[hidden],
-.dxeditor-engine__table-row-controls[hidden] {
-  display: none;
-}
-
-.dxeditor-engine__table-controls .dxeditor-engine__button,
-.dxeditor-engine__table-row-handle {
-  position: absolute;
-  z-index: 2;
-  box-sizing: border-box;
-  border: 1px solid var(--dx-border, var(--semantic-color-border, #d8dee7));
-  background: var(--dx-surface, var(--semantic-color-surface-1, #fff));
-  box-shadow: 0 2px 8px rgb(23 32 42 / 12%);
-  pointer-events: auto;
-}
-
-.dxeditor-engine__table-add-row {
-  min-height: 24px;
-  border-radius: 5px;
-  padding: 0;
-}
-
-.dxeditor-engine__table-add-column {
-  min-width: 24px;
-  border-radius: 5px;
-  padding: 0;
-}
-
-.dxeditor-engine__table-row-handle {
-  min-width: 28px;
-  min-height: 28px;
-  padding: 2px 4px;
-  cursor: grab;
-}
-
-.dxeditor-engine__table-row-handle:active,
-.dxeditor-engine__table-row-handle[aria-grabbed="true"] {
-  cursor: grabbing;
-}
-
-.dxeditor-engine__table-row-handle[data-drop-position="before"] {
-  border-top: 3px solid var(--dx-accent, var(--semantic-color-primary, #176b87));
-}
-
-.dxeditor-engine__table-row-handle[data-drop-position="after"] {
-  border-bottom: 3px solid var(--dx-accent, var(--semantic-color-primary, #176b87));
-}
-
-.dxeditor-engine__table-row-menu .dxeditor-engine__button {
-  text-align: left;
-}
-
-.dxeditor__error {
-  border: 1px solid var(--semantic-color-danger, #b42318);
-  border-radius: 6px;
-  background: #fff5f4;
-  padding: 12px;
-  color: #7a271a;
-}
-
-@media (max-width: 640px) {
-  .dxeditor[data-engine="rust"] .dxeditor__document {
-    padding: 12px 14px 12px 32px;
-  }
-
-  .dxeditor-engine__block-controls .dxeditor-engine__button {
-    width: 20px;
-    height: 20px;
-    min-width: 20px;
-    min-height: 20px;
-    font-size: 14px;
-  }
-}
-"#;
 
 #[component]
 pub fn Editor(
@@ -668,7 +33,10 @@ pub fn Editor(
         decode_editor_payload(&input_catalog, &value)
     }));
     let decoded = decoded.read().clone();
-    let source_document = decoded.as_ref().ok().cloned().unwrap_or_default();
+    let source_document = decoded
+        .as_ref()
+        .map(|decoded| decoded.document.clone())
+        .unwrap_or_default();
     let projection = use_memo(use_reactive((&source_document,), move |(document,)| {
         crate::engine::markdown_blocks::to_blocks(&document)
     }));
@@ -676,20 +44,25 @@ pub fn Editor(
     let mut error = use_signal(String::new);
     #[allow(unused_mut)]
     let mut last_emitted = use_signal(|| None::<EditorPayload>);
-    let last_projection =
-        use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<ComponentDocumentV2>)));
+    let edited = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<Edited>)));
     let Some(standard) = decoded.as_ref().ok() else {
-        let message = decoded.as_ref().err().cloned().unwrap_or_default();
-        return rsx! { div { role: "alert", class: "dxeditor__error", "{message}" } };
+        // The text itself is never hidden, and can be repaired.
+        return rsx! {
+            Style { css: styles::EDITOR }
+            p { role: "status", class: "dxeditor__error", "This text can't be shown with its formatting." }
+            if value.value.is_string() {
+                SourceText { value, output_format, readonly, aria_label, on_change, onfocus, onblur }
+            }
+        };
     };
     if readonly {
-        let mut document = standard.clone();
+        let mut document = standard.document.clone();
         if images_as_links {
             crate::image_links::link_component_images(&mut document);
         }
         return rsx! {
-            style { {DXEDITOR_STYLE} }
-            div { class: "dxeditor", crate::render_v2::ReadOnlyDocumentV2 { document, entity_links } }
+            Style { css: styles::READER }
+            div { class: "dxeditor dxeditor--read-only", crate::render_v2::ReadOnlyDocumentV2 { document, entity_links } }
         };
     }
     #[cfg(not(all(feature = "web", target_arch = "wasm32")))]
@@ -700,40 +73,53 @@ pub fn Editor(
             last_emitted,
             standard,
             projection,
-            last_projection,
+            edited,
         );
-        let raw = value
-            .value
-            .as_str()
-            .map(str::to_string)
-            .unwrap_or_else(|| value.value.to_string());
         return rsx! {
-            style { {DXEDITOR_STYLE} }
-            textarea {
-                class: "dxeditor__textarea", aria_label, value: raw,
-                onfocus: move |event| { if let Some(callback) = onfocus { callback.call(event); } },
-                onblur: move |event| { if let Some(callback) = onblur { callback.call(event); } },
-                oninput: move |event| {
-                    let payload = EditorPayload::new(output_format.clone(), Value::String(event.value()));
-                    on_change.call(payload);
-                },
-            }
+            Style { css: styles::EDITOR }
+            SourceText { value, output_format, readonly, aria_label, on_change, onfocus, onblur }
         };
     }
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
     {
-        let blocks = if last_emitted.peek().as_ref() == Some(&value) {
-            last_projection
-                .borrow()
-                .clone()
-                .unwrap_or_else(|| projection.read().clone())
-        } else {
-            projection.read().clone()
-        };
+        // The editor's own value came back: go on with the document it was made of.
+        let own = edited
+            .borrow()
+            .clone()
+            .filter(|_| last_emitted.peek().as_ref() == Some(&value));
+        let Edited {
+            blocks,
+            source_state,
+        } = own.unwrap_or_else(|| Edited {
+            blocks: projection.read().clone(),
+            source_state: standard.source_state.clone(),
+        });
         // The input catalog describes persisted standard nodes. The editing
         // schema has block containers and permits only persistable commands.
         let mut editing_catalog = EditorCatalog::markdown_notes();
         *editing_catalog.suggestions_mut() = catalog.suggestions().clone();
+        let writing = catalog.clone();
+        let write = std::rc::Rc::new(move |blocks: ComponentDocumentV2| {
+            let (mut error, mut last_emitted) = (error, last_emitted);
+            let standard = crate::engine::markdown_blocks::to_standard(&blocks);
+            match encode_editor_payload(&writing, &standard, &output_format, source_state.clone()) {
+                Ok(payload) => {
+                    *edited.borrow_mut() = Some(Edited {
+                        blocks,
+                        source_state: source_state.clone(),
+                    });
+                    if last_emitted.peek().as_ref() != Some(&payload) {
+                        last_emitted.set(Some(payload.clone()));
+                        on_change.call(payload);
+                    }
+                    if !error.peek().is_empty() {
+                        error.set(String::new());
+                    }
+                }
+                Err(_) => error.set(crate::component_editor::NOT_SAVED.to_owned()),
+            }
+        });
+        let keep = write.clone();
         rsx! {
             crate::ComponentEditor {
                 document: blocks,
@@ -744,31 +130,59 @@ pub fn Editor(
                 entity_links,
                 onfocus,
                 onblur,
-                on_invalid_change: move |message| error.set(message),
-                on_change: move |change: crate::ComponentChange| {
-                    let standard = crate::engine::markdown_blocks::to_standard(&change.document);
-                    match encode_editor_payload(&catalog, &standard, &output_format) {
-                        Ok(payload) => {
-                            *last_projection.borrow_mut() = Some(change.document);
-                            if last_emitted.peek().as_ref() != Some(&payload) {
-                                last_emitted.set(Some(payload.clone()));
-                                on_change.call(payload);
-                            }
-                            if !error.peek().is_empty() { error.set(String::new()); }
-                        }
-                        Err(message) => error.set(message),
-                    }
+                // The format decides what it can say: a text is not lost for a rule of the editor.
+                on_invalid_change: move |change: crate::InvalidChange| match change {
+                    crate::InvalidChange::Edit { document, .. } => keep(*document),
+                    crate::InvalidChange::Replacement { .. } => error.set(change.to_string()),
                 },
+                on_change: move |change: crate::ComponentChange| write(change.document),
             }
-            if !error().is_empty() { span { role: "status", "{error}" } }
+            if !error().is_empty() { p { role: "status", class: "dxeditor__error", "{error}" } }
         }
     }
+}
+
+/// The text as it is stored, without formatting.
+#[component]
+fn SourceText(
+    value: EditorPayload,
+    output_format: String,
+    readonly: bool,
+    aria_label: String,
+    on_change: EventHandler<EditorPayload>,
+    onfocus: Option<EventHandler<FocusEvent>>,
+    onblur: Option<EventHandler<FocusEvent>>,
+) -> Element {
+    let raw = value
+        .value
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| value.value.to_string());
+    rsx! {
+        textarea {
+            class: "dxeditor__textarea", aria_label, readonly, value: raw,
+            onfocus: move |event| { if let Some(callback) = onfocus { callback.call(event); } },
+            onblur: move |event| { if let Some(callback) = onblur { callback.call(event); } },
+            oninput: move |event| {
+                let payload = EditorPayload::new(output_format.clone(), Value::String(event.value()));
+                on_change.call(payload);
+            },
+        }
+    }
+}
+
+/// What the editor shows, and what it was read from: blocks that nobody changed keep that text.
+#[derive(Clone)]
+#[cfg_attr(not(all(feature = "web", target_arch = "wasm32")), allow(dead_code))]
+struct Edited {
+    blocks: ComponentDocumentV2,
+    source_state: Option<FormatSourceState>,
 }
 
 fn decode_editor_payload(
     catalog: &EditorCatalog,
     payload: &EditorPayload,
-) -> Result<ComponentDocumentV2, String> {
+) -> Result<DecodedDocument, String> {
     catalog
         .document_formats()
         .decode(
@@ -779,7 +193,6 @@ fn decode_editor_payload(
                 ..DecodeOptions::default()
             },
         )
-        .map(|decoded| decoded.document)
         .map_err(|error| error.to_string())
 }
 
@@ -788,6 +201,7 @@ fn encode_editor_payload(
     catalog: &EditorCatalog,
     document: &ComponentDocumentV2,
     format: &str,
+    source_state: Option<FormatSourceState>,
 ) -> Result<EditorPayload, String> {
     catalog
         .document_formats()
@@ -795,13 +209,13 @@ fn encode_editor_payload(
             document,
             format,
             catalog.component_specs(),
-            crate::EncodeOptions::default(),
+            crate::EncodeOptions {
+                source_state,
+                ..Default::default()
+            },
         )
         .map(|encoded| encoded.payload)
-        .map_err(|error| match error {
-            crate::FormatError::Validation(problem) => format!("{problem}: {:?}", problem.issues),
-            other => other.to_string(),
-        })
+        .map_err(|error| error.to_string())
 }
 
 #[component]
@@ -1004,7 +418,7 @@ fn render_marked_text(text: String, marks: &[Mark], index: usize) -> Element {
 }
 
 fn safe_link_url(url: &str) -> bool {
-    crate::component_spec::is_safe_url(url)
+    crate::is_browser_url(url)
 }
 
 #[cfg(test)]
@@ -1018,11 +432,15 @@ mod tests {
             serde_json::to_value(EditorDocument::plain_text("hello")).unwrap(),
         );
         let catalog = EditorCatalog::default();
-        let document = decode_editor_payload(&catalog, &payload).unwrap();
+        let document = decode_editor_payload(&catalog, &payload).unwrap().document;
         assert_eq!(document.text_content(), "hello");
-        let encoded =
-            encode_editor_payload(&catalog, &document, crate::document::DOCUMENT_SCHEMA_V1)
-                .unwrap();
+        let encoded = encode_editor_payload(
+            &catalog,
+            &document,
+            crate::document::DOCUMENT_SCHEMA_V1,
+            None,
+        )
+        .unwrap();
         let restored: EditorDocument = serde_json::from_value(encoded.value).unwrap();
         assert_eq!(restored.text_content(), "hello");
     }

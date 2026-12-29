@@ -14,6 +14,8 @@ pub struct Rect {
 pub struct Geometry {
     pub selection: Option<Rect>,
     pub caret: Option<Rect>,
+    /// The mention whose preview is shown.
+    pub mention: Option<Rect>,
     /// The start of the trigger range, independent of its changing query.
     pub suggestion_anchor: Option<Rect>,
     pub link_selection: Vec<Rect>,
@@ -28,9 +30,39 @@ pub struct Geometry {
     pub column_borders: Vec<ColumnBorder>,
     /// The tab the caret is in, while its menu is open.
     pub tab: Option<Rect>,
+    /// The part of the editor's surroundings that is in sight: the window without what the
+    /// scrolling and clipping boxes around the editor hide.
     pub viewport: Rect,
+    /// The same in coordinates of the window.
+    pub screen: Rect,
+    /// The window itself, without the keyboard of the screen, in its own coordinates. Menus float
+    /// over every box, so only this limits them.
+    pub window: Rect,
     pub scale_x: f64,
     pub scale_y: f64,
+}
+impl Geometry {
+    /// The horizontal and vertical scale the editor is shown at, 1 before it was measured.
+    pub fn scale(&self) -> (f64, f64) {
+        let of = |scale: f64| if scale > 0. { scale } else { 1. };
+        (of(self.scale_x), of(self.scale_y))
+    }
+    /// A place in the editor, in coordinates of the window.
+    pub fn in_window(&self, local: Rect) -> Rect {
+        let (sx, sy) = self.scale();
+        Rect {
+            x: self.screen.x + (local.x - self.viewport.x) * sx,
+            y: self.screen.y + (local.y - self.viewport.y) * sy,
+            width: local.width * sx,
+            height: local.height * sy,
+        }
+    }
+    /// Whether the boxes around the editor hide a place in the window: it was scrolled away.
+    pub fn is_hidden(&self, place: Rect) -> bool {
+        self.window.width > 0.
+            && (place.y + place.height < self.screen.y
+                || place.y > self.screen.y + self.screen.height)
+    }
 }
 /// The border between two columns that stand side by side.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +97,8 @@ pub struct SelectionSummary {
     pub collapsed: bool,
     pub container: Option<InlineContainerRef>,
     pub uid: Option<Uid>,
+    /// The blocks that are selected as wholes, without those inside of others among them.
+    pub blocks: Vec<Uid>,
     pub kind: Option<String>,
     pub attrs: AttributeMap,
     pub active_marks: Vec<ComponentMark>,
@@ -78,6 +112,7 @@ pub struct SuggestionUi {
     pub active_index: usize,
     pub generation: u64,
     pub searching: bool,
+    pub error: Option<String>,
     pub listbox_id: String,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +192,8 @@ pub struct EditorUiState {
     pub can_redo: bool,
     pub geometry: Geometry,
     pub open_menu: Option<String>,
+    /// The host can create an entity out of a text.
+    pub creates_entities: bool,
 }
 fn containers_around(engine: &EditorEngine, uid: &str) -> Vec<ContainerUi> {
     if !engine.schema().catalog.has_containers() {
@@ -306,6 +343,12 @@ impl EditorUiState {
                 uid,
                 kind: node.map(|n| n.kind.0.clone()),
                 attrs: node.map(|n| n.attrs.clone()).unwrap_or_default(),
+                blocks: match &engine.selection {
+                    EditorSelection::Blocks { .. } | EditorSelection::Node(_) => {
+                        super::commands::blocks::selected_blocks(engine)
+                    }
+                    _ => Vec::new(),
+                },
                 active_marks,
                 link,
             },
@@ -320,6 +363,7 @@ impl EditorUiState {
                     active_index: engine.suggestion.active_index,
                     generation: engine.suggestion.generation,
                     searching: engine.suggestion.searching,
+                    error: engine.suggestion.error.clone(),
                     listbox_id: engine.listbox_id.clone(),
                 }),
             table,
@@ -335,6 +379,7 @@ impl EditorUiState {
             can_redo: engine.can_redo(),
             geometry: Geometry::default(),
             open_menu: engine.open_menu.clone(),
+            creates_entities: engine.options.host_entity_create,
         }
     }
 }

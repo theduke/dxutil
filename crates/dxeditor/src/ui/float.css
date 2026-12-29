@@ -1,0 +1,2 @@
+/* Where `place_surface` puts what floats beside the text. It lies in the top layer of the browser, so its place is one in the window, and nothing of what a browser gives a popover is wanted. */
+:is(.dxeditor-engine__surface, .dx-composer-suggestions) { position: fixed; inset: auto; z-index: 10; left: var(--dx-left, 0px); top: var(--dx-top, 0px); max-height: var(--dx-room, none); margin: 0; transform: translateY(var(--dx-lift, 0%)); opacity: var(--dx-seen, 1); pointer-events: var(--dx-hit, auto); }

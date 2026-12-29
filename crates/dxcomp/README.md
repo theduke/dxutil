@@ -49,6 +49,205 @@ scrolling, call `use_virtual_list_scroller()` in an ancestor component, then cal
 `scroll_to(index)` on its returned handle. The hook provides the handle to
 descendant lists through Dioxus context.
 
+## Core parts
+
+`dxcomp::parts` holds the successors of the first components: `Button`, `IconButton`,
+`Badge`, `Count` and `Segmented`. They share the enums `Look`, `Size`, `Tone` and `Hue`,
+take explicit callbacks and slots, and have no `class` or `style`. Render `parts::Styles`
+once, next to `Stylesheet` if you still use the components at the crate root.
+
+```rust
+use dioxus::prelude::*;
+use dioxus_icons::lucide::Plus;
+use dxcomp::parts::{Button, Icon, Look, Segment, Segmented};
+
+fn Toolbar() -> Element {
+    let mut display = use_signal(|| "list");
+    rsx! {
+        Segmented {
+            label: "Display", value: display(),
+            options: vec![Segment::new("list", "List"), Segment::new("board", "Board").count(3)],
+            on_change: move |next| display.set(next),
+        }
+        Button { look: Look::Primary, icon: Icon(|| rsx! { Plus {} }), "New task" }
+    }
+}
+```
+
+A button with `to` is a link: `onclick` runs first, also with a modifier key, and may call
+`prevent_default`. While `pending`, a button keeps its width and the focus and ignores
+clicks. With `disabled` and a `reason` it stays reachable by keyboard.
+
+### Overlays
+
+`Popover`, `MenuButton`, `ContextMenu`, `Menu` and `Tooltip` are written where they belong and
+are never clipped there. Escape closes the innermost one, and the focus returns. Below 760 px
+they are sheets at the bottom, except tooltips and those with `keep_selection`.
+
+```rust
+use dioxus::prelude::*;
+use dxcomp::parts::{MenuAction, MenuButton, MenuItem};
+
+fn NoteMenu() -> Element {
+    let mut pinned = use_signal(|| false);
+    let items = use_callback(move |()| -> Vec<MenuItem> {
+        let toggle = Callback::new(move |()| pinned.toggle());
+        vec![
+            MenuAction::new("Pinned", toggle).checked(pinned()).keep_open().into(),
+            MenuAction::new("Delete", Callback::new(|()| {})).danger().into(),
+        ]
+    });
+    rsx! { MenuButton { label: "Note", items, "Note" } }
+}
+```
+
+`Floating` is the surface under them, for one with a content of its own; `place` is only the
+arithmetic. Its `focus` says whether it takes the focus: a card that the pointer has opened takes
+it only for a press, so that its text can be marked. With `keep_selection` (there
+`FocusUse::Keep`) an overlay leaves focus, caret and marked text alone: an
+editor opens a `Menu` at `Anchor::Caret` and gives its keys to `MenuKeys::handle`.
+
+In the browser overlays are in the top layer. Other renderers use fixed elements, so there an
+element around an overlay must not have `transform`, `filter` or `contain: layout`, and
+`Anchor::Caret` is at the bottom of the window.
+
+### Dialogs, sheets and messages
+
+```rust
+use dioxus::prelude::*;
+use dxcomp::parts::{Button, Dialog, Look, Toast, ToastProvider, use_toasts};
+
+fn App() -> Element {
+    rsx! { ToastProvider { Rename {} } }
+}
+
+#[component]
+fn Rename() -> Element {
+    let mut open = use_signal(|| false);
+    let toasts = use_toasts();
+    rsx! {
+        Button { onclick: move |_| open.set(true), "Rename" }
+        Dialog {
+            open, title: "Rename", on_close: move |()| open.set(false),
+            footer: rsx! {
+                Button {
+                    look: Look::Primary,
+                    onclick: move |_| {
+                        open.set(false);
+                        toasts.show(Toast::done("Renamed").action("Undo", || {}));
+                    },
+                    "Rename"
+                }
+            },
+            input { autofocus: true, aria_label: "Name" }
+        }
+    }
+}
+```
+
+`Dialog`, `AlertDialog` and `Sheet` are shown while `open` is set, and `on_close` only asks:
+the owner may keep them open. A `Sheet` with `SheetLimit::Half` and without `modal` leaves the
+page usable and tells with `on_free_height` how much of it stays visible. The browser disables
+everything outside of a modal dialog, so an open one also shows the messages. `FinderDialog` is
+one with a field and what it finds, without a title; on a phone it fills the window.
+
+`dom::dismiss_top` closes the innermost overlay, for the back button of a device, and
+`dom::use_dismiss` gives something else a place in that order.
+
+`SplitPane` puts a divider between two areas. Its `size` is a signal that only the box around
+the pane reads, so moving the divider does not draw the content again. For a layout of your
+own, such as three panes in a row, put a `SplitDivider` between two elements: it measures them
+and tells where the user moves it.
+
+### Tokens
+
+All rules are in the cascade layers `dx.reset` and `dx.components`; unlayered application
+rules for bare elements (`button { … }`) win over them, so leave out classes that start with
+`dxc-` there. `parts::TOKENS` has neutral values. An application with a theme of its own
+renders only `parts::CSS` and defines these names:
+
+| Tokens | Use |
+| --- | --- |
+| `--dx-surface`, `-side`, `-raised`, `-pop`; `--dx-fill`, `-active` | grounds; hover and active |
+| `--dx-border`, `-strong`, `-control` | hairline, outline, edge of a control |
+| `--dx-text`, `-muted`, `-subtle` | text |
+| `--dx-accent`, `-text`, `-soft`; `--dx-on-accent` | selection, focus, main action |
+| `--dx-ok`, `--dx-warn`, `--dx-bad`, each with `-text`, `-soft`; `--dx-on-…` | status |
+| `--dx-hue-<name>`, `-text`, `-soft` | categories, see `Hue` |
+| `--dx-pill` | 1: a coloured ground, 0: a dot |
+| `--dx-font`; `--dx-type-micro`, `-caption`, `-ui` | family; size and line height |
+| `--dx-radius-tag`, `-control`, `-menu`, `-sheet`; `--dx-height-small`, `-default`, `-field`; `--dx-touch` | geometry |
+| `--dx-shadow-1`, `-3`; `--dx-scrim`; `--dx-fast` | elevation of a card, of an overlay; ground behind a sheet; transition |
+
+Set `color-scheme` with the mode, since some rules use `light-dark()`. If both style sheets
+are mounted, `Stylesheet` defines `--dx-accent` with another meaning on `:root`: put the parts
+in an element with the class `parts::THEME_SCOPE`, or define the token yourself.
+
+`dxcomp::dom` has the handle `NodeRef` to focus, measure or reveal an element without script.
+
+### Fields
+
+```rust
+use dioxus::prelude::*;
+use dxcomp::parts::{Field, Input, NumberInput};
+
+#[component]
+fn Limits() -> Element {
+    let mut name = use_signal(String::new);
+    let mut size = use_signal(|| Some(20.0));
+    let error = name().is_empty().then(|| "Give it a name.".to_string());
+    rsx! {
+        Field { label: "Name", hint: "Everyone sees it.", required: true, error,
+            Input { value: name(), on_input: move |text| name.set(text) }
+        }
+        Field { label: "Largest file",
+            NumberInput { value: size(), on_change: move |next| size.set(next), min: 1.0, max: 500.0, unit: "MB" }
+        }
+    }
+}
+```
+
+- A `Field` has one control and wires label, hint and error to it. Outside of a `Field` give the
+  control a `label`.
+- **What is typed is never written back.** Dioxus writes the `value` of an `input` with each draw.
+  Where the renderer is apart from the page (desktop, Android) that comes late and undoes the
+  letters typed since. The fields here only write a value that comes from elsewhere. A plain
+  `input { value, oninput }` still loses letters there, so use these. To refuse a letter, set
+  another value than the one typed; leaving the value as it is does not take the letter back.
+- `Input` has `kind` for the keyboard of a touch device, for search, for code and for the name of
+  an account. A form for sign-in gives its fields a `name` and `Size::Large`. `PasswordInput`
+  and `TextArea { secret: true }` hide their text; `Autofill::Off` keeps password managers away.
+- `NumberInput` tells each allowed number while it is typed, and moves a number into the range
+  when the user leaves. `Stepper` is one with two buttons. `TimeInput` uses the browser's.
+- `Checkbox`, `Switch` and `RadioGroup` show what the value says, so an owner may refuse or take
+  time (`pending`).
+- `Slider`: `on_input` while it moves, `on_change` at the end; `buffered`, `bubble`, `text`,
+  vertical, and tracks with colours.
+- `Tabs` belong to the `TabPanel` with the same `id`. `TabLook::Icons` names only the open one.
+- `DropZone` and `FileButton` check `FileRules` also for dropped files. `ColorField`, `Pager` and
+  `Progress` complete the set.
+- On desktop and Android an overlay gives the focus back to the part that had it. An element of
+  your own takes part with `NodeRef::note_focus` in `onfocus` and `note_blur` in `onblur`.
+
+### Choosing and dates
+
+`Select` is for some fixed choices, `Combobox` for many or for those of a server, `MultiSelect`
+shows several as chips, and `SuggestInput` proposes text without insisting. All of them draw
+`PickList`, which also works alone in a `Popover` or as `MenuItem::Custom`. Options are
+`PickOption::new(value, label)` with `detail`, `icon`, `hue`, `end`, `group`, `section`, `words`
+and `blocked(reason)`.
+
+- Without `on_search` the list searches by itself, best match first. With it the owner gets the
+  text 150 ms after the last letter and hands in all `options` that fit, with `loading`, `error`
+  and `on_retry`. `on_open` is the moment to load the first ones.
+- `on_create` adds a row that makes something new out of the text; `sections` are a rail beside
+  the rows that the Tab key goes through; `lead` draws a picture in place of the icon.
+- Rows are drawn in pieces of 100, so thousands of options are fine.
+
+`DatePicker` and `DateTimePicker` are typed in the notation of the device and open a `Calendar`
+with the button or Alt and the down key. dxcomp does not know the zone of the user: pass `today`,
+and `zone` as text. `HoverCard` shows a preview after a rest of the pointer.
+
 ## Features
 
 No features are enabled by default. Choose the feature matching your renderer:

@@ -9,6 +9,28 @@ use crate::engine::{
 };
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, InputEvent, KeyboardEvent};
+/// Whether the pointer crosses the gap between a mention and its preview.
+fn near_preview(event: &web_sys::Event) -> bool {
+    const GAP: f64 = 14.;
+    let Some(pointer) = event.dyn_ref::<web_sys::MouseEvent>() else {
+        return false;
+    };
+    let (x, y) = (f64::from(pointer.client_x()), f64::from(pointer.client_y()));
+    let preview = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| {
+            let selector = ".dxeditor-engine__entity-preview";
+            document.query_selector(selector).ok().flatten()
+        });
+    preview.is_some_and(|preview| {
+        let bounds = preview.get_bounding_client_rect();
+        x >= bounds.left() - GAP
+            && x <= bounds.right() + GAP
+            && y >= bounds.top() - GAP
+            && y <= bounds.bottom() + GAP
+    })
+}
+
 /// Selected blocks and cells hide the native selection, which then no longer
 /// counts. While the pointer selects text and has crossed a border it does:
 /// the selection becomes text again when the pointer returns.
@@ -92,6 +114,24 @@ fn adopt_native_selection(host: &Host) {
     {
         DomHost::dispatch(host, EngineInput::SelectionChanged(selection));
     }
+}
+/// What puts the caret back when the text gets the focus without a click, as from a dialog that
+/// closes. The browser's selection is then still where the focus was, so that nothing that is
+/// typed arrives, or at the start of the document.
+fn selection_after_absence(host: &Host, event: &web_sys::Event) -> Option<EngineOutput> {
+    let h = host.borrow();
+    let is_lost = match selection_sync::read(&h.root) {
+        None => true,
+        Some(EditorSelection::Text(range)) => {
+            range.is_collapsed()
+                && range.head.offset == 0
+                && mapping::first_container(&h.root) == Some(range.head.container)
+        }
+        Some(_) => false,
+    };
+    let on_text = target_element(event).as_ref() == Some(&h.root);
+    (on_text && is_lost)
+        .then(|| EngineOutput::ApplySelection(h.engine.borrow().selection().clone()))
 }
 fn target_range(host: &Host, event: &InputEvent) -> Option<TextRange> {
     let range = event
@@ -309,7 +349,13 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
         let root = host.borrow().root.clone();
         if inside_island(&event, &root) {
-            if key.key() == "Escape" {
+            // A dialog that an island has opened closes itself.
+            let in_dialog = || {
+                target_element(&event)
+                    .and_then(|el| el.closest(".dxeditor-island dialog[open]").ok().flatten())
+                    .is_some()
+            };
+            if key.key() == "Escape" && !in_dialog() {
                 if let Some(uid) = target_element(&event)
                     .and_then(|el| el.closest("[data-island-uid]").ok().flatten())
                     .and_then(|el| el.get_attribute("data-island-uid"))
@@ -459,7 +505,10 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
                         return;
                     }
                 }
-                let output = host.borrow().engine.borrow_mut().set_focused(focused);
+                let mut output = host.borrow().engine.borrow_mut().set_focused(focused);
+                if focused {
+                    output.extend(selection_after_absence(host, &event));
+                }
                 DomHost::publish(host, output);
             },
         )?;
@@ -583,7 +632,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         }
         if let Some(link) = target.closest("a[href]").ok().flatten() {
             let href = link.get_attribute("href").unwrap_or_default();
-            if let Some(id) = href.strip_prefix("semantic:entity:") {
+            if let Some(id) = crate::entity_id_of_url(&href) {
                 event.prevent_default();
                 if !link.has_attribute("data-deleted") {
                     DomHost::publish(
@@ -981,9 +1030,32 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
             }
         })?;
     }
+    // The preview goes with the pointer, unless that goes on to the preview.
+    DomHost::listen(host, doc.as_ref(), "mouseover", false, |host, event| {
+        let by_pointer = host
+            .borrow()
+            .engine
+            .borrow()
+            .ui_state()
+            .entity_preview
+            .is_some();
+        let Some(element) = target_element(&event).filter(|_| by_pointer) else {
+            return;
+        };
+        let on_it = element
+            .closest("[data-semantic-mention],[data-entity-id],.dxeditor-engine__entity-preview")
+            .ok()
+            .flatten()
+            .is_some();
+        if on_it || near_preview(&event) {
+            return;
+        }
+        let output = host.borrow().engine.borrow_mut().clear_entity_preview();
+        DomHost::publish(host, output);
+    })?;
     for name in ["resize", "scroll"] {
         DomHost::listen(host, window.as_ref(), name, true, |host, _| {
-            if host.borrow().engine.borrow().ui_state().focused {
+            if floats(host) {
                 DomHost::publish(host, vec![]);
             }
         })?;
@@ -991,7 +1063,7 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
     if let Some(v) = window.visual_viewport() {
         for name in ["resize", "scroll"] {
             DomHost::listen(host, v.as_ref(), name, false, |host, _| {
-                if host.borrow().engine.borrow().ui_state().focused {
+                if floats(host) {
                     DomHost::publish(host, vec![]);
                 }
             })?;
@@ -1010,6 +1082,13 @@ pub fn install(host: &Host) -> Result<(), JsValue> {
         })?;
     }
     Ok(())
+}
+
+/// Whether something may float beside the text, which has to go with it.
+fn floats(host: &Host) -> bool {
+    let host = host.borrow();
+    let engine = host.engine.borrow();
+    engine.focused || engine.entity_preview.is_some()
 }
 
 /// Whether an element is the empty space of a container or part, rather than a

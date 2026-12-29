@@ -94,9 +94,7 @@ pub fn translate(
         ),
         "formatRemove" => Command(super::Command::ClearMarks),
         "insertLink" => {
-            if let Some(href) = data.filter(|url| crate::is_safe_url(url)) {
-                let mut mark = ComponentMark::new("link");
-                mark.attrs.insert("href".into(), serde_json::json!(href));
+            if let Some(mark) = data.and_then(|url| crate::component_spec::link_mark(url, None)) {
                 Command(super::Command::SetMark(mark))
             } else {
                 Ignore

@@ -6,6 +6,7 @@ use super::*;
 enum BubbleMenu {
     TurnInto,
     Colour,
+    More,
 }
 
 const BUBBLE: Size = Size {
@@ -19,16 +20,12 @@ const DROPDOWN_HEIGHT: f64 = 380.;
 #[component]
 pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCatalog) -> Element {
     let mut open = use_signal(|| None::<BubbleMenu>);
-    let (placement, placed) = place_surface(&ui, ui.geometry.selection, BUBBLE, Side::Top);
+    let geometry = &ui.geometry;
+    let (placement, placed) = place_surface(geometry, geometry.selection, BUBBLE, Side::Top);
     // Open dropdowns towards whichever side of the toolbar has more room.
-    let viewport = ui.geometry.viewport;
-    let scale = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
-    };
-    let above = (placed.y - viewport.y) * scale;
-    let below = (viewport.y + viewport.height - placed.y) * scale - BUBBLE.height;
+    let window = geometry.window;
+    let above = placed.y - window.y;
+    let below = window.y + window.height - placed.y - BUBBLE.height;
     let upward = if placed.side == Side::Top {
         above >= 100. || above > below
     } else {
@@ -42,6 +39,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
             && (profile.allows_mark(kind)
                 || !matches!(kind, "text_color" | "highlight" | "underline"))
     };
+    let creates = ui.creates_entities && has("entity_embed");
     let marks = [
         ("bold", "Bold", "Control+B"),
         ("italic", "Italic", "Control+I"),
@@ -80,7 +78,14 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
         });
     };
     let keys = handle.clone();
-    let escape_focus = handle.clone();
+    let mut leave = {
+        let handle = handle.clone();
+        move || {
+            open.set(None);
+            handle.run(Command::Focus);
+        }
+    };
+    use_dismiss(use_memo(move || open().is_some()), leave.clone());
     let menu_attrs = (
         if upward { "top" } else { "bottom" },
         format!("max-height:{menu_height}px"),
@@ -91,14 +96,14 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
             role: "toolbar",
             aria_label: "Text formatting",
             style: "{placement}",
-            onmounted: init_roving,
+            popover: "manual",
+            onmounted: init_toolbar,
             onfocusin: roving_focus,
             onkeydown: move |event| {
                 if open().is_some() && event.key() == Key::Escape {
                     event.prevent_default();
                     event.stop_propagation();
-                    open.set(None);
-                    escape_focus.run(Command::Focus);
+                    leave();
                 } else {
                     menu_keys(event, keys.clone());
                 }
@@ -196,7 +201,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
                     }
                 }
             }
-            if has("link") || has("entity_link") || has("entity_embed") {
+            if has("link") || has("entity_link") || creates {
                 span { role: "separator", class: "dxeditor-bubble__separator" }
             }
             if has("link") {
@@ -211,25 +216,52 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
                     },
                 }
             }
-            if has("entity_link") {
-                IconButton {
-                    label: "Link to entity…",
-                    icon: "entity_embed",
-                    onclick: {
-                        let handle = handle.clone();
-                        move |_| handle.picker("link")
-                    },
-                }
-            }
-            if has("entity_embed") {
-                IconButton {
-                    label: "Create from selection…",
-                    icon: "create_entity",
-                    onclick: {
-                        let handle = handle.clone();
-                        let ui = ui.clone();
-                        move |_| handle.create(&ui, "selection", String::new())
-                    },
+            if has("entity_link") || creates {
+                span { class: "dxeditor-bubble__group",
+                    IconButton {
+                        label: "More",
+                        icon: "more",
+                        expanded: Some(open() == Some(BubbleMenu::More)),
+                        onclick: move |_| toggle(BubbleMenu::More),
+                    }
+                    if open() == Some(BubbleMenu::More) {
+                        div {
+                            class: "dxeditor-bubble__menu",
+                            role: "menu",
+                            aria_label: "More",
+                            onmounted: focus_first,
+                            "data-side": menu_attrs.0,
+                            "data-align": "end",
+                            style: "{menu_attrs.1}",
+                            if has("entity_link") {
+                                MenuRow {
+                                    label: "Link to item…",
+                                    icon: "entity_embed",
+                                    onclick: {
+                                        let handle = handle.clone();
+                                        move |_| {
+                                            open.set(None);
+                                            handle.picker("link");
+                                        }
+                                    },
+                                }
+                            }
+                            if creates {
+                                MenuRow {
+                                    label: "Create from selection…",
+                                    icon: "create_entity",
+                                    onclick: {
+                                        let handle = handle.clone();
+                                        let ui = ui.clone();
+                                        move |_| {
+                                            open.set(None);
+                                            handle.create(&ui, "selection", String::new());
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -238,7 +270,7 @@ pub(super) fn Bubble(ui: EditorUiState, handle: EngineHandle, catalog: EditorCat
 
 /// Sets a colour mark on the selection, or clears it for the default colour,
 /// remembering the last colour used.
-fn color_mark_command(kind: &str, color: Option<String>) -> Command {
+pub(super) fn color_mark_command(kind: &str, color: Option<String>) -> Command {
     let Some(color) = color else {
         return Command::UnsetMark(kind.into());
     };
@@ -294,6 +326,8 @@ pub(super) fn LinkPopover(ui: EditorUiState, handle: EngineHandle) -> Element {
             role: "dialog",
             aria_label: "Edit link",
             style: "{placement}",
+            popover: "manual",
+            onmounted: raised,
             onkeydown: move |event| {
                 if event.key() == Key::Enter {
                     event.prevent_default();
@@ -320,7 +354,7 @@ pub(super) fn LinkPopover(ui: EditorUiState, handle: EngineHandle) -> Element {
                 icon: "check",
                 onclick: move |_| apply_link(&apply, &value(), &title(), &mut error),
             }
-            if crate::is_safe_url(&crate::normalize_link_url(&value())) && !value().trim().is_empty() {
+            if crate::is_browser_url(&crate::normalize_link_url(&value())) {
                 IconButton {
                     label: "Open link",
                     icon: "open",
@@ -371,7 +405,7 @@ pub(super) fn LinkPreview(ui: EditorUiState, handle: EngineHandle) -> Element {
         },
         Side::Top,
     );
-    let safe = crate::is_safe_url(&href);
+    let safe = crate::is_browser_url(&href);
     let keys = handle.clone();
     let open = href.clone();
     let edit = handle.clone();
@@ -382,7 +416,8 @@ pub(super) fn LinkPreview(ui: EditorUiState, handle: EngineHandle) -> Element {
             role: "toolbar",
             aria_label: "Link",
             style: "{placement}",
-            onmounted: init_roving,
+            popover: "manual",
+            onmounted: init_toolbar,
             onfocusin: roving_focus,
             onkeydown: move |event| menu_keys(event, keys.clone()),
             span { class: "dxeditor-link-preview__url", title: "{href}", "{href}" }
@@ -414,15 +449,10 @@ pub(super) fn LinkPreview(ui: EditorUiState, handle: EngineHandle) -> Element {
 }
 fn apply_link(handle: &EngineHandle, value: &str, title: &str, error: &mut Signal<String>) {
     let value = crate::normalize_link_url(value);
-    if !crate::is_safe_url(&value) || value.is_empty() {
+    let Some(mark) = crate::component_spec::link_mark(&value, Some(title)) else {
         error.set("Enter a valid URL".into());
         return;
-    }
-    let mut mark = ComponentMark::new("link");
-    mark.attrs.insert("href".into(), serde_json::json!(value));
-    if !title.is_empty() {
-        mark.attrs.insert("title".into(), serde_json::json!(title));
-    }
+    };
     handle.run(Command::SetMark(mark));
     handle.close();
 }
@@ -443,7 +473,7 @@ pub(super) fn BookmarkPopover(ui: EditorUiState, handle: EngineHandle) -> Elemen
     );
     let apply = move |handle: &EngineHandle, value: String, error: &mut Signal<String>| {
         let value = crate::normalize_link_url(&value);
-        if !crate::is_safe_url(&value) || !value.contains("://") {
+        if !crate::is_browser_url(&value) || !value.contains("://") {
             error.set("Enter a valid URL".into());
             return;
         }
@@ -460,6 +490,8 @@ pub(super) fn BookmarkPopover(ui: EditorUiState, handle: EngineHandle) -> Elemen
             role: "dialog",
             aria_label: "Insert web bookmark",
             style: "{placement}",
+            popover: "manual",
+            onmounted: raised,
             onkeydown: move |event| {
                 if event.key() == Key::Enter {
                     event.prevent_default();

@@ -123,7 +123,10 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         root
     }
 
+    /// The present values. A component or memo that asks for them runs again after each change.
     pub fn values(&self) -> T {
+        // They are collected from the fields. This tells of a change of any of them.
+        self.state.values.read();
         self.materialize_values()
     }
 
@@ -167,7 +170,7 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
     }
 
     pub fn commit_current_as_initial(&self) {
-        self.set_initial_values_signal(self.values());
+        self.set_initial_values_signal(self.materialize_values());
         self.refresh_initial_value_signals();
         self.recompute_all_meta();
     }
@@ -217,7 +220,7 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
         }
 
         self.with_meta(|meta| meta.submitting = true);
-        let values = self.values();
+        let values = self.materialize_values();
         let places = self.state.registry.peek().places();
         let submit_count = self.meta().submit_count;
         let result = if let Some(submit) = &self.state.options.submit {
@@ -277,8 +280,9 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
     }
 
     pub(crate) fn mutate_values(&self, f: impl FnOnce(&mut T)) {
-        let mut values = self.state.initial_values.peek().clone();
+        let mut values = self.state.values.peek().clone();
         f(&mut values);
+        self.set_values_signal(values);
         self.with_meta(|meta| {
             meta.submit_succeeded = false;
             meta.dirty_since_last_submit = true;
@@ -520,7 +524,7 @@ impl<T: Clone + PartialEq + 'static> FormRoot<T> {
             .map(|validator| {
                 Rc::new(move |phase, form: &FormRoot<T>| {
                     let validator = validator.clone();
-                    let values = form.values();
+                    let values = form.materialize_values();
                     async move {
                         validator
                             .validate(FormValidationContext { phase, values })

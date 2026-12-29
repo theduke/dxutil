@@ -120,6 +120,13 @@ struct BatchState {
     dirty: BTreeSet<Uid>,
     structure_changed: bool,
 }
+impl BatchState {
+    fn extend(&mut self, ops: Vec<Op>, plan: RenderPlan) {
+        self.ops.extend(ops);
+        self.dirty.extend(plan.dirty);
+        self.structure_changed |= plan.structure_changed;
+    }
+}
 #[derive(Clone, Debug)]
 enum PendingKind {
     Picker(String),
@@ -457,6 +464,11 @@ impl EditorEngine {
     pub fn set_recent_mentions(&mut self, candidates: Vec<crate::EntityLinkCandidate>) {
         self.recent_mentions = candidates.into_iter().take(5).collect();
     }
+    /// Nothing is offered then, also not to create what may be there already.
+    pub fn fail_suggestions(&mut self, generation: u64, error: String) -> Vec<EngineOutput> {
+        self.suggestion.fail(generation, error);
+        self.publish_ui(Vec::new())
+    }
     pub fn set_suggestion_items(
         &mut self,
         generation: u64,
@@ -485,18 +497,20 @@ impl EditorEngine {
                 );
                 items = recent;
             }
-            items.push(crate::SuggestionItem {
-                id: "create-entity".into(),
-                label: if matched.trigger == "[[" {
-                    format!("New sub-document “{}”", matched.query)
-                } else {
-                    format!("Create “{}” as…", matched.query)
-                },
-                description: None,
-                icon: Some("+".into()),
-                data: serde_json::json!({"create":true,"group":"Create"}),
-                priority: 0,
-            });
+            if self.options.host_entity_create {
+                items.push(crate::SuggestionItem {
+                    id: "create-entity".into(),
+                    label: if matched.trigger == "[[" {
+                        format!("New sub-document “{}”", matched.query)
+                    } else {
+                        format!("Create “{}” as…", matched.query)
+                    },
+                    description: None,
+                    icon: Some("+".into()),
+                    data: serde_json::json!({"create":true,"group":"Create"}),
+                    priority: 0,
+                });
+            }
         }
         self.suggestion.set_items(generation, items);
         self.publish_ui(Vec::new())
@@ -729,22 +743,7 @@ impl EditorEngine {
                 self.typed_mention_trigger = text.ends_with('@');
                 let mut out = self.run(Command::InsertText(text));
                 if let Some(tx) = input_rules::transaction(self, false) {
-                    let mut snapshot = Some(self.doc.clone());
-                    for output in &mut out {
-                        if let EngineOutput::Changed {
-                            revision,
-                            dirty_blocks,
-                        } = output
-                        {
-                            if let Some(document) = snapshot.take() {
-                                *output = EngineOutput::ChangedSnapshot {
-                                    revision: *revision,
-                                    dirty_blocks: std::mem::take(dirty_blocks),
-                                    document,
-                                };
-                            }
-                        }
-                    }
+                    self.keep_snapshot(&mut out);
                     let closed = input_rules::closing_mark(self);
                     out.extend(input_rules::apply_transaction(self, tx));
                     if let Some(mark) = closed {
@@ -759,9 +758,18 @@ impl EditorEngine {
             }
             EngineInput::InsertParagraph => {
                 self.last_input_rule = false;
-                let out = input_rules::apply(self, true);
-                if out.is_empty() {
-                    self.run(Command::SplitBlock)
+                let kind = |engine: &Self| {
+                    let uid = commands::blocks::current_uid(engine)?;
+                    engine.content(&uid).map(|content| content.kind.clone())
+                };
+                let before = kind(self);
+                let mut out = input_rules::apply(self, true);
+                // A rule that makes another block of the line takes the Enter.
+                if kind(self) == before {
+                    self.last_input_rule = false;
+                    self.keep_snapshot(&mut out);
+                    out.extend(self.run(Command::SplitBlock));
+                    out
                 } else {
                     self.finish_outputs(out)
                 }
@@ -968,9 +976,7 @@ impl EditorEngine {
         self.clamp_selection();
         tx.selection_after = self.selection.clone();
         if let Some(batch) = &mut self.batch {
-            batch.ops.extend(tx.ops);
-            batch.dirty.extend(plan.dirty);
-            batch.structure_changed |= plan.structure_changed;
+            batch.extend(tx.ops, plan);
             return Ok(Vec::new());
         }
         self.history.record(tx, time_ms);
@@ -983,6 +989,24 @@ impl EditorEngine {
                 dirty_blocks: plan.dirty,
             },
         ])
+    }
+    /// Before another change follows in the same round: the change in `outputs` keeps the
+    /// document of its own revision.
+    fn keep_snapshot(&self, outputs: &mut [EngineOutput]) {
+        let changed = outputs.iter_mut().find_map(|output| match output {
+            EngineOutput::Changed {
+                revision,
+                dirty_blocks,
+            } => Some((*revision, std::mem::take(dirty_blocks), output)),
+            _ => None,
+        });
+        if let Some((revision, dirty_blocks, output)) = changed {
+            *output = EngineOutput::ChangedSnapshot {
+                revision,
+                dirty_blocks,
+                document: self.doc.clone(),
+            };
+        }
     }
     pub fn undo(&mut self) -> Vec<EngineOutput> {
         if self.options.read_only {
@@ -1014,11 +1038,26 @@ impl EditorEngine {
             Err(error) => vec![error_output(error)],
         }
     }
-    fn apply_history(&mut self, tx: &Transaction) -> Result<Vec<EngineOutput>, EngineError> {
-        let mut plan = tx.apply_indexed(&mut self.doc, &self.index)?;
+    /// Applies a transaction of the history as it was recorded: every node keeps its id,
+    /// because the steps that follow name the nodes of the ones before.
+    fn apply_recorded(&mut self, tx: &Transaction) -> Result<RenderPlan, EngineError> {
+        let plan = tx.apply_indexed(&mut self.doc, &self.index)?;
         self.selection = tx.selection_after.clone();
         self.refresh_index(tx, &plan);
         self.clamp_selection();
+        Ok(plan)
+    }
+    /// Takes the last step of the history back as a part of the open batch.
+    fn take_back(&mut self, back: Transaction) -> Result<(), EngineError> {
+        let plan = self.apply_recorded(&back)?;
+        self.map_pending(&back);
+        if let Some(batch) = &mut self.batch {
+            batch.extend(back.ops, plan);
+        }
+        Ok(())
+    }
+    fn apply_history(&mut self, tx: &Transaction) -> Result<Vec<EngineOutput>, EngineError> {
+        let mut plan = self.apply_recorded(tx)?;
         let shown = |engine: &Self, uid: &str| {
             engine.is_shown(uid) && !(engine.is_part(uid) && engine.hides_children(uid))
         };
@@ -1587,9 +1626,14 @@ impl EditorEngine {
                     "Create a document inside this one.",
                 ),
             ] {
-                if kind == "entity_embed" && !self.schema.has_kind(kind)
-                    || kind == "page" && !self.schema.has_kind("entity_embed")
-                {
+                let possible = match kind {
+                    "entity_embed" => self.schema.has_kind(kind),
+                    "page" => {
+                        self.schema.has_kind("entity_embed") && self.options.host_entity_create
+                    }
+                    _ => true,
+                };
+                if !possible {
                     continue;
                 }
                 if let Some(score) =
@@ -1636,7 +1680,7 @@ impl EditorEngine {
                 .iter()
                 .filter_map(|id| items.iter().find(|item| &item.id == id).cloned())
                 .map(|mut item| {
-                    item.data["group"] = serde_json::json!("Recent");
+                    item.data["group"] = serde_json::json!("suggested");
                     item
                 })
                 .collect::<Vec<_>>();
@@ -1961,14 +2005,13 @@ impl EditorEngine {
                     return vec![];
                 }
                 self.selection = request.selection;
-                let nodes = nodes.unwrap_or_else(|| {
-                    if let PendingKind::Markdown(text) = request.kind {
-                        clipboard::plain_blocks(&text)
-                    } else {
-                        Vec::new()
-                    }
-                });
-                return self.insert_pasted_blocks(nodes);
+                let PendingKind::Markdown(text) = request.kind else {
+                    return vec![];
+                };
+                return match nodes {
+                    Some(nodes) => self.insert_markdown(&text, nodes),
+                    None => self.insert_pasted_blocks(clipboard::plain_blocks(&text)),
+                };
             }
             HostResponse::MediaUrl { .. } => return Vec::new(),
         };
@@ -2240,6 +2283,19 @@ impl EditorEngine {
             }
         }
     }
+    /// The kind of the block that holds the whole text or cell selection. None when the
+    /// selection reaches over several blocks or takes blocks as a whole.
+    pub(crate) fn selected_within(&self) -> Option<&str> {
+        let uid = match &self.selection {
+            EditorSelection::Cells { table, .. } => table.clone(),
+            EditorSelection::Text(range) => {
+                let owner = self.container_owner(&range.head.container)?;
+                (self.container_owner(&range.anchor.container)? == owner).then_some(owner)?
+            }
+            EditorSelection::Node(_) | EditorSelection::Blocks { .. } => return None,
+        };
+        self.content(&uid).map(|content| content.kind.0.as_str())
+    }
     fn paste(&mut self, content: clipboard::PasteContent) -> Vec<EngineOutput> {
         if self.options.read_only {
             return Vec::new();
@@ -2249,9 +2305,9 @@ impl EditorEngine {
             .as_deref()
             .map(clipboard::normalize_line_endings)
             .unwrap_or_default();
-        if let Some(uid) = commands::blocks::current_uid(self)
-            && self.content(&uid).is_some_and(|n| n.kind.0 == "code_block")
-        {
+        let within = self.selected_within();
+        let in_table = within == Some("table");
+        if within == Some("code_block") {
             return self.run(Command::InsertText(text));
         }
         if self.profile == Profile::Composer {
@@ -2277,9 +2333,7 @@ impl EditorEngine {
                 self.run(Command::InsertText(text))
             };
         }
-        if matches!(&self.selection, EditorSelection::Cells { .. })
-            || matches!(&self.selection,EditorSelection::Text(range) if matches!(range.head.container,InlineContainerRef::Cell{..}))
-        {
+        if in_table {
             if !content.plain_mode {
                 let imported = content
                     .internal
@@ -2358,9 +2412,6 @@ impl EditorEngine {
                 };
                 // The catalog can omit semantic links even in a block profile.
                 if !self.schema.marks.contains(&mark.kind.0) {
-                    if !crate::is_safe_url(&text) {
-                        return self.run(Command::InsertText(text));
-                    }
                     mark = ComponentMark::new("link");
                     mark.attrs.insert("href".into(), serde_json::json!(text));
                 }
@@ -2398,7 +2449,8 @@ impl EditorEngine {
                             },
                         ) {
                             let blocks = markdown_blocks::to_blocks(&decoded.document);
-                            return self.insert_pasted_blocks(
+                            return self.insert_markdown(
+                                &text,
                                 model::children(&blocks, None).cloned().unwrap_or_default(),
                             );
                         }
@@ -2417,6 +2469,31 @@ impl EditorEngine {
             self.run(Command::InsertText(text))
         }
     }
+    /// Pastes `text` as it is and then, as a step of its own, what it says as Markdown, so
+    /// that one undo gives the text itself.
+    fn insert_markdown(
+        &mut self,
+        text: &str,
+        blocks: Vec<crate::ComponentNode>,
+    ) -> Vec<EngineOutput> {
+        let revision = self.revision;
+        let mut outputs = self.insert_pasted_blocks(clipboard::plain_blocks(text));
+        if blocks.is_empty() || self.revision == revision {
+            return outputs;
+        }
+        // Without a history nothing leads back to the text, which then stays.
+        let Some(back) = self.history.undo_transaction() else {
+            return outputs;
+        };
+        self.keep_snapshot(&mut outputs);
+        outputs.extend(
+            self.batch_edit(TxKind::Paste, |engine| match engine.take_back(back) {
+                Ok(()) => engine.insert_pasted_blocks(blocks),
+                Err(error) => vec![error_output(error)],
+            }),
+        );
+        outputs
+    }
     fn insert_whole_blocks(&mut self, blocks: Vec<crate::ComponentNode>) -> Vec<EngineOutput> {
         self.insert_whole_blocks_mode(blocks, false)
     }
@@ -2427,13 +2504,6 @@ impl EditorEngine {
     ) -> Vec<EngineOutput> {
         for block in &mut blocks {
             identity::rekey_in(block, &self.schema.catalog);
-        }
-        let mut commands = Vec::new();
-        if matches!(&self.selection,EditorSelection::Text(range) if !range.is_collapsed()) {
-            commands.push(Command::Delete {
-                direction: text::Direction::Backward,
-                unit: text::DeleteUnit::Selection,
-            });
         }
         let final_caret = blocks.last().and_then(|block| {
             let uid = block.id.as_ref()?.0.clone();
@@ -2452,16 +2522,58 @@ impl EditorEngine {
                 None
             }
         });
-        commands.push(Command::InsertBlocks {
-            at: crate::InsertAt::Selection,
-            nodes: blocks,
-        });
-        if (!keep_block_selection || self.profile == Profile::Composer)
-            && let Some(selection) = final_caret
-        {
-            commands.push(Command::SetSelection(selection));
-        }
-        self.batch_commands(commands, TxKind::Paste)
+        let last = blocks.last().and_then(|block| block.id.clone());
+        let caret = final_caret
+            .filter(|_| !keep_block_selection || self.profile == Profile::Composer)
+            .or_else(|| last.map(|id| EditorSelection::Node(id.0)));
+        self.batch_edit(TxKind::Paste, |engine| {
+            // Blocks selected as a whole make room for the new ones, as they do for typed
+            // text. Copied blocks go after them, and a part of a container takes blocks in.
+            let mut replaced = match &engine.selection {
+                EditorSelection::Blocks { .. } | EditorSelection::Node(_)
+                    if !keep_block_selection =>
+                {
+                    commands::blocks::selected_blocks(engine)
+                }
+                _ => Vec::new(),
+            };
+            replaced.retain(|uid| !engine.is_part(uid));
+            let mut outputs = Vec::new();
+            if matches!(&engine.selection, EditorSelection::Text(range) if !range.is_collapsed()) {
+                outputs.extend(engine.run(Command::Delete {
+                    direction: text::Direction::Backward,
+                    unit: text::DeleteUnit::Selection,
+                }));
+                // A block that lost all of its text goes too.
+                replaced.extend(
+                    commands::blocks::current_uid(engine).filter(|uid| engine.is_blank(uid)),
+                );
+            }
+            let at = replaced.last().map_or(crate::InsertAt::Selection, |uid| {
+                crate::InsertAt::AfterBlock { uid: uid.clone() }
+            });
+            outputs.extend(engine.run(Command::InsertBlocks { at, nodes: blocks }));
+            if let (Some(first), Some(last)) = (replaced.first(), replaced.last()) {
+                outputs.extend(engine.run(Command::SetSelection(EditorSelection::Blocks {
+                    anchor: first.clone(),
+                    head: last.clone(),
+                })));
+                outputs.extend(engine.run(Command::DeleteBlocks));
+            }
+            outputs.extend(
+                caret
+                    .map(Command::SetSelection)
+                    .into_iter()
+                    .flat_map(|c| engine.run(c)),
+            );
+            outputs
+        })
+    }
+    /// Whether a block is made for text and has neither text nor blocks in it.
+    fn is_blank(&self, uid: &str) -> bool {
+        self.content(uid)
+            .is_some_and(|own| model::is_text_kind(&own.kind.0) && own.content.is_empty())
+            && model::children(&self.doc, Some(uid)).is_none_or(Vec::is_empty)
     }
     fn insert_pasted_blocks(&mut self, mut blocks: Vec<crate::ComponentNode>) -> Vec<EngineOutput> {
         if blocks.is_empty() {

@@ -1,12 +1,14 @@
 //! A DOM-row terminal renderer shared by Dioxus web, desktop and Native.
 mod keyboard;
 mod platform;
+mod styles;
 mod view;
 
 use dioxus::prelude::*;
 pub use dxterm_core::{TerminalLink, TerminalTheme};
 use futures::{future::poll_fn, task::AtomicWaker};
 use std::{cell::RefCell, task::Poll};
+pub use styles::StyleLayer;
 pub use view::{TerminalView, TerminalViewProps};
 
 enum Frame {
@@ -19,10 +21,11 @@ struct Pending {
     frames: Vec<Frame>,
     render: bool,
     measure: bool,
+    focus: bool,
 }
 impl Pending {
     fn is_empty(&self) -> bool {
-        self.frames.is_empty() && !self.render && !self.measure
+        self.frames.is_empty() && !self.render && !self.measure && !self.focus
     }
 }
 
@@ -48,6 +51,13 @@ impl TerminalWriter {
         let (send, wait) = futures::channel::oneshot::channel();
         self.enqueue(Frame::Reset(send));
         let _ = wait.await;
+    }
+
+    /// Gives the terminal the keyboard, as soon as it is drawn.
+    pub fn focus(&self) {
+        let queue = self.queue.peek();
+        queue.pending.borrow_mut().focus = true;
+        queue.waker.wake();
     }
 
     fn enqueue(&self, frame: Frame) {

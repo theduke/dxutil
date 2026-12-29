@@ -1,0 +1,40 @@
+/* How wide the blocks of a document are: in the editor, on a page that shows a document, and in a
+   text that is only read (`.dxeditor__read-only`).
+   A block is as wide as the text, `wide` or `full`. The page around it says in `--dx-before` and
+   `--dx-after` how much room is free on the two sides of the text; without it every block has the
+   width of the text.
+   An island or a block of the page names its own width in `data-width`. */
+@property --dx-before { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --dx-after { syntax: "<length>"; inherits: true; initial-value: 0px; }
+:is(.dx-doc, .dxeditor__read-only) { --e-wide: 320px; }
+:is(.dx-doc, .dxeditor__read-only) .dx-block { --e-before: 0px; --e-after: 0px; min-width: 0; margin-inline: calc(-1 * var(--e-before)) calc(-1 * var(--e-after)); }
+
+/* Width. `--e-before` and `--e-after` are how far a block reaches out of the text on each side. That
+   is the same at every depth, as all blocks end at the same edge. A wide block takes `--e-wide` more
+   than the text, half of it on each side if there is room. */
+:is(.dx-doc, .dxeditor__read-only) .dx-block:is([data-container=columns], [data-width=wide], :has(> .dxeditor-island > .dxeditor-island-root > [data-width=wide])) { --e-before: min(var(--dx-before), var(--e-wide) / 2); --e-after: min(var(--dx-after), var(--e-wide) - var(--e-before)); }
+:is(.dx-doc, .dxeditor__read-only) .dx-block:is([data-width=full], :has(> .dxeditor-island > .dxeditor-island-root > [data-width=full])) { --e-before: var(--dx-before); --e-after: var(--dx-after); }
+/* What lies in a frame of its own ends at that. */
+:is(.dx-doc, .dxeditor__read-only) :is([data-part=column], .dxeditor-island, [data-width] > *) { --dx-before: 0px; --dx-after: 0px; }
+/* These take of the width what their content needs, and at least that of the text. The space on both
+   sides gives way only then, so that a small picture begins with the text. With blocks below it
+   one stays with them. */
+:is(.dx-doc, .dxeditor__read-only) .dx-block:is([data-block-kind=image], [data-block-kind=code], [data-block-kind=code_block], [data-block-kind=table]):not(:has(> .dx-block-group)) {
+  --e-before: min(var(--dx-before), var(--e-wide) / 2); --e-after: min(var(--dx-after), var(--e-wide) - var(--e-before)); display: flex;
+  &[data-block-kind=table] { --e-before: var(--dx-before); --e-after: var(--dx-after); }
+  &::before { content: ''; flex: 0 1 var(--e-before); }
+  &::after { content: ''; flex: 0 1 var(--e-after); }
+  /* Lines of code begin with the text and stay there while one types. */
+  &:is([data-block-kind=code], [data-block-kind=code_block]) { &::before { flex-shrink: 0; } }
+}
+/* Not below the `:has()` above: a browser keeps one list of what such rules may touch, and with `*` in it
+   each change next to any other `:has()` of the page restyles everything there. */
+:is(.dx-doc, .dxeditor__read-only) .dx-block:is([data-block-kind=image], [data-block-kind=code], [data-block-kind=code_block], [data-block-kind=table]) > * { flex: none; }
+:is(.dx-doc, .dxeditor__read-only) .dx-block:is([data-block-kind=code], [data-block-kind=code_block]) > :not(.dx-block-group) { max-width: calc(100% - var(--e-before)); }
+:is(.dx-doc, .dxeditor__read-only) :is(.dx-table-wrapper, .dx-block > pre, .dx-doc-code) { box-sizing: border-box; width: max-content; min-width: calc(100% - var(--e-before, 0px) - var(--e-after, 0px)); max-width: 100%; }
+/* A quote has its own frame. */
+.dxeditor__read-only blockquote { --dx-before: 0px; --dx-after: 0px; }
+/* A cell gives no word away for room: the table scrolls instead. */
+:is(.dx-doc, .dxeditor__read-only) .dx-table-wrapper { overflow-x: auto; & :is(td, th) { box-sizing: border-box; min-width: 96px; max-width: 420px; overflow-wrap: break-word; } }
+.dxeditor__read-only .dx-block > pre { overflow-x: auto; }
+.dxeditor__read-only .dx-block[data-block-kind=image] > *, .dxeditor__read-only .dx-block[data-block-kind=image] img { max-width: 100%; }

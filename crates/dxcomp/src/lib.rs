@@ -6,7 +6,9 @@
 use dioxus::prelude::*;
 
 pub mod components;
+pub mod dom;
 mod floating;
+pub mod parts;
 
 pub use components::*;
 pub use dioxus_primitives as primitives;

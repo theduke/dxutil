@@ -1,0 +1,152 @@
+/* How the blocks of a document look, for the editor and for a page that only shows them.
+   Contract: a root `.dx-doc`; a block is `.dx-block[data-block-kind]` with its content first and
+   its children in `.dx-block-group`; `data-list`, `data-number`, `data-checked` stand on the block,
+   `data-text-color`, `data-background-color`, `data-icon` on the block or its content.
+   The space above belongs to a block by its kind, never to its neighbours.
+   How wide a block is stands in `widths.css`. */
+.dx-doc {
+  --e-text: var(--dx-text, #26241f); --e-muted: var(--dx-text-muted, #65625b);
+  --e-surface: var(--dx-surface, #fff); --e-side: var(--dx-surface-side, #f5f4f1);
+  --e-raised: var(--dx-surface-raised, #fff); --e-pop: var(--dx-surface-pop, #fff);
+  --e-fill: var(--dx-fill, #efeeea); --e-fill-active: var(--dx-fill-active, #e4e2dd);
+  --e-border: var(--dx-border, #e2e0db); --e-strong: var(--dx-border-strong, #cbc8c1);
+  --e-control: var(--dx-border-control, #8d8a83);
+  --e-accent: var(--dx-accent, #2f69b8); --e-accent-text: var(--dx-accent-text, #245494);
+  --e-accent-soft: var(--dx-accent-soft, #e6eef9); --e-on-accent: var(--dx-on-accent, #fff);
+  --e-bad: var(--dx-bad-text, #a92f2f); --e-bad-soft: var(--dx-bad-soft, #f9e6e4);
+  --e-mono: var(--dx-font-mono, ui-monospace, Menlo, Consolas, monospace);
+  /* The nine colours that documents store. */
+  --e-gray: var(--dx-hue-slate, #7b818c); --e-orange: var(--dx-hue-orange, #cf7434);
+  --e-yellow: var(--dx-hue-amber, #b98a2b); --e-green: var(--dx-hue-green, #3f8f5f);
+  --e-blue: var(--dx-hue-blue, #3f7fc0); --e-purple: var(--dx-hue-purple, #8560ba);
+  --e-pink: var(--dx-hue-pink, #c05892); --e-red: var(--dx-hue-red, #c44b45);
+  --e-brown: color-mix(in oklab, var(--e-orange) 48%, var(--e-gray));
+  --e-size: 15px; --e-line: 25px; --e-indent: 26px;
+  font-size: var(--e-size); line-height: var(--e-line); color: var(--e-text);
+}
+.dx-doc .dx-block { position: relative; min-width: 0; margin-block: 2px; scroll-margin-block: 88px 120px; overflow-wrap: anywhere; }
+.dx-doc .dx-block > :is(p, div[data-inline-container], .dx-block-control-content) { margin: 0; padding: 2px 0; min-height: var(--e-line); }
+.dx-doc .dx-block-group .dx-block-group { margin-left: var(--e-indent); }
+.dx-doc .dx-block-group[hidden] { display: none; }
+
+/* Headings */
+.dx-doc .dx-block > :is(h1, h2, h3, h4, h5, h6) { margin: 0; padding: 0; font-weight: 640; letter-spacing: -.011em; text-wrap: pretty; }
+.dx-doc .dx-block > h1 { margin-top: 30px; margin-bottom: 4px; font-size: 24px; line-height: 32px; letter-spacing: -.017em; }
+.dx-doc .dx-block > h2 { margin-top: 26px; margin-bottom: 4px; font-size: 20px; line-height: 28px; }
+.dx-doc .dx-block > h3 { margin-top: 20px; margin-bottom: 2px; font-size: 17px; line-height: 26px; }
+.dx-doc .dx-block > :is(h4, h5, h6) { margin-top: 16px; font-size: 15px; line-height: 25px; }
+.dx-doc .dx-block > :is(h5, h6) { color: var(--e-muted); }
+
+/* Lists and to-dos: the marker stands in a column of its own. */
+.dx-doc .dx-block[data-list] > :first-child, .dx-doc .dx-block-control-content { position: relative; padding-left: var(--e-indent) !important; }
+.dx-doc .dx-block[data-list]::before { position: absolute; top: 2px; left: 0; min-width: 18px; line-height: var(--e-line); text-align: center; color: var(--e-muted); pointer-events: none; user-select: none; -webkit-user-select: none; }
+.dx-doc .dx-block[data-list=bullet]::before { content: '•'; }
+.dx-doc .dx-block-group .dx-block-group > .dx-block[data-list=bullet]::before { content: '◦'; }
+.dx-doc .dx-block-group .dx-block-group .dx-block-group > .dx-block[data-list=bullet]::before { content: '▪'; }
+.dx-doc .dx-block[data-list=numbered]::before { content: attr(data-number); font-variant-numeric: tabular-nums; }
+.dx-doc .dx-block-native-control { position: absolute; top: 2px; left: 0; display: flex; align-items: center; width: 22px; height: var(--e-line); margin: 0; }
+/* More to hit than there is to see. */
+.dx-doc .dx-block-native-control::before { content: ''; position: absolute; inset: -2px -2px -2px -6px; }
+.dx-doc .dx-block-native-control input[type=checkbox] { position: relative; appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none; width: 16px; height: 16px; min-width: 16px; min-height: 16px; margin: 0; padding: 0; border: 1.5px solid var(--e-control); border-radius: 5px; background: var(--e-raised); box-shadow: none; cursor: pointer; }
+.dx-doc .dx-block-native-control input[type=checkbox]:checked { border-color: var(--e-accent); background: var(--e-accent); }
+.dx-doc .dx-block-native-control input[type=checkbox]:checked::after { content: ''; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--e-on-accent); border-width: 0 2px 2px 0; transform: rotate(42deg); }
+.dx-doc .dx-block-native-control input:disabled { opacity: 1; cursor: default; }
+.dx-doc .dx-block-native-control :is(input, button):focus-visible { outline: 2px solid var(--e-accent); outline-offset: 2px; }
+.dx-doc .dx-block[data-checked=true] > .dx-block-control-content > .dx-block-control-text { color: var(--e-muted); text-decoration: line-through; text-decoration-color: color-mix(in oklab, currentColor 60%, transparent); }
+.dx-doc .dx-block-native-control button { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 22px; height: 22px; min-width: 22px; min-height: 22px; margin: 0 0 0 -3px; padding: 0; border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--e-muted); font-size: 0; cursor: pointer; }
+.dx-doc .dx-block-native-control button:hover { background: var(--e-fill-active); color: var(--e-text); }
+.dx-doc .dx-block-native-control button::before { content: ''; box-sizing: border-box; width: 7px; height: 7px; margin-left: -3px; border-right: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; transform: rotate(-45deg); transition: transform 120ms ease-out; }
+.dx-doc .dx-block-native-control button[aria-expanded=true]::before { margin: -3px 0 0; transform: rotate(45deg); }
+
+/* Quote, callout, divider */
+.dx-doc .dx-block > blockquote { margin: 6px 0; padding: 2px 0 2px 16px; border: 0; border-left: 3px solid var(--e-strong); color: inherit; }
+.dx-doc .dx-block > aside { position: relative; margin: 8px 0; padding: 12px 16px; border: 1px solid color-mix(in oklab, var(--e-tint, var(--e-gray)) 30%, transparent); border-radius: 10px; background: color-mix(in oklab, var(--e-tint, var(--e-gray)) 9%, transparent); }
+.dx-doc .dx-block > aside[data-icon] { padding-left: 46px; }
+.dx-doc .dx-block > aside[data-icon]::after { content: attr(data-icon); position: absolute; top: 12px; left: 14px; width: 22px; font-size: 17px; line-height: var(--e-line); text-align: center; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.dx-doc .dx-block[data-block-kind=divider] { padding: 12px 0; }
+.dx-doc .dx-block > hr { height: 0; margin: 0; border: 0; border-top: 1px solid var(--e-border); background: none; }
+
+/* Text inside a line */
+.dx-doc :is(p, h1, h2, h3, h4, h5, h6, td, th, figcaption, blockquote, aside, .dx-block-control-text, [data-inline-container]) :is(code):not(pre code) { padding: .12em .34em; border-radius: 5px; background: var(--e-fill); font-family: var(--e-mono); font-size: .88em; }
+.dx-doc :is(.dx-block-text, [data-inline-container]) a:not(.document-mention, .dxeditor-engine__mention) { color: var(--e-accent-text); text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 40%, transparent); text-underline-offset: 3px; }
+.dx-doc :is(.dx-block-text, [data-inline-container]) a:not(.document-mention, .dxeditor-engine__mention):hover { text-decoration-color: currentColor; }
+.dx-doc mark, .dx-doc [data-highlight] { border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; background: color-mix(in oklab, var(--e-tint, var(--e-yellow)) 30%, transparent); color: inherit; }
+.dx-doc :is(.document-mention, .dxeditor-engine__mention) { padding: 1px 5px; border-radius: 5px; background: var(--e-accent-soft); color: var(--e-accent-text); font-weight: 500; text-decoration: none; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.dx-doc :is(.document-mention, .dxeditor-engine__mention):hover { background: color-mix(in oklab, var(--e-accent) 20%, transparent); }
+.dx-doc :is(.document-mention--missing, .dxeditor-engine__mention[data-deleted=true]) { background: var(--e-fill); color: var(--e-muted); text-decoration: line-through; cursor: default; }
+
+/* Colours */
+.dx-doc :is([data-text-color], [data-color]) { color: color-mix(in oklab, var(--e-tint) 58%, var(--e-text)); }
+.dx-doc [data-background-color] { background-color: color-mix(in oklab, var(--e-tint) 16%, transparent); border-radius: 6px; }
+.dx-doc .dx-block > :is(p, h1, h2, h3, h4, h5, h6, div)[data-background-color]:not([data-list] > *, .dx-block-control-content) { box-shadow: -8px 0 0 color-mix(in oklab, var(--e-tint) 16%, transparent), 8px 0 0 color-mix(in oklab, var(--e-tint) 16%, transparent); border-radius: 0; }
+.dx-doc :is([data-text-color=gray], [data-color=gray]:not([data-highlight])), .dx-doc :is([data-highlight=gray], [data-background-color=gray]), .dx-doc [data-swatch=gray] { --e-tint: var(--e-gray); }
+.dx-doc :is([data-text-color=brown], [data-color=brown]:not([data-highlight])), .dx-doc :is([data-highlight=brown], [data-background-color=brown]), .dx-doc [data-swatch=brown] { --e-tint: var(--e-brown); }
+.dx-doc :is([data-text-color=orange], [data-color=orange]:not([data-highlight])), .dx-doc :is([data-highlight=orange], [data-background-color=orange]), .dx-doc [data-swatch=orange] { --e-tint: var(--e-orange); }
+.dx-doc :is([data-text-color=yellow], [data-color=yellow]:not([data-highlight])), .dx-doc :is([data-highlight=yellow], [data-background-color=yellow]), .dx-doc [data-swatch=yellow] { --e-tint: var(--e-yellow); }
+.dx-doc :is([data-text-color=green], [data-color=green]:not([data-highlight])), .dx-doc :is([data-highlight=green], [data-background-color=green]), .dx-doc [data-swatch=green] { --e-tint: var(--e-green); }
+.dx-doc :is([data-text-color=blue], [data-color=blue]:not([data-highlight])), .dx-doc :is([data-highlight=blue], [data-background-color=blue]), .dx-doc [data-swatch=blue] { --e-tint: var(--e-blue); }
+.dx-doc :is([data-text-color=purple], [data-color=purple]:not([data-highlight])), .dx-doc :is([data-highlight=purple], [data-background-color=purple]), .dx-doc [data-swatch=purple] { --e-tint: var(--e-purple); }
+.dx-doc :is([data-text-color=pink], [data-color=pink]:not([data-highlight])), .dx-doc :is([data-highlight=pink], [data-background-color=pink]), .dx-doc [data-swatch=pink] { --e-tint: var(--e-pink); }
+.dx-doc :is([data-text-color=red], [data-color=red]:not([data-highlight])), .dx-doc :is([data-highlight=red], [data-background-color=red]), .dx-doc [data-swatch=red] { --e-tint: var(--e-red); }
+
+/* Code: a head with the language, then the text. */
+.dx-doc .dx-block > pre, .dx-doc .dx-doc-code { position: relative; margin: 8px 0; padding: 0; border: 1px solid var(--e-border); border-radius: 10px; background: var(--e-side); color: var(--e-text); font: 13px/20px var(--e-mono); tab-size: 4; overflow: hidden; }
+.dx-doc .dx-block > pre { padding-top: 34px; }
+.dx-doc .dx-block > pre::before { content: ''; position: absolute; inset: 0 0 auto; height: 33px; border-bottom: 1px solid var(--e-border); pointer-events: none; }
+.dx-doc :is(.dx-block > pre, .dx-doc-code pre) > code { display: block; box-sizing: border-box; min-height: 20px; padding: 10px 14px 12px; overflow-x: auto; border-radius: 0; background: none; font: inherit; }
+.dx-doc .dx-doc-code pre { margin: 0; padding: 0; border: 0; background: none; font: inherit; }
+.dx-doc .dx-doc-code-head { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: 34px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--e-border); color: var(--e-muted); font: 12px/1 var(--dx-font, system-ui, sans-serif); }
+
+/* Table */
+.dx-doc .dx-table-wrapper { margin: 8px 0; border: 1px solid var(--e-border); border-radius: 10px; background: linear-gradient(to right, var(--e-raised) 30%, transparent) left / 32px 100% no-repeat local, linear-gradient(to left, var(--e-raised) 30%, transparent) right / 32px 100% no-repeat local, linear-gradient(to right, var(--e-border), transparent) left / 10px 100% no-repeat scroll, linear-gradient(to left, var(--e-border), transparent) right / 10px 100% no-repeat scroll, var(--e-raised); }
+.dx-doc .dx-table-wrapper table { width: 100%; margin: 0; border: 0; border-collapse: separate; border-spacing: 0; table-layout: auto; overflow: visible; font-size: 14px; line-height: 21px; }
+/* With widths set by hand it is as wide as they are together; a percentage would count as endless. */
+.dx-doc .dx-table-wrapper table:has(> colgroup > col) { table-layout: fixed; width: 1px; min-width: 100%; }
+.dx-doc .dx-table-wrapper :is(td, th) { position: relative; padding: 8px 12px; border: 0; border-right: 1px solid var(--e-border); border-bottom: 1px solid var(--e-border); vertical-align: top; text-align: start; }
+.dx-doc .dx-table-wrapper :is(td, th):last-child { border-right: 0; }
+.dx-doc .dx-table-wrapper tr:last-child > :is(td, th) { border-bottom: 0; }
+.dx-doc .dx-table-wrapper th { background: var(--e-side); color: var(--e-muted); font-weight: 550; }
+
+/* Images */
+.dx-doc .dx-doc-image { position: relative; max-width: 100%; margin: 8px 0; }
+.dx-doc .dx-doc-image[data-alignment=center] { margin-inline: auto; }
+.dx-doc .dx-doc-image:is([data-alignment=end], [data-alignment=right]) { margin-inline: auto 0; }
+.dx-doc .dx-doc-image img { display: block; width: 100%; max-height: 720px; object-fit: contain; border-radius: 10px; cursor: zoom-in; }
+.dx-doc .dx-doc-image img[hidden] { display: none; }
+.dx-doc .dx-doc-image:not([data-sized]) { width: fit-content; min-width: min(100%, 240px); }
+.dx-doc .dx-doc-image:not([data-sized]):has(img[hidden]) { width: calc(100% - var(--e-before, 0px) - var(--e-after, 0px)); }
+.dx-doc .dx-doc-image:not([data-sized]) img { width: auto; min-width: 24px; min-height: 24px; max-width: 100%; margin-inline: auto; }
+.dx-doc .dx-doc-image-caption { position: relative; box-sizing: border-box; min-height: 24px; padding: 6px 0 2px; color: var(--e-muted); font-size: 13px; line-height: 19px; text-align: center; }
+
+/* Columns and tabs */
+.dx-doc .dx-block[data-part][hidden] { display: none; }
+.dx-doc :is(.dx-block[data-container], .dx-block[data-part]) > .dx-block-group { margin-left: 0; }
+/* `COLUMNS_FROM` in dom/hit.rs has the same number. */
+.dx-doc .dx-block[data-container=columns] { container: dx-columns / inline-size; }
+.dx-doc .dx-block[data-container=columns] > .dx-block-group { display: flex; align-items: flex-start; gap: 24px; }
+.dx-doc .dx-block[data-part=column] { flex: var(--dx-column-share, 1) 1 0; min-width: 0; margin: 0; }
+@container dx-columns (width < 560px) {
+  .dx-doc .dx-block[data-container=columns] > .dx-block-group { flex-direction: column; align-items: stretch; gap: 0; }
+  .dx-doc .dx-block[data-part=column] { flex: none; }
+}
+.dx-doc .dx-tab-bar { display: flex; align-items: stretch; gap: 2px; margin: 4px 0 8px; border-bottom: 1px solid var(--e-border); user-select: none; -webkit-user-select: none; }
+.dx-doc .dx-tab-bar__list { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.dx-doc .dx-tab-bar button { flex: none; min-height: 34px; padding: 4px 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: none; box-shadow: none; color: var(--e-muted); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.dx-doc .dx-tab-bar button:hover { color: var(--e-text); background: var(--e-fill); }
+.dx-doc .dx-tab-bar button[aria-selected=true] { border-bottom-color: var(--e-accent); color: var(--e-text); }
+.dx-doc .dx-tab-bar button:focus-visible { outline: 2px solid var(--e-accent); outline-offset: -2px; }
+
+/* A block that a link leads to. */
+.dx-doc .dx-block[data-highlight] { animation: dx-block-highlight 1.6s ease-out; background: none; }
+@keyframes dx-block-highlight { from { background: var(--e-accent-soft); } to { background: transparent; } }
+
+@media (pointer: coarse) {
+  .dx-doc .dx-block-native-control::before { inset: -8px -8px -8px -14px; }
+}
+@media (max-width: 640px) {
+  .dx-doc { --e-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dx-doc .dx-block[data-highlight] { animation: none; }
+  .dx-doc .dx-block-native-control button::before { transition: none; }
+}

@@ -43,6 +43,15 @@ pub fn container(node: &Node, root: &Element) -> Option<(Element, InlineContaine
     }
     None
 }
+/// The first text of the document, where the browser puts the caret by itself.
+pub(crate) fn first_container(root: &Element) -> Option<InlineContainerRef> {
+    let first = root
+        .query_selector("[data-inline-container]")
+        .ok()
+        .flatten()?;
+    let (_, found) = container(first.as_ref(), root)?;
+    owns_node(root, first.as_ref()).then_some(found)
+}
 fn atom(n: &Node) -> bool {
     n.dyn_ref::<Element>()
         .is_some_and(|e| e.has_attribute("data-inline-atom"))

@@ -81,7 +81,8 @@ pub enum Fidelity {
     ConvertedWithWarning,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// What a format wants to know about its input when the document is written again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FormatSourceState {
     pub format: FormatId,
     pub state: Value,
@@ -122,6 +123,8 @@ impl Default for DecodeOptions {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct EncodeOptions {
     pub validation_limits: ValidationLimits,
+    /// From [`DecodedDocument::source_state`]. A format can keep the text of what did not change.
+    pub source_state: Option<FormatSourceState>,
 }
 
 #[derive(Debug, thiserror::Error)]

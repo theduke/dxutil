@@ -1,0 +1,67 @@
+@layer dx.components {
+  .dxc-drop-box { display: grid; gap: 6px; min-width: 0; }
+  .dxc-drop {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 116px;
+    padding: 18px;
+    border: 1.5px dashed var(--dx-border-control);
+    border-radius: 10px;
+    color: var(--dx-text);
+    font: 450 var(--dx-type-ui) var(--dx-font);
+    text-align: center;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition: background-color var(--dx-fast), border-color var(--dx-fast);
+
+    & > .dxc-icon { width: 20px; height: 20px; margin-bottom: 4px; color: var(--dx-text-muted); }
+    &[data-slim] {
+      flex-direction: row;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+      gap: 2px 8px;
+      min-height: 40px;
+      padding: 8px 12px;
+      text-align: start;
+      & > .dxc-icon { width: 16px; height: 16px; margin: 0; }
+    }
+    @media (hover: hover) { &:hover:not([data-disabled]) { background: var(--dx-fill); } }
+    &[data-over] { border-color: var(--dx-accent); background: var(--dx-accent-soft); }
+    &:has(.dxc-files:focus-visible) { outline: 2px solid var(--dx-accent); outline-offset: 2px; }
+    &[data-disabled] { cursor: not-allowed; opacity: .5; }
+    @media (pointer: coarse) { &[data-slim] { min-height: var(--dx-touch); } }
+  }
+  .dxc-drop-label { font-weight: 570; }
+  .dxc-drop-hint { color: var(--dx-text-muted); font: 450 var(--dx-type-caption) var(--dx-font); }
+  .dxc-drop-refused {
+    display: flex;
+    gap: 5px;
+    color: var(--dx-bad-text);
+    font: 450 var(--dx-type-caption) var(--dx-font);
+    overflow-wrap: anywhere;
+    &:empty { display: none; }
+    & > .dxc-icon { width: 14px; height: 14px; margin-top: 1.5px; }
+  }
+  .dxc-drop-area { position: relative; min-width: 0; min-height: 0; }
+  .dxc-drop-cover {
+    position: absolute;
+    z-index: 5;
+    inset: 0;
+    display: grid;
+    padding: 8px;
+    background: color-mix(in oklab, var(--dx-surface) 82%, transparent);
+    /* The children would each tell that the drag has left. */
+    & > * { pointer-events: none; }
+  }
+
+  /* Not `display: none`, so that it can have the focus. */
+  .dxc-files { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; font-size: 0; }
+  .dxc-files::file-selector-button { cursor: inherit; }
+  .dxc-button[data-files]:has(.dxc-files:focus-visible) { outline: 2px solid var(--dx-accent); outline-offset: 2px; }
+}

@@ -35,16 +35,7 @@ pub(super) fn BlockControls(
     let Some(line) = ui.geometry.block_line.or(ui.geometry.block) else {
         return rsx! {};
     };
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.
-    };
-    let sy = if ui.geometry.scale_y > 0.0 {
-        ui.geometry.scale_y
-    } else {
-        1.
-    };
+    let (sx, sy) = ui.geometry.scale();
     // The controls size themselves: their right edge sits a small gap before
     // the text and they centre on its first line, whatever their hit target.
     let placement = format!(
@@ -58,15 +49,17 @@ pub(super) fn BlockControls(
     let add_handle = handle.clone();
     let menu_uid = uid.clone();
     let menu_handle = handle.clone();
+    // A block among several that are selected keeps them all.
+    let selected = ui.selection.blocks.contains(&uid);
     rsx! {div{class:"dxeditor-gutter dxeditor-engine__block-controls",style:"{placement}",
-        button{r#type:"button",class:"dxeditor-engine__button",title:"Insert block (Alt: above)",aria_label:"Insert block",onmousedown:move|e|e.prevent_default(),onclick:move|event|{
+        button{r#type:"button",class:"dxeditor-engine__button",title:"Add a block below (Alt+click: above)",aria_label:"Insert block",onmousedown:move|e|e.prevent_default(),onclick:move|event|{
             let block=crate::engine::model::paragraph();let new_uid=block.id.as_ref().unwrap().0.clone();
             add_handle.run(Command::InsertBlocks{at:crate::InsertAt::AfterBlock{uid:add_uid.clone()},nodes:vec![block]});
             if event.modifiers().alt(){add_handle.run(Command::MoveBlocks{uids:vec![new_uid.clone()],target:add_uid.clone(),placement:crate::engine::commands::BlockPlacement::Before});}
             add_handle.run(Command::SetSelection(EditorSelection::caret(InlineContainerRef::Block(new_uid),0)));add_handle.run(Command::Focus);add_handle.run(Command::OpenMenu("insert".into()));
             },icons::Icon{name:"plus"}}
             // Cancelling mousedown here prevents native dragging in browsers.
-            button{r#type:"button",class:"dxeditor-engine__button dxeditor-block-grip",title:"Drag to move · Click for actions",aria_label:"Block actions","aria-description":"Drag to reorder. Click for block actions, including Move up and Move down.",aria_haspopup:"menu",draggable:true,"data-dxeditor-drag":"{uid}","data-uid":"{uid}",onclick:move |_|{menu_handle.run(Command::OpenMenu("block".into()));menu_handle.run(Command::SelectNode(menu_uid.clone()));},
+            button{r#type:"button",class:"dxeditor-engine__button dxeditor-block-grip",title:"Drag to move, click for actions",aria_label:"Block actions","aria-description":"Drag to reorder. Click for block actions, including Move up and Move down.",aria_haspopup:"menu",draggable:true,"data-dxeditor-drag":"{uid}","data-uid":"{uid}",onclick:move |_|{menu_handle.run(Command::OpenMenu("block".into()));if !selected{menu_handle.run(Command::SelectNode(menu_uid.clone()));}},
                 svg{width:"10",height:"16",view_box:"0 0 12 18",fill:"currentColor","aria-hidden":"true","focusable":"false",
                     for (x,y) in [(3,4),(9,4),(3,9),(9,9),(3,14),(9,14)]{circle{cx:"{x}",cy:"{y}",r:"1.35"}}
                 }
@@ -82,11 +75,7 @@ pub(super) fn BlockMenu(
     let Some(uid) = ui.selection.uid.clone() else {
         return rsx! {};
     };
-    let sx = if ui.geometry.scale_x > 0.0 {
-        ui.geometry.scale_x
-    } else {
-        1.0
-    };
+    let (sx, _) = ui.geometry.scale();
     let anchor = ui
         .geometry
         .block_line
@@ -99,11 +88,12 @@ pub(super) fn BlockMenu(
         &ui,
         anchor,
         Size {
-            width: 284.,
+            width: 264.,
             height: 300.,
         },
         Side::Bottom,
     );
+    let many = ui.selection.blocks.len();
     let keys = handle.clone();
     let kind = ui.selection.kind.as_deref();
     let textual = kind.is_some_and(crate::engine::model::is_text_kind);
@@ -121,13 +111,24 @@ pub(super) fn BlockMenu(
     };
     rsx! {
         div {
-            class: "dxeditor-engine__surface dxeditor-engine__block-menu",
+            class: "dxeditor-engine__surface dxeditor-engine__block-menu dxeditor-sheet",
             role: "menu",
             aria_label: "Block actions",
             style: "{placement}",
-            onmounted: mount_menu,
+            popover: "manual",
+            onmounted: {
+                let uid = uid.clone();
+                move |event: MountedEvent| {
+                    raise(&event);
+                    keep_in_view(&event, Some(&uid));
+                    mount_menu(event);
+                }
+            },
             onfocusin: roving_focus,
             onkeydown: move |event| menu_keys(event, keys.clone()),
+            if many > 1 {
+                div { class: "dxeditor-menu__head", role: "presentation", "{many} blocks" }
+            }
             if textual || !ui.wraps.is_empty() {
                 MenuGroup { label: "Turn into", icon: "turn_into", name: "dxeditor-block-menu",
                     for option in options {
@@ -169,15 +170,20 @@ pub(super) fn BlockMenu(
                 MenuSeparator {}
             }
             MenuRow { label: "Duplicate", icon: "duplicate", onclick: run(Command::Duplicate) }
-            MenuRow { label: "Copy link to block", icon: "link", onclick: run(Command::Request(EngineEvent::CopyBlockLink { uid: uid.clone() })) }
-            MenuRow { label: "Move to…", icon: "move_to", onclick: {
-                let handle = handle.clone();
-                let uid = uid.clone();
-                move |_| handle.run(Command::Request(EngineEvent::MoveToRequest { uids: vec![uid.clone()] }))
-            } }
+            // Only a document has an address, and blocks that others can take.
+            if ui.profile == crate::engine::Profile::BlockDocument {
+                if many <= 1 {
+                    MenuRow { label: "Copy link to block", icon: "link", onclick: run(Command::Request(EngineEvent::CopyBlockLink { uid: uid.clone() })) }
+                }
+                MenuRow { label: "Move to document…", icon: "move_to", onclick: {
+                    let handle = handle.clone();
+                    let uids = if many > 1 { ui.selection.blocks.clone() } else { vec![uid.clone()] };
+                    move |_| handle.run(Command::Request(EngineEvent::MoveToRequest { uids: uids.clone() }))
+                } }
+            }
             MenuRow { label: "Move up", icon: "arrow_up", shortcut: "Control+Shift+ArrowUp", onclick: run(Command::MoveUp) }
             MenuRow { label: "Move down", icon: "arrow_down", shortcut: "Control+Shift+ArrowDown", onclick: run(Command::MoveDown) }
-            if kind == Some("todo") {
+            if kind == Some("todo") && ui.creates_entities && catalog.component_specs().spec_by_id("entity_embed").is_some() {
                 MenuRow { label: "Convert to task", icon: "todo", onclick: {
                     let handle = handle.clone();
                     let state = ui.clone();

@@ -118,7 +118,9 @@ impl Fixture {
             .0
             .clone()
     }
+    /// As somebody does who writes: the text has the focus.
     fn set_caret(&self, container: InlineContainerRef, offset: usize) {
+        DomHost::run(&self.host, Command::Focus);
         DomHost::run(
             &self.host,
             Command::SetSelection(EditorSelection::caret(container, offset)),
@@ -319,6 +321,7 @@ fn selection_write_read_and_echo_do_not_emit_changes() {
         anchor: TextPoint::new(container.clone(), 2),
         head: TextPoint::new(container, 7),
     });
+    DomHost::run(&fixture.host, Command::Focus);
     DomHost::run(&fixture.host, Command::SetSelection(selection.clone()));
     assert_eq!(selection_sync::read(&fixture.root()), Some(selection));
     fixture
@@ -1271,6 +1274,23 @@ fn parking_outer_island_keeps_nested_editor_islands_adopted_inside_it() {
 }
 
 #[wasm_bindgen_test]
+fn a_text_takes_the_focus_only_when_it_is_asked_to() {
+    let fixture = Fixture::new(vec![paragraph("A page that opens")]);
+    let document = fixture.wrapper.owner_document().unwrap();
+    let nobody = document.body().map(Into::into);
+    let output = fixture.engine().borrow_mut().replace_document(
+        model::document(vec![paragraph("What was loaded")]),
+        dxeditor::HistoryPolicy::Reset,
+    );
+    DomHost::publish(&fixture.host, output);
+    let caret = EditorSelection::caret(InlineContainerRef::Block(fixture.first_uid()), 4);
+    DomHost::run(&fixture.host, Command::SetSelection(caret));
+    assert_eq!(document.active_element(), nobody);
+    DomHost::run(&fixture.host, Command::Focus);
+    assert_eq!(document.active_element(), Some(fixture.root()));
+}
+
+#[wasm_bindgen_test]
 fn focus_reconciles_after_listener_skips_a_borrowed_engine() {
     let fixture = Fixture::new(vec![paragraph("focus")]);
     let engine = fixture.engine();
@@ -1546,6 +1566,49 @@ fn contextual_toolbar_focus_stays_owned_until_leaving_editor() {
             .entity_preview
             .is_some()
     );
+    // The menu that asks for a dialog or for suggestions (the picker, without one of the host) is
+    // gone afterwards. So the text has the focus.
+    let request = |event| DomHost::run(&fixture.host, Command::Request(event));
+    let uids = vec!["p".to_owned()];
+    for event in [
+        dxeditor::EngineEvent::EntityPickerRequest {
+            request_id: 1,
+            mode: "link".into(),
+        },
+        dxeditor::EngineEvent::EntityCreateRequest {
+            request_id: 2,
+            query: String::new(),
+            trigger: "selection".into(),
+            uids: uids.clone(),
+            checked: None,
+        },
+        dxeditor::EngineEvent::MoveToRequest { uids },
+    ] {
+        button.focus().unwrap();
+        request(event);
+        assert_eq!(document.active_element(), Some(fixture.root()));
+    }
+    // The list of suggestions has a field of its own. What is typed there stays there: the next
+    // letter in the text would take the place of the marked words.
+    request(dxeditor::EngineEvent::EntityPickerRequest {
+        request_id: 3,
+        mode: "link".into(),
+    });
+    let search = document
+        .create_element("input")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    overlay.append_child(&search).unwrap();
+    search.focus().unwrap();
+    for query in ["a", "ab"] {
+        DomHost::run(&fixture.host, Command::SetSuggestionQuery(query.into()));
+        assert_eq!(document.active_element(), Some(search.clone().into()));
+    }
+    // Everything else stays in the menu.
+    button.focus().unwrap();
+    request(dxeditor::EngineEvent::CopyBlockLink { uid: "p".into() });
+    assert_eq!(document.active_element(), Some(button.clone().into()));
     let outside = document
         .create_element("input")
         .unwrap()
@@ -1564,7 +1627,26 @@ fn contextual_toolbar_focus_stays_owned_until_leaving_editor() {
             .is_none()
     );
     assert_eq!(document.active_element().as_ref(), Some(outside.as_ref()));
+
+    // The focus comes back without a click, as from a dialog: writing goes on where it was.
+    let caret = EditorSelection::caret(InlineContainerRef::Block(fixture.first_uid()), 8);
+    DomHost::run(&fixture.host, Command::SetSelection(caret.clone()));
+    document
+        .get_selection()
+        .unwrap()
+        .unwrap()
+        .collapse_with_offset(Some(&outside), 0)
+        .unwrap();
+    fixture
+        .root()
+        .dyn_ref::<web_sys::HtmlElement>()
+        .unwrap()
+        .focus()
+        .unwrap();
     outside.remove();
+    assert_eq!(selection_sync::read(&fixture.root()), Some(caret));
+    input(&fixture.root(), "insertText", Some("!"), true);
+    assert_eq!(fixture.text(), "Selected! text");
 }
 
 #[wasm_bindgen_test]
@@ -1574,6 +1656,8 @@ fn editor_inside_an_outer_island_owns_its_own_focus() {
     let document = fixture.wrapper.owner_document().unwrap();
     let island = document.create_element("div").unwrap();
     island.set_class_name("dxeditor-island");
+    // As the renderer draws it. Else the browser gives the focus of a selection to the outer text.
+    island.set_attribute("contenteditable", "false").unwrap();
     outer.root().append_child(&island).unwrap();
     island.append_child(&fixture.wrapper).unwrap();
     fixture
@@ -1620,4 +1704,267 @@ fn composer_clear_restores_empty_placeholder_state_and_undo() {
     assert_eq!(fixture.change_count(), 1);
     DomHost::run(&fixture.host, Command::Undo);
     assert_eq!(fixture.text(), "clear me\nsecond line");
+}
+
+#[wasm_bindgen_test]
+fn a_text_that_is_only_read_gives_wide_blocks_the_free_room() {
+    use dioxus::prelude::*;
+    let row = |cell: &str| format!("| {} |\n", vec![cell; 9].join(" | "));
+    let wide = format!(
+        "{}{}{}",
+        row("A heading that is long enough"),
+        row("---"),
+        row("a cell with quite a few words")
+    );
+    let small = "| h |\n| --- |\n| x |\n";
+    let value = format!("{}\n\n{wide}\n{small}", "words ".repeat(300));
+    #[component]
+    fn Reader(value: String) -> Element {
+        rsx! { dxeditor::MarkdownEditor { value, readonly: true, on_change: |_| {} } }
+    }
+    let mut reader = VirtualDom::new_with_props(Reader, ReaderProps { value });
+    reader.rebuild_in_place();
+    let html = dioxus_ssr::render(&reader);
+    let document = web_sys::window().unwrap().document().unwrap();
+    let page = document.create_element("div").unwrap();
+    page.set_inner_html(&html);
+    document.body().unwrap().append_child(&page).unwrap();
+    let edges = |selector: &str| -> Vec<(i32, i32)> {
+        let found = page.query_selector_all(selector).unwrap();
+        (0..found.length())
+            .map(|at| {
+                let element: web_sys::Element = found.item(at).unwrap().dyn_into().unwrap();
+                let place = element.get_bounding_client_rect();
+                (place.left().round() as i32, place.right().round() as i32)
+            })
+            .collect()
+    };
+    for (before, after) in [(0, 0), (0, 300), (150, 150)] {
+        let style = format!(
+            "width: 600px; margin-left: 200px; --dx-before: {before}px; --dx-after: {after}px"
+        );
+        page.set_attribute("style", &style).unwrap();
+        let root = page
+            .query_selector(".dxeditor__document")
+            .unwrap()
+            .unwrap()
+            .get_bounding_client_rect();
+        let padding = 28;
+        let text = edges("p")[0];
+        assert_eq!(text.0, root.left().round() as i32 + padding);
+        let tables = edges(".dx-table-wrapper");
+        let all = (text.0 - before, text.1 + after);
+        assert_eq!(tables, [all, text], "{before} {after}");
+    }
+    page.remove();
+}
+
+#[wasm_bindgen_test]
+async fn an_open_menu_takes_its_turn_in_the_order_of_the_host() {
+    use dioxus::prelude::*;
+    use dxeditor::{
+        DismissLayer,
+        ui::{EditorSurfaces, EngineHandle},
+    };
+    thread_local! {
+        static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+        static LAYER: RefCell<Option<(ReadSignal<bool>, Callback<()>)>> = const { RefCell::new(None) };
+    }
+    fn use_layer(open: ReadSignal<bool>, dismiss: Callback<()>) {
+        LAYER.set(Some((open, dismiss)));
+    }
+    fn app() -> Element {
+        use_context_provider(|| DismissLayer(use_layer));
+        let host = use_hook(|| HOST.take().unwrap());
+        let state = use_signal(|| host.borrow().engine.borrow().ui_state());
+        // As in an editor, each command writes the state before it returns.
+        let handle = use_hook(|| {
+            EngineHandle::new(Rc::new(move |command| {
+                DomHost::run(&host, command);
+                let now = host.borrow().engine.borrow().ui_state();
+                state.clone().set(now);
+            }))
+        });
+        rsx! { EditorSurfaces { state, handle, catalog: EditorCatalog::block_document() } }
+    }
+    for (menu, open) in [
+        ("link", true),
+        ("block", true),
+        ("insert", true),
+        ("", false),
+    ] {
+        let fixture = Fixture::new(vec![paragraph("text")]);
+        fixture.set_caret(InlineContainerRef::Block(fixture.first_uid()), 2);
+        if !menu.is_empty() {
+            DomHost::run(&fixture.host, Command::OpenMenu(menu.into()));
+        }
+        HOST.set(Some(fixture.host.clone()));
+        let mut dom = VirtualDom::new(app);
+        dom.rebuild_in_place();
+        let (is_open, dismiss) = LAYER.take().unwrap();
+        dom.in_runtime(|| {
+            assert_eq!(is_open(), open, "{menu}");
+            dismiss.call(());
+            assert!(!is_open(), "{menu}");
+        });
+    }
+}
+
+/// An editor as an application shows it, in a box of its own.
+struct Mounted {
+    around: Element,
+    handle: dxeditor::ComponentEditorHandle,
+}
+impl Mounted {
+    async fn new(style: &str, catalog: EditorCatalog) -> Self {
+        use dioxus::prelude::*;
+        thread_local! {
+            static CATALOG: RefCell<Option<EditorCatalog>> = const { RefCell::new(None) };
+            static READY: RefCell<Option<dxeditor::ComponentEditorHandle>> = const { RefCell::new(None) };
+        }
+        fn app() -> Element {
+            let catalog = use_hook(|| CATALOG.take().unwrap());
+            let document = use_hook(|| model::document(vec![paragraph("text")]));
+            rsx! {
+                dxeditor::ComponentEditor {
+                    document,
+                    catalog,
+                    aria_label: "Text",
+                    on_change: move |_| {},
+                    on_ready: move |handle| READY.set(Some(handle)),
+                }
+            }
+        }
+        let page = web_sys::window().unwrap().document().unwrap();
+        let around = page.create_element("div").unwrap();
+        around.set_attribute("style", style).unwrap();
+        page.body().unwrap().append_child(&around).unwrap();
+        CATALOG.set(Some(catalog));
+        dioxus::web::launch::launch_virtual_dom(
+            VirtualDom::new(app),
+            dioxus::web::Config::new().rootelement(around.clone()),
+        );
+        let handle = until("the editor is ready", || READY.take()).await;
+        Self { around, handle }
+    }
+    /// Where the open menu lies, once it stays there.
+    async fn menu(&self) -> (Element, web_sys::DomRect) {
+        let menu = until("a menu is open", || {
+            self.around.query_selector(":popover-open").unwrap()
+        })
+        .await;
+        // It is measured in the frame after it opened.
+        for _ in 0..6 {
+            tick().await;
+        }
+        let place = menu.get_bounding_client_rect();
+        (menu, place)
+    }
+}
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        self.around.remove();
+    }
+}
+async fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    for _ in 0..200 {
+        if let Some(found) = found() {
+            return found;
+        }
+        tick().await;
+    }
+    panic!("waited in vain until {what}");
+}
+
+#[wasm_bindgen_test]
+async fn a_menu_floats_over_every_box_around_the_editor_and_stays_in_the_window() {
+    let window = web_sys::window().unwrap();
+    let page = window.document().unwrap();
+    let size = |side: Result<JsValue, JsValue>| side.unwrap().as_f64().unwrap();
+    let (width, height) = (size(window.inner_width()), size(window.inner_height()));
+    for (around, style, catalog, opens, least) in [
+        (
+            "a low box that scrolls",
+            "position:absolute;left:20px;top:40px;width:300px;height:60px;overflow:auto",
+            EditorCatalog::markdown_notes(),
+            "/",
+            160.,
+        ),
+        (
+            "the box of a link in a low box",
+            "position:absolute;left:20px;top:40px;width:300px;height:30px;overflow:hidden",
+            EditorCatalog::markdown_notes(),
+            "Ctrl+K",
+            30.,
+        ),
+        (
+            "a dialog at the foot of the window",
+            "position:fixed;left:20px;bottom:0;width:300px;height:90px;overflow:hidden;transform:translateY(0)",
+            EditorCatalog::block_document(),
+            "/",
+            160.,
+        ),
+        (
+            "a map at half the scale",
+            "position:absolute;left:20px;top:40px;width:300px;height:60px;overflow:hidden;transform:scale(.5)",
+            EditorCatalog::graph_node(),
+            "/",
+            160.,
+        ),
+    ] {
+        let editor = Mounted::new(style, catalog).await;
+        editor.handle.focus();
+        if opens == "/" {
+            editor.handle.insert_text(opens.into());
+        } else {
+            let text = editor.around.query_selector("[contenteditable=true]");
+            key(&text.unwrap().unwrap(), "k", true, false);
+        }
+        let (menu, place) = editor.menu().await;
+        assert!(place.height() >= least, "{around}: {}", place.height());
+        assert!(
+            place.left() >= 0.
+                && place.top() >= 0.
+                && place.right() <= width
+                && place.bottom() <= height,
+            "{around}: {} {} {} {}",
+            place.left(),
+            place.top(),
+            place.right(),
+            place.bottom()
+        );
+        let line = editor.around.query_selector(".dx-block").unwrap().unwrap();
+        let line = line.get_bounding_client_rect();
+        assert!(
+            place.bottom() <= line.top() || place.top() >= line.bottom(),
+            "{around}: over what one writes"
+        );
+        for y in [place.top() + 12., place.bottom() - 12.] {
+            let x = place.left() + place.width() / 2.;
+            let seen = page.element_from_point(x as f32, y as f32);
+            assert!(
+                seen.is_some_and(|seen| menu.contains(Some(&seen))),
+                "{around}: covered at {y}"
+            );
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_menu_goes_with_an_idea_that_the_map_moves() {
+    let style = |moved: i32| {
+        format!(
+            "position:absolute;left:20px;top:40px;width:300px;height:60px;transform:translate({moved}px, {moved}px)"
+        )
+    };
+    let editor = Mounted::new(&style(0), EditorCatalog::graph_node()).await;
+    editor.handle.focus();
+    editor.handle.insert_text("/".into());
+    let (_, before) = editor.menu().await;
+    editor.around.set_attribute("style", &style(30)).unwrap();
+    let (_, after) = editor.menu().await;
+    assert_eq!(
+        (after.left() - before.left(), after.top() - before.top()),
+        (30., 30.)
+    );
 }

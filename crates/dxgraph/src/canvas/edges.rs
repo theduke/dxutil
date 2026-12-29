@@ -63,6 +63,7 @@ pub(crate) fn EdgeView(
                 }
             }
             path {
+                class: "dxgraph-edge-line",
                 d: geometry.path_d.clone(),
                 fill: "none",
                 marker_start: from,

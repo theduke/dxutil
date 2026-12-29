@@ -225,11 +225,19 @@ pub(super) fn TableMenu(ui: EditorUiState, handle: EngineHandle) -> Element {
     let keys = handle.clone();
     rsx! {
         div {
-            class: "dxeditor-engine__surface dxeditor-engine__table-menu",
+            class: "dxeditor-engine__surface dxeditor-engine__table-menu dxeditor-sheet",
             role: "menu",
             aria_label: if row { "Row actions" } else { "Column actions" },
             style: "{placement}",
-            onmounted: mount_menu,
+            popover: "manual",
+            onmounted: {
+                let uid = table.uid.clone();
+                move |event: MountedEvent| {
+                    raise(&event);
+                    keep_in_view(&event, Some(&uid));
+                    mount_menu(event);
+                }
+            },
             onfocusin: roving_focus,
             onkeydown: move |event| menu_keys(event, keys.clone()),
             MenuRow {

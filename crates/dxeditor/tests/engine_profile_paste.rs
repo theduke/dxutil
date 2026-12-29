@@ -3,10 +3,11 @@ use dxeditor::engine::{
     Profile, TextPoint, TextRange,
     clipboard::{ClipboardSlice, PasteContent},
     html::HtmlNode,
-    model,
+    markdown_blocks, model,
 };
 use dxeditor::{
-    ComponentMark, ComponentNode, EditorCatalog, UnknownComponentPolicy, ValidationLimits,
+    ComponentCatalog, ComponentMark, ComponentNode, DecodeOptions, DocumentFormat, EditorCatalog,
+    EditorPayload, MarkdownDocumentFormat, UnknownComponentPolicy, ValidationLimits,
     validate_component_document,
 };
 use serde_json::json;
@@ -255,4 +256,178 @@ fn notes_html_strips_unrepresentable_marks_and_table_attributes() {
         );
     }
     assert!(serialized.contains("bold"));
+}
+
+#[test]
+fn one_undo_after_pasted_markdown_gives_its_text() {
+    let source = "Intro \\* line\n\n- one\n- two";
+    let opened = "alpha one\n\nbeta two\n\n- gamma three\n- delta four\n\n\
+                  | cell | other |\n|---|---|\n| x | y |\n\n```\ncode five\n```\n\nomega six";
+    let pasted = [
+        "paragraph Intro * line",
+        "bulleted_list_item one",
+        "bulleted_list_item two",
+    ];
+    let shown = |engine: &EditorEngine| {
+        let blocks = model::children(engine.document(), None).unwrap();
+        let own = blocks.iter().map(|block| &block.content[0]);
+        own.map(|own| {
+            let text = match own.kind.0.as_str() {
+                "table" => {
+                    let cells = own.content.iter().flat_map(|row| &row.content);
+                    let texts = cells.map(|cell| dxeditor::engine::text::plain(&cell.content));
+                    texts.collect::<Vec<_>>().join("|")
+                }
+                _ => dxeditor::engine::text::plain(&own.content),
+            };
+            format!("{} {text}", own.kind.0)
+        })
+        .collect::<Vec<_>>()
+    };
+    // Text from one block and offset to another, or blocks as a whole. In the table, block
+    // 4, it is the number of a cell, and the place is after its second letter.
+    type Place = (usize, usize);
+    enum Selected {
+        Text(Place, Place),
+        Blocks(usize, usize),
+    }
+    use Selected::{Blocks, Text};
+    // What is selected, how many blocks stay before it, what is left of the selected ones
+    // before and after the pasted blocks, and where the blocks after them start.
+    let cases = [
+        ("caret", Text((0, 9), (0, 9)), 1, "", "", 1),
+        (
+            "part of a block",
+            Text((0, 0), (0, 5)),
+            0,
+            "paragraph  one",
+            "",
+            1,
+        ),
+        ("text of a block", Text((1, 0), (1, 8)), 1, "", "", 2),
+        ("two paragraphs", Text((0, 0), (1, 8)), 0, "", "", 2),
+        ("backwards", Text((1, 8), (0, 0)), 0, "", "", 2),
+        (
+            "parts of two",
+            Text((0, 5), (1, 4)),
+            0,
+            "paragraph alpha two",
+            "",
+            2,
+        ),
+        ("into a list", Text((1, 0), (3, 10)), 1, "", "", 4),
+        ("list", Text((2, 0), (3, 10)), 2, "", "", 4),
+        (
+            "into code",
+            Text((3, 0), (5, 4)),
+            3,
+            "bulleted_list_item  five",
+            "",
+            6,
+        ),
+        (
+            "out of code",
+            Text((5, 4), (6, 9)),
+            5,
+            "code_block code",
+            "",
+            7,
+        ),
+        ("over a table", Text((3, 0), (6, 9)), 3, "", "", 7),
+        ("all text", Text((0, 0), (6, 9)), 0, "", "", 7),
+        ("a block", Blocks(1, 1), 1, "", "", 2),
+        ("first blocks", Blocks(0, 1), 0, "", "", 2),
+        ("blocks backwards", Blocks(3, 1), 1, "", "", 4),
+        ("a table as a block", Blocks(4, 4), 4, "", "", 5),
+        ("a code block", Blocks(5, 5), 5, "", "", 6),
+        ("all blocks", Blocks(0, 6), 0, "", "", 7),
+        (
+            "into a table",
+            Text((1, 0), (4, 1)),
+            1,
+            "",
+            "table |her|x|y",
+            5,
+        ),
+        (
+            "out of a table",
+            Text((4, 1), (5, 4)),
+            4,
+            "table cell|ot||",
+            "code_block  five",
+            6,
+        ),
+        (
+            "a table to the end",
+            Text((4, 1), (6, 9)),
+            4,
+            "table cell|ot||",
+            "",
+            7,
+        ),
+    ];
+    for (name, selected, start, left, right, end) in cases {
+        let decoded = MarkdownDocumentFormat::new()
+            .decode(
+                &EditorPayload::new("markdown", json!(opened)),
+                &ComponentCatalog::standard().unwrap(),
+                DecodeOptions::default(),
+            )
+            .unwrap();
+        let catalog = EditorCatalog::markdown_notes();
+        let mut engine = EditorEngine::new(
+            markdown_blocks::to_blocks(&decoded.document),
+            &catalog,
+            Profile::MarkdownNotes,
+            EngineOptions::default(),
+        )
+        .unwrap();
+        let before = engine.document().clone();
+        let opened = shown(&engine);
+        let uids = model::block_order(&before);
+        let selection = match selected {
+            Text(anchor, head) => {
+                let [anchor, head] = [anchor, head].map(|(block, offset)| {
+                    let own = model::content(&before, &uids[block]).unwrap();
+                    if own.kind.0 != "table" {
+                        let block = InlineContainerRef::Block(uids[block].clone());
+                        return TextPoint::new(block, offset);
+                    }
+                    let row = own.content[offset / 2].id.as_ref().unwrap().0.clone();
+                    TextPoint::new(
+                        InlineContainerRef::Cell {
+                            row,
+                            col: offset % 2,
+                        },
+                        2,
+                    )
+                });
+                EditorSelection::Text(TextRange { anchor, head })
+            }
+            Blocks(anchor, head) => EditorSelection::Blocks {
+                anchor: uids[anchor].clone(),
+                head: uids[head].clone(),
+            },
+        };
+        engine.run(Command::SetSelection(selection));
+        paste_text(&mut engine, source);
+        let read = shown(&engine);
+        let mut expected = opened[..start].to_vec();
+        expected.extend((!left.is_empty()).then(|| left.to_string()));
+        expected.extend(pasted.map(String::from));
+        expected.extend((!right.is_empty()).then(|| right.to_string()));
+        expected.extend_from_slice(&opened[end..]);
+        assert_eq!(read, expected, "{name}");
+        assert_valid(&engine, &catalog);
+        engine.undo();
+        let literal = shown(&engine).join("\n");
+        for line in ["Intro \\* line", "paragraph - one", "paragraph - two"] {
+            assert!(literal.contains(line), "{name}: {literal}");
+        }
+        engine.redo();
+        assert_eq!(shown(&engine), read, "{name}");
+        engine.undo();
+        engine.undo();
+        assert_eq!(engine.document(), &before, "{name}");
+    }
 }

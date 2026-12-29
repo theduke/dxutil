@@ -26,6 +26,11 @@ pub(super) fn reveal_selection(root: &Element, engine: &EditorEngine) {
     let mut left = caret.x;
     let mut right = caret.x + caret.width;
     let scrolling = document.scrolling_element();
+    // The keyboard of the screen, and the bar that stands on it, cover the page.
+    let uncovered = window
+        .visual_viewport()
+        .map_or(f64::MAX, |view| view.offset_top() + view.height())
+        - touch_bar_height(&window, engine);
     let mut ancestor = Some(root.clone());
     while let Some(element) = ancestor {
         ancestor = element.parent_element();
@@ -68,8 +73,9 @@ pub(super) fn reveal_selection(root: &Element, engine: &EditorEngine) {
         };
         let viewport_right =
             viewport_left + f64::from(element.client_width()) * if page { 1.0 } else { sx };
-        let viewport_bottom =
-            viewport_top + f64::from(element.client_height()) * if page { 1.0 } else { sy };
+        let viewport_bottom = (viewport_top
+            + f64::from(element.client_height()) * if page { 1.0 } else { sy })
+        .min(uncovered);
         if scrollable("overflow-y") && element.scroll_height() > element.client_height() {
             let delta = outside(top, bottom, viewport_top, viewport_bottom) / sy;
             let before = element.scroll_top();
@@ -87,6 +93,17 @@ pub(super) fn reveal_selection(root: &Element, engine: &EditorEngine) {
             right -= moved;
         }
     }
+}
+
+/// The bar of `ui/touch.rs` with a little room above it.
+fn touch_bar_height(window: &web_sys::Window, engine: &EditorEngine) -> f64 {
+    let shown = engine.profile() == crate::engine::Profile::BlockDocument
+        && window
+            .match_media("(pointer: coarse)")
+            .ok()
+            .flatten()
+            .is_some_and(|query| query.matches());
+    if shown { 58. } else { 0. }
 }
 
 fn outside(start: f64, end: f64, min: f64, max: f64) -> f64 {

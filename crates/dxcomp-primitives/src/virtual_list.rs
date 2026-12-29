@@ -197,6 +197,7 @@ pub fn VirtualList(props: VirtualListProps) -> Element {
 
     let onresize = move |idx| {
         move |event: Event<ResizeData>| {
+            event.stop_propagation();
             let rect = event.data().get_content_box_size().unwrap_or_default();
             let measured = rect.height.max(1.0).round() as u32;
 

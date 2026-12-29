@@ -351,9 +351,7 @@ fn rules_own_history_step_and_backspace_undo() {
 fn inline_rules_preserve_tail_and_marks() {
     for (input, expected) in [
         ("**bold**", "bold"),
-        ("__bold__", "bold"),
         ("*italic*", "italic"),
-        ("_italic_", "italic"),
         ("~~strike~~", "strike"),
         ("`code`", "code"),
     ] {
@@ -368,6 +366,37 @@ fn inline_rules_preserve_tail_and_marks() {
                 .any(|m| m.kind.0 == expected),
             "{input}"
         );
+    }
+}
+#[test]
+fn underscores_format_whole_words_only() {
+    for (input, expected, mark) in [
+        ("a __bold__ ", "a bold ", Some("bold")),
+        ("_italic_, ", "italic, ", Some("italic")),
+        ("(see _two words_ ", "(see two words ", Some("italic")),
+        ("_italic_\n", "italic", Some("italic")),
+        ("__init__.py ", "__init__.py ", None),
+        ("file_names_ a_b_c ", "file_names_ a_b_c ", None),
+        ("_private ", "_private ", None),
+        ("_italic_", "_italic_", None),
+    ] {
+        let mut e = engine("");
+        let block = uid(&e);
+        for character in input.chars() {
+            match character {
+                '\n' => {
+                    e.handle(EngineInput::InsertParagraph);
+                }
+                _ => type_text(&mut e, &character.to_string()),
+            }
+        }
+        let nodes = &model::content(e.document(), &block).unwrap().content;
+        assert_eq!(dxeditor::engine::text::plain(nodes), expected, "{input}");
+        let marks = nodes.iter().flat_map(|node| &node.marks);
+        let marks = marks.map(|mark| mark.kind.0.as_str()).collect::<Vec<_>>();
+        assert_eq!(marks, Vec::from_iter(mark), "{input}");
+        let blocks = model::children(e.document(), None).unwrap().len();
+        assert_eq!(blocks, 1 + input.matches('\n').count(), "{input}");
     }
 }
 #[test]
@@ -707,6 +736,22 @@ fn picked_embed_leaves_the_caret_below_it() {
         e.run(Command::Undo);
         assert_eq!(e.document(), &before, "{parent_kind:?}");
     }
+}
+#[test]
+fn a_failed_search_says_so_until_the_next_one() {
+    let mut e = engine("");
+    type_text(&mut e, "@a");
+    let first = e.suggestion().generation;
+    let error = |e: &EditorEngine| e.ui_state().suggestion.unwrap().error;
+    e.fail_suggestions(first, "No connection".into());
+    assert_eq!(error(&e).as_deref(), Some("No connection"));
+    assert!(!e.suggestion().searching);
+
+    type_text(&mut e, "d");
+    assert_eq!(error(&e), None);
+    // The answer to an old question says nothing about this one.
+    e.fail_suggestions(first, "No connection".into());
+    assert_eq!(error(&e), None);
 }
 #[test]
 fn inline_entity_picker_preserves_selected_text_for_link_mode() {
@@ -1353,6 +1398,48 @@ fn a_document_that_arrives_during_composition_keeps_the_composed_text() {
                 .iter()
                 .any(|o| matches!(o, EngineOutput::Changed { .. }));
             assert_eq!(told, plain(&e) != remote, "{name}");
+        }
+    }
+}
+#[test]
+fn a_new_entity_is_offered_only_where_the_host_creates_it() {
+    for (catalog, profile) in [
+        (EditorCatalog::block_document(), Profile::BlockDocument),
+        (EditorCatalog::markdown_notes(), Profile::MarkdownNotes),
+    ] {
+        for host_entity_create in [false, true] {
+            let block = model::paragraph();
+            let uid = block.id.as_ref().unwrap().0.clone();
+            let mut e = EditorEngine::new(
+                model::document(vec![block]),
+                &catalog,
+                profile,
+                EngineOptions {
+                    host_entity_create,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            e.run(Command::SetSelection(EditorSelection::caret(
+                InlineContainerRef::Block(uid),
+                0,
+            )));
+            e.run(Command::InsertText("@New".into()));
+            let generation = e.suggestion().generation;
+            e.set_suggestion_items(generation, Vec::new());
+            let asks = e.run(Command::AcceptSuggestion).iter().any(|output| {
+                matches!(
+                    output,
+                    EngineOutput::Request(dxeditor::EngineEvent::EntityCreateRequest { .. })
+                )
+            });
+            assert_eq!(asks, host_entity_create, "{profile:?}");
+            assert_eq!(e.ui_state().creates_entities, host_entity_create);
+            let page = e.slash_items("sub-document");
+            assert!(
+                host_entity_create || !page.iter().any(|item| item.data["mode"] == "page"),
+                "{profile:?}"
+            );
         }
     }
 }

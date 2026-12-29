@@ -39,6 +39,7 @@ const CORPUS: &[&str] = &[
     "# h1\n\n###### h6\n\n---",
     "- parent\n  - child\n    3. nested\n    4. next\n- sibling",
     "- [x] done\n  - [ ] subtask\n- [ ] pending",
+    "- `a.rs`: **bold** and [a link](https://example.com), *all* in one line\n  - ~~nested~~ `code`\n- [x] with `code`",
     "3. third\n4. fourth\n\n   another paragraph",
     "> quote\n>\n> - list\n>   - child\n>\n> > nested quote",
     "> # heading first\n>\n> quote paragraph",
@@ -49,6 +50,9 @@ const CORPUS: &[&str] = &[
     "| image |\n| --- |\n| ![cell](https://example.com/cell.png \"title\") |",
     "before\n\n<section data-x=\"1\">raw</section>\n\nafter",
     "text <kbd>opaque</kbd> and [@Ada](semantic:entity:user-1)",
+    "a [linked **item**](semantic:entity:user-1), [with a title](semantic:entity:user-1 \"t\")",
+    "kept: [a **b**](ftp://a.b/c), ![x](images/x.png), [no](javascript:alert(1))",
+    "> [two\n> lines](ftp://a.b/c)\n\n| a |\n| --- |\n| [cell](ftp://a.b/c) |",
     "before[^a]\n\n[^a]: opaque footnote",
 ];
 
@@ -80,9 +84,11 @@ fn inline_images_are_split_and_canonicalized_without_losing_neighbor_text() {
     assert_eq!(blocks[1].content[0].kind.0, "image");
     assert_eq!(blocks[2].content[0].text_content(), " after");
     let canonical = encode(&to_standard(&editing));
-    assert!(canonical.contains("before "));
-    assert!(canonical.contains("![alt](https://example.com/a.png)"));
-    assert!(canonical.contains(" after"));
+    let parts = canonical.split("\n\n").collect::<Vec<_>>();
+    assert_eq!(
+        parts,
+        ["before", "![alt](https://example.com/a.png)", "after"]
+    );
 }
 
 #[test]
@@ -148,6 +154,43 @@ fn engine_normalization_and_new_inline_atoms_remain_persistable() {
 }
 
 #[test]
+fn an_edit_in_the_editor_changes_its_own_block_only() {
+    use dxeditor::engine::{Command, EditorEngine, EngineOptions, Profile};
+    let rest = "* one\n* two\n    * deep\n\n\nIt _is_ 1\\.2  \nand\nmore\n\n| a|b |\n|-|:-:|\n| 1 | 2 |\n\n* * *\n\n[x]: https://example.com\n";
+    let source = format!("File a_b costs 2 * 3.\n\n{rest}");
+    let decoded = MarkdownDocumentFormat::new()
+        .decode(
+            &EditorPayload::new("markdown", serde_json::json!(source)),
+            EditorCatalog::default().component_specs(),
+            DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut engine = EditorEngine::new(
+        to_blocks(&decoded.document),
+        &EditorCatalog::markdown_notes(),
+        Profile::MarkdownNotes,
+        EngineOptions::default(),
+    )
+    .unwrap();
+    engine.run(Command::InsertText("My ".into()));
+    let options = EncodeOptions {
+        source_state: decoded.source_state,
+        ..Default::default()
+    };
+    let encoded = MarkdownDocumentFormat::new()
+        .encode(
+            &to_standard(engine.document()),
+            EditorCatalog::default().component_specs(),
+            options,
+        )
+        .unwrap();
+    assert_eq!(
+        encoded.payload.value.as_str().unwrap(),
+        format!("My File a_b costs 2 * 3.\n\n{rest}")
+    );
+}
+
+#[test]
 fn inline_images_inside_quotes_and_lists_remain_valid_notes_blocks() {
     for source in [
         "> before ![alt](https://example.com/a.png) after",
@@ -175,4 +218,55 @@ fn a_preexisting_null_origin_metadata_value_is_restored() {
         .metadata
         .insert("dxeditor.markdown-origin".into(), serde_json::Value::Null);
     assert_eq!(to_standard(&to_blocks(&standard)), standard);
+}
+
+#[test]
+fn selected_words_linked_to_an_item_are_saved_and_read_again() {
+    use dxeditor::engine::{Command, EditorEngine, EngineOptions, Profile};
+    let mut engine = EditorEngine::new(
+        to_blocks(&decode("words")),
+        &EditorCatalog::markdown_notes(),
+        Profile::MarkdownNotes,
+        EngineOptions::default(),
+    )
+    .unwrap();
+    engine.run(Command::SelectAll);
+    let mut link = dxeditor::ComponentMark::new("entity_link");
+    link.attrs.insert("entity_id".into(), "user 1".into());
+    engine.run(Command::SetMark(link.clone()));
+    let saved = encode(&to_standard(engine.document()));
+    assert_eq!(saved, "[words](<semantic:entity:user 1>)");
+    let again = to_blocks(&decode(&saved));
+    let words = &again.root.content[0].content[0].content[0].content[0];
+    assert_eq!(words.marks, [link]);
+
+    // A script is never a link, and does not keep the rest of the text from being edited.
+    let refused = "[words](javascript:alert(1)) and more";
+    let read = decode(refused);
+    let paragraph = &read.root.content[0];
+    assert!(paragraph.content.iter().all(|node| node.marks.is_empty()));
+    assert_eq!(encode(&read), refused);
+}
+
+#[test]
+fn a_link_that_shows_its_address_is_written_once() {
+    let address = "https://example.com/a_b?c=1&d=*";
+    let titled = format!("[{address}]({address} \"title\")");
+    let longer = format!("[{address}/x]({address})");
+    for (source, written) in [
+        (
+            format!("See [{address}]({address}), **now**"),
+            format!("See <{address}>, **now**"),
+        ),
+        (
+            format!("**see <{address}>**"),
+            format!("**see <{address}>**"),
+        ),
+        (titled.clone(), titled),
+        (longer.clone(), longer),
+    ] {
+        let result = encode(&to_standard(&to_blocks(&decode(&source))));
+        assert_eq!(decode(&result), decode(&source), "{source}");
+        assert_eq!(result.trim_end().replace('\\', ""), written, "{source}");
+    }
 }

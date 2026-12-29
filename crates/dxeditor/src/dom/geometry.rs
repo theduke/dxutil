@@ -77,12 +77,32 @@ fn link_selection(root: &Element, engine: &EditorEngine) -> Option<web_sys::DomR
     range.get_client_rects()
 }
 
-pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
-    let wrapper = root
-        .closest(".dxeditor, .dx-composer-editor")
+/// The box all places in the editor are relative to.
+fn wrapper(root: &Element) -> Element {
+    root.closest(".dxeditor, .dx-composer-editor")
         .ok()
         .flatten()
-        .unwrap_or_else(|| root.clone());
+        .unwrap_or_else(|| root.clone())
+}
+
+/// Where the editor lies in the window now.
+pub(super) fn place(root: &Element) -> Rect {
+    rect(wrapper(root).get_bounding_client_rect())
+}
+
+/// Whether nothing outside of `element` can clip it: it lies in the top layer or is fixed.
+fn is_free(element: &Element, style: &web_sys::CssStyleDeclaration) -> bool {
+    style
+        .get_property_value("position")
+        .is_ok_and(|position| position == "fixed")
+        || [":popover-open", ":modal"]
+            .iter()
+            // An older browser does not know the selector, and has no such element.
+            .any(|selector| element.matches(selector).unwrap_or(false))
+}
+
+pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
+    let wrapper = wrapper(root);
     let wr = wrapper.get_bounding_client_rect();
     let (sx, sy) = wrapper
         .dyn_ref::<web_sys::HtmlElement>()
@@ -108,7 +128,7 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
         height: r.height / sy,
     };
     let win = web_sys::window().unwrap();
-    let mut viewport = if let Some(v) = win.visual_viewport() {
+    let window = if let Some(v) = win.visual_viewport() {
         Rect {
             x: v.offset_left(),
             y: v.offset_top(),
@@ -131,7 +151,7 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
                 .unwrap_or(768.),
         }
     };
-    // Menus stay within scroll/clip ancestors as well as the visual viewport.
+    let mut viewport = window;
     let mut ancestor = wrapper.parent_element();
     while let Some(element) = ancestor {
         if let Ok(Some(style)) = win.get_computed_style(&element) {
@@ -150,6 +170,9 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
                 let bottom = (viewport.y + viewport.height).min(bounds.bottom());
                 viewport.y = viewport.y.max(bounds.top());
                 viewport.height = (bottom - viewport.y).max(0.);
+            }
+            if is_free(&element, &style) {
+                break;
             }
         }
         ancestor = element.parent_element();
@@ -209,6 +232,23 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
         .as_ref()
         .and_then(|el| first_line(&win, el))
         .map(local);
+    let mention = state.entity_preview.as_ref().and_then(|preview| {
+        let mentions = root
+            .query_selector_all("[data-semantic-mention],[data-entity-id]")
+            .ok()?;
+        let mentions = (0..mentions.length())
+            .filter_map(|at| mentions.item(at)?.dyn_into::<Element>().ok())
+            .filter(|el| {
+                let id = el.get_attribute("data-semantic-mention");
+                let id = id.or_else(|| el.get_attribute("data-entity-id"));
+                id.as_ref() == Some(&preview.entity_id)
+            })
+            .collect::<Vec<_>>();
+        // The same thing may be mentioned several times.
+        let pointed = |el: &&Element| el.matches(":hover, :focus").unwrap_or(false);
+        let mention = mentions.iter().find(pointed).or(mentions.first())?;
+        Some(local(rect(mention.get_bounding_client_rect())))
+    });
     let table = crate::engine::commands::blocks::current_uid(e)
         .and_then(|u| {
             root.query_selector(&format!("[data-uid='{u}'] table"))
@@ -256,6 +296,7 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
         Geometry {
             selection,
             caret: caret.or(block),
+            mention,
             suggestion_anchor,
             link_selection,
             block,
@@ -277,6 +318,8 @@ pub fn measure(root: &Element, e: &EditorEngine) -> Geometry {
                 .flatten()
                 .map(|tab| local(rect(tab.get_bounding_client_rect()))),
             viewport: local(viewport),
+            screen: viewport,
+            window,
             scale_x: sx,
             scale_y: sy,
         }

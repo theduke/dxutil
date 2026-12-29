@@ -84,6 +84,9 @@ pub struct DomHost {
     frame: Option<i32>,
     scroll_selection: bool,
     last_geometry: crate::engine::ui_state::Geometry,
+    /// Where the editor lay in the window when it was measured.
+    last_place: crate::engine::ui_state::Rect,
+    follow_frame: Option<i32>,
     /// The selection whose decorations (`data-selected`) the DOM currently shows.
     decorated: Option<crate::engine::EditorSelection>,
     /// The block holding the text caret, marked `data-caret`.
@@ -203,6 +206,8 @@ impl DomHost {
             frame: None,
             scroll_selection: false,
             last_geometry: crate::engine::ui_state::Geometry::default(),
+            last_place: crate::engine::ui_state::Rect::default(),
+            follow_frame: None,
             decorated: None,
             caret_block: None,
         }));
@@ -235,6 +240,9 @@ impl DomHost {
         Ok(result)
     }
     pub fn dispatch(host: &Host, input: EngineInput) {
+        // Without a picker of the host, the editor answers with suggestions of its own.
+        let asks =
+            matches!(&input, EngineInput::Command(Command::Request(event)) if event.opens_dialog());
         if let Ok(mut h) = host.try_borrow_mut() {
             h.leaving = None;
         }
@@ -298,7 +306,7 @@ impl DomHost {
                 .root
                 .set_attribute("data-perf-engine-ms", &elapsed.to_string());
         }
-        Self::publish(host, output);
+        Self::publish_answer(host, output, asks);
     }
     pub fn run(host: &Host, command: Command) {
         Self::dispatch(host, EngineInput::Command(command));
@@ -321,7 +329,11 @@ impl DomHost {
             ],
         );
     }
-    pub fn publish(host: &Host, mut output: Vec<EngineOutput>) {
+    pub fn publish(host: &Host, output: Vec<EngineOutput>) {
+        Self::publish_answer(host, output, false);
+    }
+    /// `asked`: these are the answers to a request for a dialog.
+    fn publish_answer(host: &Host, mut output: Vec<EngineOutput>, asked: bool) {
         let measured = now_ms();
         let callback = {
             let Ok(mut h) = host.try_borrow_mut() else {
@@ -338,6 +350,10 @@ impl DomHost {
                 }));
             }
             output.append(&mut h.pending);
+            let opens = |output: &EngineOutput| matches!(output, EngineOutput::Request(event) if event.opens_dialog());
+            if asked || output.iter().any(opens) {
+                h.hand_over_focus();
+            }
             h.reconcile_focus();
             let mut state = h.engine.borrow().ui_state();
             state.geometry = h.last_geometry.clone();
@@ -426,6 +442,32 @@ impl DomHost {
             .flatten();
         wrapper.is_some()&&wrapper==owner&&element.closest("[data-dxeditor-overlays],.dxeditor-engine__surface,.dxeditor-gutter,.dx-composer-suggestions").ok().flatten().is_some()
     }
+    fn focus_text(&self) -> Result<(), JsValue> {
+        self.engine.borrow_mut().set_focused(true);
+        if let Some(root) = self.root.dyn_ref::<web_sys::HtmlElement>() {
+            // Focusing the whole document element would scroll it into view; the
+            // caret is revealed with a minimal scroll on the next frame instead.
+            let options = web_sys::FocusOptions::new();
+            options.set_prevent_scroll(true);
+            root.focus_with_options(&options)?;
+        }
+        Ok(())
+    }
+    /// The one way in which the focus leaves a menu or toolbar of the editor for what it asked
+    /// for. The menu is gone by then, so the text takes the focus, and whatever opens gives it
+    /// back to there: a dialog of the host, or the list of the editor with a field of its own.
+    ///
+    /// Only the request moves the focus. The queries that follow come from that field.
+    fn hand_over_focus(&self) {
+        let in_surface = || {
+            let active = self.root.owner_document()?.active_element()?;
+            Some(active != self.root && self.owns_focus(&active))
+        };
+        if in_surface() == Some(true) {
+            // Without it the dialog finds the focus where it is now.
+            let _ = self.focus_text();
+        }
+    }
     fn reconcile_focus(&self) {
         let focused = self
             .root
@@ -464,13 +506,46 @@ impl DomHost {
                         .map(|_| *cell)
                 });
                 h.last_geometry = geometry.clone();
+                h.last_place = geometry::place(&h.root);
                 state.geometry = geometry;
                 (h.callback.clone(), state)
             };
             callback(vec![EngineOutput::UiState(state)]);
+            Self::follow(&host);
         });
         if let Some(window) = web_sys::window() {
             h.frame = window
+                .request_animation_frame(callback.unchecked_ref())
+                .ok();
+        }
+    }
+    /// What floats beside the text has its place in the window. A map moves and scales its ideas
+    /// without an event of scrolling, so while one writes in an idea, each frame looks for that.
+    fn follow(host: &Host) {
+        let mut h = host.borrow_mut();
+        let follows = h.engine.borrow().profile() == crate::engine::Profile::GraphNode
+            && h.engine.borrow().focused;
+        if h.destroyed || h.follow_frame.is_some() || !follows {
+            return;
+        }
+        let weak = Rc::downgrade(host);
+        let callback = Closure::once_into_js(move || {
+            let Some(host) = weak.upgrade() else { return };
+            let moved = {
+                let Ok(mut h) = host.try_borrow_mut() else {
+                    return;
+                };
+                h.follow_frame = None;
+                !h.destroyed && geometry::place(&h.root) != h.last_place
+            };
+            if moved {
+                Self::schedule_geometry(&host);
+            } else {
+                Self::follow(&host);
+            }
+        });
+        if let Some(window) = web_sys::window() {
+            h.follow_frame = window
                 .request_animation_frame(callback.unchecked_ref())
                 .ok();
         }
@@ -501,10 +576,7 @@ impl DomHost {
         let patch_started = now_ms();
         for item in output {
             match item{EngineOutput::Render(plan)=>{self.renderer.render(&self.root,&self.engine.borrow(),plan,self.composing.as_ref())?;if plan.structure_changed||plan.full{if let Some(observer)=&self.intersection{if let Ok(nodes)=self.root.query_selector_all("[data-island-uid]"){for i in 0..nodes.length(){if let Some(el)=nodes.item(i).and_then(|n|n.dyn_into::<Element>().ok()){observer.observe(&el);}}}}}},
-   EngineOutput::RememberSuggestion{trigger,item}=>{remember(trigger,item);},EngineOutput::Focus{target}=>match target{FocusTarget::Editor=>{self.engine.borrow_mut().set_focused(true);
-       // Focusing the whole document element would scroll it into view; the
-       // caret is revealed with a minimal scroll on the next frame instead.
-       if let Some(h)=self.root.dyn_ref::<web_sys::HtmlElement>(){let options=web_sys::FocusOptions::new();options.set_prevent_scroll(true);h.focus_with_options(&options)?;}},FocusTarget::Island(uid)|FocusTarget::Block(uid)=>{if let Some(el)=self.root.query_selector(&format!("[data-uid='{uid}'] button,[data-uid='{uid}'] input,[data-uid='{uid}'] [tabindex='0']"))?.and_then(|e|e.dyn_into::<web_sys::HtmlElement>().ok()){el.focus()?;}},FocusTarget::AfterBlock(_)=>{}},EngineOutput::Scroll{uid,highlight}=>{if let Some(el)=self.renderer.blocks.get(uid){el.scroll_into_view();if *highlight{el.set_attribute("data-highlight","")?;let el=el.clone();let callback=Closure::once_into_js(move||{let _=el.remove_attribute("data-highlight");});if let Some(w)=web_sys::window(){let _=w.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(),1600);}}}},_=>{}}
+   EngineOutput::RememberSuggestion{trigger,item}=>{remember(trigger,item);},EngineOutput::Focus{target}=>match target{FocusTarget::Editor=>self.focus_text()?,FocusTarget::Island(uid)|FocusTarget::Block(uid)=>{if let Some(el)=self.root.query_selector(&format!("[data-uid='{uid}'] button,[data-uid='{uid}'] input,[data-uid='{uid}'] [tabindex='0']"))?.and_then(|e|e.dyn_into::<web_sys::HtmlElement>().ok()){el.focus()?;}},FocusTarget::AfterBlock(_)=>{}},EngineOutput::Scroll{uid,highlight}=>{if let Some(el)=self.renderer.blocks.get(uid){el.scroll_into_view();if *highlight{el.set_attribute("data-highlight","")?;let el=el.clone();let callback=Closure::once_into_js(move||{let _=el.remove_attribute("data-highlight");});if let Some(w)=web_sys::window(){let _=w.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(),1600);}}}},_=>{}}
         }
         if self.root.has_attribute("data-measure-timings") {
             let _ = self.root.set_attribute(
@@ -566,12 +638,24 @@ impl DomHost {
         // A parent document can receive island attribute updates while a
         // nested editor owns focus. Its retained selection must not take over
         // the browser's single selection (and with it keyboard focus).
+        // A selection written into the text also gives it the focus. So while
+        // nobody has it, only a text that had it, or is asked to take it, may
+        // write one: a page that opens with a text stays unfocused.
+        let takes_focus = self.engine.borrow().focused
+            || output
+                .iter()
+                .any(|output| matches!(output, EngineOutput::Focus { .. }));
         let owns_selection = self.root.owner_document().is_some_and(|document| {
-            document.active_element().is_none_or(|active| {
-                active.tag_name() == "BODY"
-                    || (self.owns_focus(&active)
-                        && !(self.root.contains(Some(&active)) && is_form_control(&active)))
-            })
+            match document
+                .active_element()
+                .filter(|active| active.tag_name() != "BODY")
+            {
+                Some(active) => {
+                    self.owns_focus(&active)
+                        && !(self.root.contains(Some(&active)) && is_form_control(&active))
+                }
+                None => takes_focus,
+            }
         });
         if self.composing.is_none()
             && owns_selection
@@ -629,7 +713,7 @@ impl DomHost {
                                     let _ = el.remove_attribute("data-deleted");
                                     let _ = el.set_attribute(
                                         "href",
-                                        &format!("semantic:entity:{}", preview.entity_id),
+                                        &crate::entity_url(&preview.entity_id),
                                     );
                                     if el.has_attribute("data-semantic-mention") {
                                         if let Some(value) = &preview.preview {
@@ -694,7 +778,10 @@ impl DomHost {
             return;
         }
         self.destroyed = true;
-        if let Some(id) = self.frame.take() {
+        for id in [self.frame.take(), self.follow_frame.take()]
+            .into_iter()
+            .flatten()
+        {
             if let Some(window) = web_sys::window() {
                 let _ = window.cancel_animation_frame(id);
             }

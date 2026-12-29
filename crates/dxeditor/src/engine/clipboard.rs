@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ClipboardPolicy, ComponentCatalog, ComponentNode, ComponentSpec, PlainTextFallback,
-    component_spec::{is_safe_media_url, is_safe_url},
+    component_spec::{entity_id_of_url, entity_url, is_entity_id, is_safe_media_url, is_safe_url},
     profiles::composer::ComposerValue,
 };
 
@@ -505,7 +505,7 @@ fn valid_node(
                 .attrs
                 .get("entity_id")
                 .and_then(Value::as_str)
-                .is_some_and(valid_entity_id)
+                .is_some_and(is_entity_id)
         {
             return false;
         }
@@ -597,19 +597,71 @@ pub fn normalize_line_endings(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+/// Whether a text of several lines is clearly meant as Markdown. Lines that also occur in
+/// other texts (a comment with `#`, a dash in a mail) are no proof: a heading stands alone, a
+/// table has its delimiter row, a fence is closed. Lists and quotes count if the rest has no
+/// line breaks, which Markdown would join.
 pub fn looks_like_markdown(text: &str) -> bool {
-    let normalized = normalize_line_endings(text);
-    normalized.contains('\n')
-        && normalized.lines().any(|line| {
-            let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
-            (hashes > 0 && hashes <= 6 && line.as_bytes().get(hashes) == Some(&b' '))
-                || ["- ", "* ", "+ ", "> ", "```"]
-                    .iter()
-                    .any(|prefix| line.starts_with(prefix))
-                || line.split_once(". ").is_some_and(|(number, _)| {
-                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-                })
+    let text = normalize_line_endings(text);
+    let lines = text.lines().map(str::trim_end).collect::<Vec<_>>();
+    let line = |index: usize| lines.get(index).copied().unwrap_or_default();
+    if lines.len() < 2 {
+        return false;
+    }
+    let fences = lines
+        .iter()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count();
+    let has_heading = (0..lines.len()).any(|index| {
+        is_heading(line(index))
+            && line(index + 1).is_empty()
+            && (index == 0 || line(index - 1).is_empty())
+    });
+    let has_table = (1..lines.len())
+        .any(|index| line(index - 1).contains('|') && is_table_delimiter(line(index)));
+    has_heading || has_table || fences >= 2 || is_list_text(&lines)
+}
+
+fn is_heading(line: &str) -> bool {
+    let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
+    (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ')
+}
+
+fn is_table_delimiter(line: &str) -> bool {
+    line.contains('|') && line.contains("--") && line.chars().all(|c| "|-: ".contains(c))
+}
+
+fn is_list_line(line: &str) -> bool {
+    ["- ", "* ", "+ ", "> "]
+        .iter()
+        .any(|sign| line.starts_with(sign))
+        || line.split_once(". ").is_some_and(|(number, _)| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
         })
+}
+
+/// At least two lines of lists or quotes, between paragraphs of one line each.
+fn is_list_text(lines: &[&str]) -> bool {
+    let mut items = 0;
+    for paragraph in lines.split(|line| line.is_empty()) {
+        // A line may lead to its list ("Needed:").
+        let list = match paragraph {
+            [first, rest @ ..] if !is_list_line(first.trim_start()) => rest,
+            all => all,
+        };
+        // What an item continues with is indented.
+        if !list
+            .iter()
+            .all(|line| is_list_line(line.trim_start()) || line.starts_with([' ', '\t']))
+        {
+            return false;
+        }
+        items += list
+            .iter()
+            .filter(|line| is_list_line(line.trim_start()))
+            .count();
+    }
+    items >= 2
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -618,20 +670,13 @@ pub enum ClassifiedUrl {
     External(String),
 }
 
-fn valid_entity_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control)
-}
-
 /// Resolve application entity URLs only against the actual page origin; URLs to
 /// another host that happen to contain `/entities/` remain ordinary links.
 pub fn classify_url(text: &str, origin: Option<&str>) -> Option<ClassifiedUrl> {
     if text != text.trim() || text.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return None;
     }
-    if let Some(id) = text
-        .strip_prefix("semantic:entity:")
-        .filter(|id| valid_entity_id(id))
-    {
+    if let Some(id) = entity_id_of_url(text) {
         return Some(ClassifiedUrl::Entity {
             id: id.into(),
             href: text.into(),
@@ -652,9 +697,9 @@ pub fn classify_url(text: &str, origin: Option<&str>) -> Option<ClassifiedUrl> {
                         return Some(ClassifiedUrl::External(text.into()));
                     }
                     let id = decode_path_segment(id)?;
-                    if valid_entity_id(&id) {
+                    if is_entity_id(&id) {
                         return Some(ClassifiedUrl::Entity {
-                            href: format!("semantic:entity:{id}"),
+                            href: entity_url(&id),
                             id,
                         });
                     }

@@ -1,25 +1,25 @@
 use crate::HighlightSpan;
 use std::ops::Range;
 
-pub(super) struct RenderedLine {
+pub(crate) struct RenderedLine {
     pub number: usize,
     pub parts: Vec<Part>,
 }
 
-pub(super) struct Part {
+pub(crate) struct Part {
     pub text: String,
     pub class: &'static str,
     pub mark: Mark,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mark {
+pub(crate) enum Mark {
     None,
     Match,
     Active,
 }
 
-pub(super) fn index(text: &str) -> Vec<Range<usize>> {
+pub(crate) fn index(text: &str) -> Vec<Range<usize>> {
     let mut offset = 0;
     text.split('\n')
         .map(|line| {
@@ -32,13 +32,13 @@ pub(super) fn index(text: &str) -> Vec<Range<usize>> {
 
 /// Find matches as sorted document byte ranges and the index of the active one.
 #[derive(Clone, Copy)]
-pub(super) struct Marks<'a> {
+pub(crate) struct Marks<'a> {
     pub matches: &'a [Range<usize>],
     pub active: Option<usize>,
 }
 
 // Row construction stays independent of DOM APIs, parsing and virtualization.
-pub(super) fn render(
+pub(crate) fn render(
     text: &str,
     lines: &[Range<usize>],
     first: usize,

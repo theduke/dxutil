@@ -60,35 +60,43 @@ pub fn transaction(engine: &EditorEngine, enter: bool) -> Option<Transaction> {
             return prepared(engine, ops, selection);
         }
     }
-    if enter || before.kind.0 == "code_block" {
+    if before.kind.0 == "code_block" {
         return None;
     }
+    let rule = if enter {
+        word_mark_rule(engine, &prefix)
+    } else {
+        mark_rule(engine, &prefix, &SIGN_MARKS).or_else(|| {
+            let words = prefix.strip_suffix(char::is_whitespace)?;
+            word_mark_rule(engine, words)
+        })
+    };
     if let Some(MarkRule {
         start_byte,
+        end_byte,
         delimiter,
         mark,
-    }) = mark_rule(engine, &prefix)
+    }) = rule
     {
-        let body = &prefix[..prefix.len() - delimiter.len()];
-        let start = body[..start_byte].chars().count();
+        let start = prefix[..start_byte].chars().count();
+        let end = prefix[..end_byte].chars().count();
         let delimiter_len = delimiter.chars().count();
-        let mut inside = text::slice(
-            &before.content,
-            start + delimiter_len,
-            range.head.offset - delimiter_len,
-        );
+        let mut inside = text::slice(&before.content, start + delimiter_len, end - delimiter_len);
         for node in &mut inside {
             if node.kind.0 == "text" && !node.marks.iter().any(|m| m.kind.0 == mark) {
                 node.marks.push(ComponentMark::new(mark));
             }
         }
-        let caret = start + text::len(&inside);
-        after.content = text::replace(&before.content, start, range.head.offset, inside);
+        let caret = range.head.offset - 2 * delimiter_len;
+        after.content = text::replace(&before.content, start, end, inside);
         return prepared(
             engine,
             vec![Op::SetContent { uid, before, after }],
             EditorSelection::caret(range.head.container.clone(), caret),
         );
+    }
+    if enter {
+        return None;
     }
     // Whitespace terminates an autolink token. Reject unsafe URI schemes.
     if prefix.chars().next_back().is_some_and(char::is_whitespace)
@@ -136,18 +144,29 @@ pub fn transaction(engine: &EditorEngine, enter: bool) -> Option<Transaction> {
 struct MarkRule {
     /// Byte offset of the opening delimiter in the prefix.
     start_byte: usize,
+    /// Byte offset behind the closing delimiter.
+    end_byte: usize,
     delimiter: &'static str,
     mark: &'static str,
 }
-fn mark_rule(engine: &EditorEngine, prefix: &str) -> Option<MarkRule> {
-    for (delimiter, mark) in [
-        ("**", "bold"),
-        ("__", "bold"),
-        ("~~", "strike"),
-        ("`", "code"),
-        ("*", "italic"),
-        ("_", "italic"),
-    ] {
+type MarkSign = (&'static str, &'static str);
+/// Marks that end with their closing sign.
+const SIGN_MARKS: [MarkSign; 4] = [
+    ("**", "bold"),
+    ("~~", "strike"),
+    ("`", "code"),
+    ("*", "italic"),
+];
+/// Names have underscores too (`__init__.py`), so these end with the word.
+const WORD_MARKS: [MarkSign; 2] = [("__", "bold"), ("_", "italic")];
+
+/// The mark that the end of the last word closes, the punctuation behind it aside.
+fn word_mark_rule(engine: &EditorEngine, words: &str) -> Option<MarkRule> {
+    let words = words.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'']);
+    mark_rule(engine, words, &WORD_MARKS)
+}
+fn mark_rule(engine: &EditorEngine, prefix: &str, signs: &[MarkSign]) -> Option<MarkRule> {
+    for &(delimiter, mark) in signs {
         if !engine.profile.allows_mark(mark) || !engine.schema.allows_mark(mark) {
             continue;
         }
@@ -174,6 +193,7 @@ fn mark_rule(engine: &EditorEngine, prefix: &str) -> Option<MarkRule> {
         }
         return Some(MarkRule {
             start_byte,
+            end_byte: prefix.len(),
             delimiter,
             mark,
         });
@@ -186,7 +206,7 @@ pub(crate) fn closing_mark(engine: &EditorEngine) -> Option<&'static str> {
     let range = engine.selection.text_range().filter(|r| r.is_collapsed())?;
     let nodes = engine.inline(&range.head.container)?;
     let prefix = text::plain(&text::slice(nodes, 0, range.head.offset));
-    mark_rule(engine, &prefix).map(|rule| rule.mark)
+    mark_rule(engine, &prefix, &SIGN_MARKS).map(|rule| rule.mark)
 }
 fn prepared(
     engine: &EditorEngine,

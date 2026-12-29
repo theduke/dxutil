@@ -32,6 +32,10 @@ pub fn selected_uids(e: &EditorEngine) -> Vec<Uid> {
     }
     current_uid(e).into_iter().collect()
 }
+/// The selected blocks, without those that move along with another one.
+pub fn selected_blocks(e: &EditorEngine) -> Vec<Uid> {
+    top_level_selection(e, &selected_uids(e))
+}
 pub(super) fn tx(
     e: &mut EditorEngine,
     ops: Vec<Op>,
@@ -275,12 +279,6 @@ pub fn insert_inline(
     }
     // Cross-container text ranges collapse at the join before insertion.
     if matches!(&e.selection, EditorSelection::Text(_)) {
-        let Some(range) = e.selection.text_range() else {
-            return vec![];
-        };
-        if owner(e, &range.anchor.container) == owner(e, &range.head.container) {
-            return vec![];
-        }
         return e.batch_commands(
             vec![
                 Command::Delete {
@@ -417,34 +415,62 @@ fn delete_cross_range(e: &mut EditorEngine) -> Vec<EngineOutput> {
     ) else {
         return vec![];
     };
-    let (start, end, si, ei) = if ai <= bi {
-        (range.anchor, range.head, ai, bi)
+    let cell = |point: &TextPoint| e.content(&a).and_then(|table| cell_position(table, point));
+    let forwards = ai < bi || ai == bi && cell(&range.anchor) <= cell(&range.head);
+    let (start, end, kept, last, si, ei) = if forwards {
+        (range.anchor, range.head, a, b, ai, bi)
     } else {
-        (range.head, range.anchor, bi, ai)
+        (range.head, range.anchor, b, a, bi, ai)
     };
-    let Some(kept) = owner(e, &start.container) else {
+    let (Some(first), Some(tail)) = (
+        e.content(&kept),
+        e.inline(&end.container)
+            .map(|inline| text::split(inline, end.offset).1),
+    ) else {
         return vec![];
     };
-    let (Some(first), Some(last)) = (e.inline(&start.container), e.inline(&end.container)) else {
-        return vec![];
-    };
-    let mut joined = text::split(first, start.offset).0;
-    joined.extend(text::split(last, end.offset).1);
-    let Some(before) = e.content(&kept).cloned() else {
-        return vec![];
-    };
-    let mut after = before.clone();
-    after.content = text::compact(joined);
-    let mut ops = vec![Op::SetContent {
-        uid: kept,
-        before,
-        after,
-    }];
-    let removed = if si < ei {
-        order[si + 1..=ei].to_vec()
+    // A table keeps its cells: they lose what is selected of their text, and the text on
+    // the other side of the table's edge does not join them.
+    let from_cell = cell_position(first, &start).is_some();
+    let to_cell = e
+        .content(&last)
+        .is_some_and(|content| cell_position(content, &end).is_some());
+    let mut edits = Vec::new();
+    if from_cell {
+        let to = (kept == last).then_some(&end);
+        edits.push((kept.clone(), without_cell_text(first, Some(&start), to)));
     } else {
-        Vec::new()
-    };
+        let mut after = first.clone();
+        after.content = text::split(&first.content, start.offset).0;
+        if !to_cell {
+            after.content.extend(tail.iter().cloned());
+        }
+        after.content = text::compact(after.content);
+        edits.push((kept.clone(), after));
+    }
+    let mut removed = order[si + 1..=ei].to_vec();
+    if kept != last && (to_cell || from_cell && !tail.is_empty()) {
+        let Some(before) = e.content(&last) else {
+            return vec![];
+        };
+        let after = if to_cell {
+            without_cell_text(before, None, Some(&end))
+        } else {
+            ComponentNode {
+                content: tail,
+                ..before.clone()
+            }
+        };
+        edits.push((last.clone(), after));
+        let around = e.ancestors(&last).collect::<Vec<_>>();
+        removed.retain(|uid| *uid != last && !around.contains(uid));
+    }
+    let mut ops = Vec::new();
+    for (uid, after) in edits {
+        if let Some(before) = e.content(&uid).cloned() {
+            ops.push(Op::SetContent { uid, before, after });
+        }
+    }
     for uid in top_level_selection(e, &removed).iter().rev() {
         if let Some((parent, index)) = e.location(uid) {
             ops.push(Op::RemoveBlocks {
@@ -460,6 +486,44 @@ fn delete_cross_range(e: &mut EditorEngine) -> Vec<EngineOutput> {
         EditorSelection::caret(start.container, start.offset),
         TxKind::Deleting,
     )
+}
+/// The row and column of a point in a cell of `table`.
+fn cell_position(table: &ComponentNode, point: &TextPoint) -> Option<(usize, usize)> {
+    let InlineContainerRef::Cell { row, col } = &point.container else {
+        return None;
+    };
+    let at = |node: &ComponentNode| node.id.as_ref().is_some_and(|id| id.0 == *row);
+    Some((table.content.iter().position(at)?, *col))
+}
+/// `table` without the text of its cells between two points, in the order one reads them.
+/// Without a point it is the text from the first or up to the last cell.
+fn without_cell_text(
+    table: &ComponentNode,
+    from: Option<&TextPoint>,
+    to: Option<&TextPoint>,
+) -> ComponentNode {
+    let place = |point: Option<&TextPoint>| {
+        point.and_then(|point| Some((cell_position(table, point)?, point.offset)))
+    };
+    let (from, to) = (place(from), place(to));
+    let mut left = table.clone();
+    for (row, cells) in left.content.iter_mut().enumerate() {
+        for (col, cell) in cells.content.iter_mut().enumerate() {
+            let at = (row, col);
+            if from.is_some_and(|(from, _)| at < from) || to.is_some_and(|(to, _)| at > to) {
+                continue;
+            }
+            // What the first and the last cell keep.
+            let part = |edge: Option<((usize, usize), usize)>| {
+                edge.filter(|(place, _)| *place == at)
+                    .map(|(_, offset)| text::split(&cell.content, offset))
+            };
+            let before = part(from).map(|(before, _)| before).unwrap_or_default();
+            let after = part(to).map(|(_, after)| after).unwrap_or_default();
+            cell.content = text::compact(before.into_iter().chain(after).collect());
+        }
+    }
+    left
 }
 fn mark_command(
     e: &mut EditorEngine,

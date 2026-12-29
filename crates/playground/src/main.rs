@@ -24,6 +24,7 @@ enum Route {
 fn App() -> Element {
     rsx! {
         dxcomp::Stylesheet {}
+        dxcomp::parts::Styles {}
         dxgraph::Stylesheet {}
         style { {include_str!("playground.css")} }
         Router::<Route> {}

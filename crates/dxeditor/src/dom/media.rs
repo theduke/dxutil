@@ -159,6 +159,7 @@ impl Media {
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("Upload failed"),
                     Some("reading") => "Reading file…",
+                    Some("choosing") if media.is_none() => "No image chosen yet",
                     _ if media.is_none() => "Upload interrupted",
                     _ if figure.has_attribute("data-image-error")
                         || resolved.is_some_and(Option::is_none) =>

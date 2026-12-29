@@ -1,4 +1,6 @@
-use crate::{Frame, TerminalLink, TerminalTheme, TerminalWriter, keyboard, platform};
+use crate::{
+    Frame, TerminalLink, TerminalTheme, TerminalWriter, keyboard, platform, styles::Style,
+};
 use dioxus::core::Task;
 use dioxus::prelude::*;
 use dxterm_core::{
@@ -188,6 +190,14 @@ pub fn TerminalView(
                         on_resize.call(size);
                         changed = true;
                     }
+                }
+            }
+            if pending.focus {
+                let target = focus_target.peek().clone();
+                #[cfg(not(feature = "native"))]
+                let target = target.or_else(|| host.peek().clone());
+                if let Some(target) = target {
+                    let _ = target.set_focus(true).await;
                 }
             }
             let mut completions = Vec::with_capacity(pending.frames.len());
@@ -453,7 +463,7 @@ pub fn TerminalView(
     );
     let input_id = format!("{id}-input");
     rsx! {
-        style { {include_str!("terminal.css")} }
+        Style {}
         div {
             id, class:"dxterm", role:"application", aria_label:"Interactive terminal", aria_roledescription:"terminal",
             tabindex:if cfg!(all(any(feature="web",feature="desktop"),not(feature="native"))) {"-1"} else {"0"},
@@ -667,13 +677,14 @@ fn InputSurface(
 ) -> Element {
     let input_id = id.clone();
     let end_id = id.clone();
+    let mut turn = use_signal(|| false);
     rsx! {textarea {
-        id, class:"dxterm-input",style,aria_label:"Terminal input",spellcheck:"false",autocapitalize:"off",autocomplete:"off",
+        id,value:platform::blank(turn()), class:"dxterm-input",style,aria_label:"Terminal input",spellcheck:"false",autocapitalize:"off",autocomplete:"off",
         onmounted:move |event|focus_target.set(Some(event.data())),
         oncompositionstart:move |_|composing.set(true),
         oncompositionupdate:move |event|preedit.set(event.data().data()),
-        oncompositionend:move |event| {composing.set(false);preedit.set(String::new());emit(on_input,event.data().data().into_bytes());platform::clear_textarea(&end_id);},
-        oninput:move |event| {if !*composing.peek() {let text=event.value();if !text.is_empty() {emit(on_input,text.into_bytes());}platform::clear_textarea(&input_id);}},
+        oncompositionend:move |event| {composing.set(false);preedit.set(String::new());emit(on_input,event.data().data().into_bytes());platform::clear_textarea(&end_id);if !cfg!(target_arch="wasm32") {turn.toggle();}},
+        oninput:move |event| {if !*composing.peek() {let text=platform::typed(event.value());if !text.is_empty() {emit(on_input,text.into_bytes());}platform::clear_textarea(&input_id);if !cfg!(target_arch="wasm32") {turn.toggle();}}},
         onpaste:move |event| {if let Some(text)=platform::paste(&event) {event.prevent_default();emit(on_input,model.peek().paste(&text));}},
     }}
 }

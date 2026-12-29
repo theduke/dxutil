@@ -111,11 +111,11 @@ impl Renderer {
         if plan.full || plan.structure_changed || list_changed || self.blocks.is_empty() {
             let mut live = BTreeSet::new();
             self.group(
-                &doc,
                 &group,
                 model::children(e.document(), None)
                     .map(Vec::as_slice)
                     .unwrap_or_default(),
+                crate::ListDepth::default(),
                 e,
                 composing,
                 &mut live,
@@ -152,13 +152,16 @@ impl Renderer {
     }
     fn group(
         &mut self,
-        doc: &Document,
         group: &Element,
         nodes: &[ComponentNode],
+        depth: crate::ListDepth,
         e: &EditorEngine,
         composing: Option<&InlineContainerRef>,
         live: &mut BTreeSet<String>,
     ) -> Result<(), JsValue> {
+        let Some(doc) = &group.owner_document() else {
+            return Ok(());
+        };
         let mut number = 0u64;
         let mut previous_numbered = false;
         for (index, block) in nodes.iter().enumerate() {
@@ -193,7 +196,7 @@ impl Renderer {
                     start.unwrap_or(1)
                 };
                 el.set_attribute("data-list", "numbered")?;
-                el.set_attribute("data-number", &format!("{number}."))?;
+                el.set_attribute("data-number", &depth.marker(number))?;
             } else if kind == "bulleted_list_item" {
                 el.set_attribute("data-list", "bullet")?;
                 el.remove_attribute("data-number")?;
@@ -219,7 +222,8 @@ impl Renderer {
                 } else {
                     group.remove_attribute("hidden")?;
                 }
-                self.group(doc, &group, &children.content, e, composing, live)?;
+                let depth = depth.inside(kind == "numbered_list_item");
+                self.group(&group, &children.content, depth, e, composing, live)?;
             } else if let Some(old) = old {
                 park_islands(&old);
                 old.remove();
@@ -886,7 +890,7 @@ fn mark(doc: &Document, m: &ComponentMark) -> Result<Option<Element>, JsValue> {
         }
         "entity_link" => {
             if let Some(id) = m.attrs.get("entity_id").and_then(|v| v.as_str()) {
-                el.set_attribute("href", &format!("semantic:entity:{id}"))?;
+                el.set_attribute("href", &crate::entity_url(id))?;
                 el.set_attribute("data-entity-id", id)?;
                 el.set_class_name("dxeditor-engine__entity-link");
             }
@@ -942,7 +946,7 @@ pub fn render_inline(
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
                 atom.set_attribute("data-semantic-mention", id)?;
-                atom.set_attribute("href", &format!("semantic:entity:{id}"))?;
+                atom.set_attribute("href", &crate::entity_url(id))?;
                 atom.set_class_name("dxeditor-engine__mention dxeditor-engine__entity-link");
                 atom.set_text_content(Some(&format!(
                     "@{}",

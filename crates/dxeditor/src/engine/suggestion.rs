@@ -15,6 +15,8 @@ pub struct SuggestionState {
     pub active_index: usize,
     pub generation: u64,
     pub searching: bool,
+    /// Why nothing could be searched.
+    pub error: Option<String>,
     dismissed: Option<TriggerMatch>,
 }
 impl SuggestionState {
@@ -34,6 +36,7 @@ impl SuggestionState {
         self.generation = self.generation.wrapping_add(1);
         self.active = next;
         self.items.clear();
+        self.error = None;
         self.active_index = 0;
         self.searching = self.active.is_some();
         true
@@ -43,12 +46,14 @@ impl SuggestionState {
             self.dismissed = Some(active);
         }
         self.items.clear();
+        self.error = None;
         self.searching = false;
         self.generation = self.generation.wrapping_add(1);
     }
     pub fn close(&mut self) {
         self.active = None;
         self.items.clear();
+        self.error = None;
         self.searching = false;
         self.generation = self.generation.wrapping_add(1);
     }
@@ -57,9 +62,15 @@ impl SuggestionState {
             return false;
         }
         self.items = items;
+        self.error = None;
         self.active_index = self.items.iter().position(selectable).unwrap_or(0);
         self.searching = false;
         true
+    }
+    pub fn fail(&mut self, generation: u64, error: String) {
+        if self.set_items(generation, Vec::new()) {
+            self.error = Some(error);
+        }
     }
     pub fn step(&mut self, delta: i32) {
         let indices = self

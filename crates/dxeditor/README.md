@@ -28,7 +28,19 @@ fn App() -> Element {
 }
 ```
 
-Editor components include their styles.
+Editor components include their styles. A host with cascade layers provides
+the context `dxeditor::StyleLayer("name")`, and they go into that layer.
+
+A host in which Escape closes what opened last, such as a dialog around an editor, provides
+the context `dxeditor::DismissLayer(hook)` with its own hook. The menus of the editor then take
+part in that order, so that Escape closes a menu and not the dialog.
+
+Buttons that stand outside of the editor, such as in the foot of a dialog, format
+its text through a `FormatBar`: `use_format_bar(shown)` in a component around both. While they
+are shown, the editor has no bar of its own for a finger.
+
+Menus lie in the top layer of the browser, so a box around the editor that scrolls, clips or
+is transformed does not cut them.
 
 ## Editor APIs
 
@@ -44,7 +56,11 @@ Editor components include their styles.
 `EditorCatalog::graph_node()` for rich node content without nested graphs, or
 add block kinds of your own with `EditorCatalog::register_block`. `IslandRegistry`
 mounts your Dioxus components inside blocks. `EntityLinkExtension` supplies entity search,
-preview, and open callbacks; entity links use `semantic:entity:<id>` URLs.
+preview, and open callbacks; entity links use `semantic:entity:<id>` URLs. Set
+`host_entity_create` where `on_event` answers `EntityCreateRequest`: only there the editor
+offers to create an entity.
+`is_safe_url` is the one rule for the addresses of links, `is_browser_url` leaves out entities.
+Markdown with other addresses can be edited: such a link or image is kept as its source.
 
 Read-only `MarkdownEditor`, `Editor` and `DocumentView` take `images_as_links` for
 text from authors who must not make the reader's browser load an address.
@@ -52,7 +68,8 @@ text from authors who must not make the reader's browser load an address.
 `on_ready` provides a `ComponentEditorHandle` for commands, undo/redo, insertion,
 snapshots, and document replacement. `on_change` emits a validated
 `ComponentChange` containing the document, revision, and dirty block IDs.
-`on_invalid_change` reports invalid edits. Use `external_revision` to acknowledge
+`on_invalid_change` reports edits that the catalog does not allow, with the document,
+so that a host can keep what was typed. Use `external_revision` to acknowledge
 controlled updates and `HistoryPolicy` to choose replacement undo behavior.
 
 ## Features and platforms
