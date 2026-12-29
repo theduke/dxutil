@@ -503,7 +503,7 @@ mod web {
         position::{Side, Size},
         raise,
     };
-    use crate::{EditorCatalog, SuggestionQueryContext};
+    use crate::{EditorCatalog, SuggestionAnswer, SuggestionQueryContext};
     use dioxus::core::Task;
     use dioxus::web::WebEventExt;
     use std::cell::RefCell;
@@ -569,6 +569,8 @@ mod web {
                     return;
                 }
                 callback_runtime.in_scope(component_scope, || {
+                    // Asked once the rest is applied, as an answer at hand shows a newer state.
+                    let mut asked = None;
                     for output in outputs {
                         match output {
                             EngineOutput::Changed { .. } => {
@@ -610,49 +612,46 @@ mod web {
                                 generation,
                                 trigger,
                                 query,
-                            } => {
-                                if let Some(task) = query_task.borrow_mut().take() {
-                                    task.cancel();
-                                }
-                                let provider = trigger
-                                    .chars()
-                                    .next()
-                                    .and_then(|trigger| providers.peek().provider(trigger));
-                                let weak = weak.clone();
-                                let alive = alive.clone();
-                                let task = spawn(async move {
-                                    futures_timer::Delay::new(std::time::Duration::from_millis(
-                                        120,
-                                    ))
-                                    .await;
-                                    let items = if let Some(provider) = provider {
-                                        provider
-                                            .query(SuggestionQueryContext {
-                                                query,
-                                                catalog: EditorCatalog::composer(),
-                                            })
-                                            .await
-                                    } else {
-                                        Vec::new()
-                                    };
-                                    if !alive.get() {
-                                        return;
-                                    }
-                                    let Some(runtime) = weak.upgrade() else {
-                                        return;
-                                    };
-                                    let Some(host) = runtime.borrow().clone() else {
-                                        return;
-                                    };
-                                    let engine = host.borrow().engine.clone();
-                                    let output =
-                                        engine.borrow_mut().set_suggestion_items(generation, items);
-                                    DomHost::publish(&host, output);
-                                });
-                                query_task.borrow_mut().replace(task);
-                            }
+                            } => asked = Some((generation, trigger, query)),
                             _ => {}
                         }
+                    }
+                    let Some((generation, trigger, query)) = asked else {
+                        return;
+                    };
+                    if let Some(task) = query_task.borrow_mut().take() {
+                        task.cancel();
+                    }
+                    let provider = trigger
+                        .chars()
+                        .next()
+                        .and_then(|trigger| providers.peek().provider(trigger));
+                    let answer = match provider {
+                        Some(provider) => provider.answer(SuggestionQueryContext {
+                            query,
+                            catalog: EditorCatalog::composer(),
+                        }),
+                        None => SuggestionAnswer::Now(Vec::new()),
+                    };
+                    let weak = weak.clone();
+                    let alive = alive.clone();
+                    let debounce = futures_timer::Delay::new(std::time::Duration::from_millis(120));
+                    let search = answer.deliver(debounce, move |update| {
+                        if !alive.get() {
+                            return;
+                        }
+                        let Some(runtime) = weak.upgrade() else {
+                            return;
+                        };
+                        let Some(host) = runtime.borrow().clone() else {
+                            return;
+                        };
+                        let engine = host.borrow().engine.clone();
+                        let output = engine.borrow_mut().update_suggestions(generation, update);
+                        DomHost::publish(&host, output);
+                    });
+                    if let Some(search) = search {
+                        query_task.borrow_mut().replace(spawn(search));
                     }
                 });
             }) as Rc<dyn Fn(Vec<EngineOutput>)>
@@ -825,8 +824,9 @@ mod web {
                 div { class: "dxeditor__overlays", "data-dxeditor-overlays": "",
                     if let Some(suggestion) = listbox {
                         div { id: suggestion.listbox_id.clone(), class: "dx-composer-suggestions", role: "listbox", aria_label: "Suggestions", style: list_style, popover: "manual", onmounted: move |event| raise(&event),
-                            if suggestion.searching { div { role: "status", "Searching…" } }
-                            else if suggestion.items.is_empty() { div { role: "status", "No suggestions" } }
+                            if suggestion.items.is_empty() {
+                                div { role: "status", if suggestion.searching { "Searching…" } else { "No suggestions" } }
+                            }
                             for (index, item) in suggestion.items.iter().enumerate() {
                                 if let Some(group) = item.data.get("group").and_then(serde_json::Value::as_str).filter(|group| index == 0 || suggestion.items[index - 1].data.get("group").and_then(serde_json::Value::as_str) != Some(*group)) {
                                     div { class: "dx-composer-group", role: "presentation", "{group}" }

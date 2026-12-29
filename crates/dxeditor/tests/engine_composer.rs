@@ -2,8 +2,18 @@ use dxeditor::engine::{
     Command, EditorEngine, EditorSelection, EngineInput, EngineOptions, EngineOutput,
     InlineContainerRef, Profile, TextPoint, TextRange, model,
 };
-use dxeditor::{EditorCatalog, profiles::composer::*};
+use dxeditor::{
+    EditorCatalog, SuggestionAnswer, SuggestionItem, SuggestionUpdate, profiles::composer::*,
+};
+use futures::{
+    FutureExt, StreamExt,
+    channel::{mpsc, oneshot},
+    executor::LocalPool,
+    future,
+    task::LocalSpawnExt,
+};
 use serde_json::json;
+use std::{cell::RefCell, rc::Rc};
 
 fn fixture() -> ComposerValue {
     ComposerValue {
@@ -173,4 +183,94 @@ fn composed_text_stays_in_its_line_when_the_host_adds_others() {
         let value = blocks_to_composer(engine.document());
         assert_eq!(composer_plain_text(&value), expected, "{name}");
     }
+}
+
+fn suggestion(id: &str) -> SuggestionItem {
+    SuggestionItem {
+        id: id.into(),
+        label: id.into(),
+        description: None,
+        icon: None,
+        data: json!({}),
+        priority: 0,
+    }
+}
+
+fn ids(e: &EditorEngine) -> Vec<&str> {
+    e.suggestion().items.iter().map(|i| i.id.as_str()).collect()
+}
+
+#[test]
+fn an_answer_at_hand_needs_no_timer() {
+    let shown = Rc::new(RefCell::new(Vec::new()));
+    let log = shown.clone();
+    let search = SuggestionAnswer::Now(vec![suggestion("a")])
+        .deliver(future::pending(), move |update| {
+            log.borrow_mut().push(update)
+        });
+    assert!(search.is_none());
+    assert_eq!(
+        *shown.borrow(),
+        vec![SuggestionUpdate::All(vec![suggestion("a")])]
+    );
+}
+
+/// The debounce is the test's to end, so no time passes.
+#[test]
+fn each_list_is_shown_as_it_comes_and_an_older_query_takes_none() {
+    let mut pool = LocalPool::new();
+    let engine = Rc::new(RefCell::new(engine(&ComposerValue::default())));
+    engine.borrow_mut().set_suggestion_triggers(vec!['@']);
+    let type_text = |text: &str| {
+        engine
+            .borrow_mut()
+            .handle(EngineInput::InsertText { text: text.into() });
+        engine.borrow().suggestion().generation
+    };
+    let ask = |generation: u64| {
+        let (debounce, waited) = oneshot::channel::<()>();
+        let (lists, rest) = mpsc::unbounded();
+        let shown = engine.clone();
+        let search = SuggestionAnswer::Later {
+            at_hand: Vec::new(),
+            rest: rest.boxed_local(),
+        }
+        .deliver(waited.map(|_| ()), move |update| {
+            shown.borrow_mut().update_suggestions(generation, update);
+        })
+        .unwrap();
+        (debounce, lists, search)
+    };
+
+    let generation = type_text("@a");
+    let (debounce, lists, search) = ask(generation);
+    pool.spawner().spawn_local(search).unwrap();
+    debounce.send(()).unwrap();
+    lists.unbounded_send(vec![suggestion("ab")]).unwrap();
+    pool.run_until_stalled();
+    assert_eq!(ids(&engine.borrow()), ["ab"]);
+    assert!(engine.borrow().suggestion().searching);
+
+    // Typed on: the row that still matches stays, and the old search has no say.
+    type_text("b");
+    assert_eq!(ids(&engine.borrow()), ["ab"]);
+    lists.unbounded_send(vec![suggestion("ax")]).unwrap();
+    pool.run_until_stalled();
+    assert_eq!(ids(&engine.borrow()), ["ab"]);
+
+    let generation = engine.borrow().suggestion().generation;
+    let (debounce, lists, search) = ask(generation);
+    pool.spawner().spawn_local(search).unwrap();
+    debounce.send(()).unwrap();
+    lists.unbounded_send(vec![suggestion("ab")]).unwrap();
+    pool.run_until_stalled();
+    // A list that comes later does not move the chosen row to another one.
+    lists
+        .unbounded_send(vec![suggestion("abc"), suggestion("ab")])
+        .unwrap();
+    drop(lists);
+    pool.run_until_stalled();
+    let engine = engine.borrow();
+    assert_eq!(engine.suggestion().selected().unwrap().id, "ab");
+    assert!(!engine.suggestion().searching);
 }

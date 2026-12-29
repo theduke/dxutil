@@ -18,6 +18,10 @@ pub struct SuggestionState {
     /// Why nothing could be searched.
     pub error: Option<String>,
     dismissed: Option<TriggerMatch>,
+    /// A list for this query is here.
+    answered: bool,
+    /// The user moved the selection in this query.
+    moved: bool,
 }
 impl SuggestionState {
     pub fn update(&mut self, next: Option<TriggerMatch>) -> bool {
@@ -39,6 +43,33 @@ impl SuggestionState {
         self.error = None;
         self.active_index = 0;
         self.searching = self.active.is_some();
+        self.answered = false;
+        self.moved = false;
+        true
+    }
+    /// Like `update`, but while the same trigger is typed on, the rows that still match stay
+    /// usable until the next list is there.
+    pub fn refine(&mut self, next: Option<TriggerMatch>) -> bool {
+        let kept = match (&self.active, &next) {
+            (Some(open), Some(next))
+                if open.trigger == next.trigger && open.range.anchor == next.range.anchor =>
+            {
+                self.items
+                    .iter()
+                    .filter(|item| fuzzy_score(&next.query, &item.label).is_some())
+                    .cloned()
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        if !self.update(next) {
+            return false;
+        }
+        if self.active.is_some() {
+            self.items = kept;
+            self.first();
+            self.moved = false;
+        }
         true
     }
     pub fn dismiss(&mut self) {
@@ -57,15 +88,46 @@ impl SuggestionState {
         self.searching = false;
         self.generation = self.generation.wrapping_add(1);
     }
+    /// The whole answer to the query of `generation`; an older one is dropped.
     pub fn set_items(&mut self, generation: u64, items: Vec<SuggestionItem>) -> bool {
+        let set = self.set_partial_items(generation, items);
+        if set {
+            self.searching = false;
+        }
+        set
+    }
+    /// A list with more to come. The chosen row stays chosen where it is still listed, unless
+    /// it is only the first one of rows left from the query before.
+    pub fn set_partial_items(&mut self, generation: u64, items: Vec<SuggestionItem>) -> bool {
         if self.generation != generation || self.active.is_none() {
             return false;
         }
+        let chosen = (self.answered || self.moved)
+            .then(|| self.selected().map(|item| item.id.clone()))
+            .flatten();
         self.items = items;
         self.error = None;
-        self.active_index = self.items.iter().position(selectable).unwrap_or(0);
-        self.searching = false;
+        self.active_index = chosen
+            .and_then(|id| {
+                self.items
+                    .iter()
+                    .position(|item| item.id == id && selectable(item))
+            })
+            .or_else(|| self.items.iter().position(selectable))
+            .unwrap_or(0);
+        self.answered = true;
         true
+    }
+    /// Nothing more comes. Rows that no list of this query confirmed are dropped.
+    pub fn finish(&mut self, generation: u64) {
+        if self.generation != generation || self.active.is_none() {
+            return;
+        }
+        if !self.answered {
+            self.items.clear();
+            self.active_index = 0;
+        }
+        self.searching = false;
     }
     pub fn fail(&mut self, generation: u64, error: String) {
         if self.set_items(generation, Vec::new()) {
@@ -87,15 +149,18 @@ impl SuggestionState {
             .position(|i| *i == self.active_index)
             .unwrap_or(0) as i32;
         self.active_index = indices[(current + delta).rem_euclid(indices.len() as i32) as usize];
+        self.moved = true;
     }
     pub fn first(&mut self) {
         if let Some(i) = self.items.iter().position(selectable) {
             self.active_index = i;
+            self.moved = true;
         }
     }
     pub fn last(&mut self) {
         if let Some(i) = self.items.iter().rposition(selectable) {
             self.active_index = i;
+            self.moved = true;
         }
     }
     pub fn selected(&self) -> Option<&SuggestionItem> {

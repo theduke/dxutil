@@ -85,7 +85,8 @@ pub use migrate::{
 pub use protocol::{EngineEvent, HistoryPolicy, MentionSuggestion};
 pub use styles::{BLOCK_STYLES, StyleLayer};
 pub use suggestion::{
-    SuggestionItem, SuggestionProvider, SuggestionQueryContext, SuggestionRegistry,
+    SuggestionAnswer, SuggestionItem, SuggestionProvider, SuggestionQueryContext,
+    SuggestionRegistry, SuggestionUpdate,
 };
 
 #[derive(Debug, thiserror::Error)]

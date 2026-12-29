@@ -515,6 +515,23 @@ impl EditorEngine {
         self.suggestion.set_items(generation, items);
         self.publish_ui(Vec::new())
     }
+    /// Shows a step of a provider's answer to the query of `generation`.
+    pub fn update_suggestions(
+        &mut self,
+        generation: u64,
+        update: crate::SuggestionUpdate,
+    ) -> Vec<EngineOutput> {
+        match update {
+            crate::SuggestionUpdate::All(items) => {
+                return self.set_suggestion_items(generation, items);
+            }
+            crate::SuggestionUpdate::Partial(items) => {
+                self.suggestion.set_partial_items(generation, items);
+            }
+            crate::SuggestionUpdate::Done => self.suggestion.finish(generation),
+        }
+        self.publish_ui(Vec::new())
+    }
     pub fn availability(&self, command: &Command) -> CommandAvailability {
         if self.options.read_only && command.mutates() {
             return CommandAvailability::Disabled("Read-only document".into());
@@ -1497,6 +1514,8 @@ impl EditorEngine {
                 self.suggestion.close();
             }
             false
+        } else if self.profile == Profile::Composer {
+            self.suggestion.refine(next)
         } else {
             self.suggestion.update(next)
         };
