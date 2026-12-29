@@ -131,6 +131,68 @@ fn Problem(id: String, text: Option<String>) -> Element {
     }
 }
 
+/// Counts the controls below that show a problem with what is in them.
+#[derive(Clone, Copy, PartialEq)]
+pub struct FieldProblems {
+    count: Signal<usize>,
+    /// Of a form around this one.
+    outer: Option<CopyValue<FieldProblems>>,
+}
+
+impl FieldProblems {
+    /// Whether a control below shows a problem. A form must not save then: the value it has
+    /// is not what the field shows.
+    pub fn any(&self) -> bool {
+        self.count() > 0
+    }
+
+    /// How many controls below show a problem.
+    pub fn count(&self) -> usize {
+        (self.count)()
+    }
+
+    fn add(mut self, change: isize) {
+        // The form may be gone already when its fields go.
+        if let Ok(mut count) = self.count.try_write() {
+            *count = count.saturating_add_signed(change);
+        }
+        if let Some(outer) = self
+            .outer
+            .and_then(|outer| outer.try_read().ok().map(|it| *it))
+        {
+            outer.add(change);
+        }
+    }
+}
+
+/// For a form that saves with a button of its own: call it in the component that has the
+/// button and renders the fields.
+pub fn use_field_problems() -> FieldProblems {
+    let count = use_signal(|| 0);
+    let outer = use_hook(|| try_consume_context::<FieldProblems>().map(CopyValue::new));
+    use_context_provider(|| FieldProblems { count, outer })
+}
+
+/// Tells the forms around a control whether it shows a problem.
+fn use_report_problem(has_problem: bool) {
+    let form = use_hook(try_consume_context::<FieldProblems>);
+    let mut told = use_hook(|| CopyValue::new(false));
+    use_effect(use_reactive!(|has_problem| {
+        if let Some(form) = form
+            && told.replace(has_problem) != has_problem
+        {
+            form.add(if has_problem { 1 } else { -1 });
+        }
+    }));
+    use_drop(move || {
+        if let Some(form) = form
+            && *told.peek()
+        {
+            form.add(-1);
+        }
+    });
+}
+
 /// Keeps the controls of a composed control from taking the id and label of the field.
 #[component]
 pub(crate) fn Unlabelled(children: Element) -> Element {

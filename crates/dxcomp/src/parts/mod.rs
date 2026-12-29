@@ -43,8 +43,9 @@ pub use dialog::*;
 pub use drag::*;
 pub use drop_zone::{DropZone, FileButton, FileRules};
 pub use field::{
-    Autofill, Checkbox, Choice, Field, Input, InputKind, NumberInput, PasswordInput, RadioGroup,
-    Stepper, Switch, TextArea, TimeInput, TypedValue, use_typed_value,
+    Autofill, Checkbox, Choice, Field, FieldProblems, Input, InputKind, NumberInput, PasswordInput,
+    RadioGroup, Stepper, Switch, TextArea, TimeInput, TypedValue, use_field_problems,
+    use_typed_value,
 };
 pub use floating::{Align, Anchor, Floating, FocusUse, Placement, Side, TabEnd, place};
 pub use hover_card::HoverCard;

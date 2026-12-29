@@ -6,15 +6,15 @@ use super::field::{Input, InputKind, Unlabelled, use_wiring};
 use super::{Popover, Size, Slider, SliderTrack};
 use crate::dom::use_node_ref;
 
-/// A colour as `#rrggbb`: a sample that opens sliders, and the code as text.
+/// A colour as `#rrggbb` or, with transparency, `#rrggbbaa`: a sample that opens sliders, and the code as text.
 #[component]
 pub fn ColorField(
     /// Names it outside of a [`Field`](super::Field).
     #[props(default)]
     label: Option<String>,
-    /// `#rrggbb` or `#rgb`. Anything else counts as no colour.
+    /// `#rrggbb`, `#rrggbbaa` or `#rgb`. Anything else counts as no colour.
     value: String,
-    /// Each complete colour as `#rrggbb`, also while a slider moves.
+    /// Each complete colour, also while a slider moves. The sliders keep the transparency.
     on_change: Callback<String>,
     /// Name and code of colours to offer.
     #[props(default)]
@@ -72,7 +72,7 @@ pub fn ColorField(
                 Unlabelled { Mixer { value: colour.unwrap_or_else(|| "#808080".into()), samples, on_change } }
             }
             Input {
-                label, value: shown, kind: InputKind::Code, size, disabled, placeholder: "#rrggbb", max_length: 7,
+                label, value: shown, kind: InputKind::Code, size, disabled, placeholder: "#rrggbb", max_length: 9,
                 on_input: move |text: String| {
                     if let Some(next) = code(&text) && next != before {
                         on_change.call(next);
@@ -85,7 +85,7 @@ pub fn ColorField(
     }
 }
 
-/// `#rrggbb` for a complete code, with or without `#`.
+/// `#rrggbb` or `#rrggbbaa` for a complete code, with or without `#`.
 fn code(text: &str) -> Option<String> {
     let digits = text.trim().trim_start_matches('#').to_lowercase();
     if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -101,33 +101,45 @@ fn code(text: &str) -> Option<String> {
                     text
                 }),
         ),
-        6 => Some(format!("#{digits}")),
+        6 | 8 => Some(format!("#{digits}")),
         _ => None,
     }
 }
 
-/// Hue in degrees, saturation and lightness in per cent.
+/// Hue in degrees, saturation and lightness in per cent, and the two digits of the
+/// transparency, which the sliders do not change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Mix {
     hue: f64,
     saturation: f64,
     lightness: f64,
+    alpha: Option<u8>,
 }
 
 impl Mix {
     fn from_code(text: &str) -> Self {
-        let colour: Srgb<u8> = text.parse().unwrap_or_default();
+        let (colour, alpha) = match text.len() {
+            9 => text.split_at_checked(7).unwrap_or((text, "")),
+            _ => (text, ""),
+        };
+        let colour: Srgb<u8> = colour.parse().unwrap_or_default();
         let colour = Hsl::from_color(colour.into_format::<f64>());
         Self {
             hue: colour.hue.into_positive_degrees().round(),
             saturation: (colour.saturation * 100.0).round(),
             lightness: (colour.lightness * 100.0).round(),
+            alpha: u8::from_str_radix(alpha, 16).ok(),
         }
     }
 
     fn code(self) -> String {
         let colour = Hsl::new(self.hue, self.saturation / 100.0, self.lightness / 100.0);
-        format!("#{:x}", Srgb::from_color(colour).into_format::<u8>())
+        let alpha = self.alpha.map(|alpha| format!("{alpha:02x}"));
+        format!(
+            "#{:x}{}",
+            Srgb::from_color(colour).into_format::<u8>(),
+            alpha.unwrap_or_default()
+        )
     }
 
     fn css(self) -> String {
@@ -209,13 +221,21 @@ mod tests {
         for (text, expected) in [
             ("#1A73e8", Some("#1a73e8")),
             ("fa0", Some("#ffaa00")),
+            ("#11223380", Some("#11223380")),
             ("#12345", None),
             ("#ggg", None),
             ("", None),
         ] {
             assert_eq!(code(text).as_deref(), expected, "{text}");
         }
-        for text in ["#000000", "#ffffff", "#808080", "#ff0000", "#0000ff"] {
+        for text in [
+            "#000000",
+            "#ffffff",
+            "#808080",
+            "#ff0000",
+            "#0000ff",
+            "#80808080",
+        ] {
             assert_eq!(Mix::from_code(text).code(), text);
         }
     }

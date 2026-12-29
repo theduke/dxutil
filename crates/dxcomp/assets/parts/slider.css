@@ -164,7 +164,11 @@
     margin: 0;
     padding: 0;
     border: 1px solid color-mix(in oklab, var(--dx-text) 25%, transparent);
-    background: var(--c, var(--dx-surface-raised));
+    /* A check pattern below, which a transparent colour lets through. */
+    background:
+      linear-gradient(var(--c, transparent) 0 0),
+      repeating-conic-gradient(color-mix(in oklab, var(--dx-text) 25%, transparent) 0 25%, transparent 0 50%) 0 0 / 8px 8px,
+      var(--dx-surface-raised);
     appearance: none;
     cursor: pointer;
     forced-color-adjust: none;

@@ -4,7 +4,7 @@ use time::Time;
 
 use super::raw::{RawField, attr};
 use super::text::Frame;
-use super::{Problem, use_wiring};
+use super::{Problem, use_report_problem, use_wiring};
 use crate::dom::{NodeRef, use_node_ref};
 use crate::parts::{Icon, IconButton, Size};
 use dxutil::id::use_unique_id;
@@ -97,20 +97,107 @@ struct Draft {
     text: String,
     /// The value of the owner at that moment.
     before: Option<f64>,
+    /// The value from before the edit, then each value the owner was told since. An owner
+    /// that saves first may show any of them late.
+    told: Vec<Option<f64>>,
 }
 
 impl Draft {
     /// Whether it is still newer than the value of the owner.
     fn holds(&self, value: Option<f64>, whole: bool) -> bool {
-        self.before == value || parse(&self.text, whole).is_ok_and(|parsed| parsed == value)
+        self.before == value
+            || self.told.contains(&value)
+            || parse(&self.text, whole).is_ok_and(|parsed| parsed == value)
+    }
+}
+
+/// The text in the field while it may differ from the value.
+///
+/// A text that cannot be taken leaves the value as it was before the edit: what was typed on
+/// the way to it, such as the 7 of a refused 72, is taken back.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Editing(Option<Draft>);
+
+impl Editing {
+    fn draft(&self, value: Option<f64>, whole: bool) -> Option<&Draft> {
+        self.0.as_ref().filter(|draft| draft.holds(value, whole))
+    }
+
+    fn text(&self, value: Option<f64>, whole: bool) -> Option<&str> {
+        self.draft(value, whole).map(|draft| draft.text.as_str())
+    }
+
+    fn problem(&self, value: Option<f64>, whole: bool, range: Range) -> Option<String> {
+        problem(self.text(value, whole)?, whole, range)
+    }
+
+    /// Returns what the owner has to be told.
+    fn typed(
+        &mut self,
+        text: String,
+        value: Option<f64>,
+        whole: bool,
+        range: Range,
+    ) -> Option<Option<f64>> {
+        let mut told = self
+            .draft(value, whole)
+            .map_or_else(|| vec![value], |draft| draft.told.clone());
+        let next = match parse(&text, whole) {
+            Ok(next) if next.is_none_or(|next| range.clamp(next) == next) => next,
+            _ => told[0],
+        };
+        let send = (told.last() != Some(&next)).then_some(next);
+        told.extend(send);
+        self.0 = Some(Draft {
+            text,
+            before: value,
+            told,
+        });
+        send
+    }
+
+    /// The field is left. A text that cannot be taken stays, with its reason.
+    fn leave(&mut self, value: Option<f64>, whole: bool, range: Range) {
+        if self.problem(value, whole, range).is_none() {
+            self.0 = None;
+        }
+    }
+
+    /// Drops a text that cannot be taken. False if there is none.
+    fn discard(&mut self, value: Option<f64>, whole: bool, range: Range) -> bool {
+        let refused = self.problem(value, whole, range).is_some();
+        if refused {
+            self.0 = None;
+        }
+        refused
+    }
+
+    /// Goes from what is in the field, also if that was not allowed.
+    fn step(
+        &mut self,
+        steps: f64,
+        value: Option<f64>,
+        whole: bool,
+        range: Range,
+    ) -> Option<Option<f64>> {
+        let draft = self.draft(value, whole);
+        let told = draft.and_then(|draft| draft.told.last().copied());
+        let from = draft
+            .and_then(|draft| parse(&draft.text, whole).ok().flatten())
+            .or(value);
+        let next = Some(range.step(from, steps));
+        self.0 = None;
+        (next != told.unwrap_or(value)).then_some(next)
     }
 }
 
 /// A number. The arrow keys go one step up and down, Page Up and Page Down ten.
 ///
 /// `on_change` gets each number that is typed and allowed, and `None` for an empty field. A
-/// number out of range moves into it when the user leaves the field; a text that is no number
-/// stays. As long as a text cannot be taken, the field says below it why.
+/// text that cannot be taken (no number, or out of range) stays in the field with the reason
+/// below it, and `on_change` gets the value from before the edit again. Escape drops such a
+/// text. Only the arrows and buttons stop at a limit. A form that saves with a button of its
+/// own asks [`use_field_problems`](super::use_field_problems) whether it may.
 #[component]
 pub fn NumberInput(
     /// Names it outside of a [`Field`](super::Field).
@@ -162,14 +249,12 @@ fn Number(
 ) -> Element {
     let own_node = use_node_ref();
     let node = node.unwrap_or(own_node);
-    let mut draft = use_signal(|| None::<Draft>);
+    let mut editing = use_signal(Editing::default);
     let mut wiring = use_wiring(label, disabled, read_only);
     let fixed = wiring.disabled || wiring.read_only;
 
-    let text = draft()
-        .filter(|draft| draft.holds(value, whole))
-        .map(|draft| draft.text);
-    let problem = text.as_deref().and_then(|text| problem(text, whole, range));
+    let problem = editing.read().problem(value, whole, range);
+    use_report_problem(problem.is_some());
     let problem_id = use_unique_id("dxc-number-problem");
     if problem.is_some() {
         wiring.invalid = true;
@@ -177,45 +262,24 @@ fn Number(
         let all = [Some(problem_id.clone()), others];
         wiring.describedby = Some(all.into_iter().flatten().collect::<Vec<_>>().join(" "));
     }
-    let text = text.unwrap_or_else(|| show(value));
+    let text = editing
+        .read()
+        .text(value, whole)
+        .map_or_else(|| show(value), str::to_owned);
 
     let on_input = use_callback(move |text: String| {
-        if let Ok(next) = parse(&text, whole)
-            && next.is_none_or(|next| range.clamp(next) == next)
-            && next != value
-        {
+        let send = editing.write().typed(text, value, whole, range);
+        if let Some(next) = send {
             on_change.call(next);
         }
-        draft.set(Some(Draft {
-            text,
-            before: value,
-        }));
     });
-    let leave = use_callback(move |()| {
-        let Some(last) = draft.peek().clone() else {
-            return;
-        };
-        if let Ok(next) = parse(&last.text, whole) {
-            draft.set(None);
-            let next = next.map(|next| range.clamp(next));
-            if last.holds(value, whole) && next != value {
-                on_change.call(next);
-            }
-        }
-    });
+    let leave = use_callback(move |()| editing.write().leave(value, whole, range));
     let go = use_callback(move |steps: f64| {
         if fixed {
             return;
         }
-        // From what is in the field, also if that was not allowed.
-        let from = draft
-            .peek()
-            .as_ref()
-            .and_then(|draft| parse(&draft.text, whole).ok().flatten())
-            .or(value);
-        let next = Some(range.step(from, steps));
-        draft.set(None);
-        if next != value {
+        let send = editing.write().step(steps, value, whole, range);
+        if let Some(next) = send {
             on_change.call(next);
         }
     });
@@ -225,8 +289,21 @@ fn Number(
             Key::ArrowDown => -1.0,
             Key::PageUp => 10.0,
             Key::PageDown => -10.0,
-            // No `preventDefault`: Enter also sends the form.
-            Key::Enter => return leave.call(()),
+            Key::Enter => {
+                // Enter also sends the form, which must not happen past a refused text.
+                if editing.peek().problem(value, whole, range).is_some() {
+                    event.prevent_default();
+                }
+                return leave.call(());
+            }
+            Key::Escape => {
+                // Only then: else it is for the dialog or menu around.
+                if editing.write().discard(value, whole, range) {
+                    event.prevent_default();
+                    event.stop_propagation();
+                }
+                return;
+            }
             _ => return,
         };
         if event.modifiers().is_empty() {
@@ -427,6 +504,58 @@ mod tests {
                     .unwrap_or_default()
                     .contains(names.unwrap_or_default())
             );
+        }
+    }
+
+    #[test]
+    fn only_a_text_that_can_be_taken_changes_the_value() {
+        let limit = (None, Some(64.0));
+        let least = (Some(10.0), None);
+        // Each key is typed text, or a key by its name.
+        for ((min, max), keys, stored, text, refused) in [
+            (limit, &["7", "72"][..], &[7.0, 50.0][..], "72", true),
+            (limit, &["7", "72", "Enter"], &[7.0, 50.0], "72", true),
+            (limit, &["7", "72", "Escape"], &[7.0, 50.0], "50", false),
+            (limit, &["7", "72", "Up"], &[7.0, 50.0, 64.0], "64", false),
+            (limit, &["6", "6x", "6"], &[6.0, 50.0, 6.0], "6", false),
+            (limit, &["6", "Enter"], &[6.0], "6", false),
+            (limit, &["64", "Up"], &[64.0], "64", false),
+            (least, &["1"], &[], "1", true),
+            (least, &["1", "15"], &[15.0], "15", false),
+        ] {
+            let range = Range {
+                min,
+                max,
+                step: 1.0,
+            };
+            let mut editing = Editing::default();
+            let mut value = Some(50.0);
+            let mut changes = Vec::new();
+            for key in keys {
+                let send = match *key {
+                    "Enter" => {
+                        editing.leave(value, true, range);
+                        None
+                    }
+                    "Escape" => {
+                        editing.discard(value, true, range);
+                        None
+                    }
+                    "Up" => editing.step(1.0, value, true, range),
+                    text => editing.typed(text.into(), value, true, range),
+                };
+                if let Some(next) = send {
+                    value = next;
+                    changes.extend(next);
+                }
+            }
+            assert_eq!(changes, stored, "{keys:?}");
+            let shown = editing
+                .text(value, true)
+                .map_or_else(|| show(value), str::to_owned);
+            assert_eq!(shown, text, "{keys:?}");
+            let problem = editing.problem(value, true, range);
+            assert_eq!(problem.is_some(), refused, "{keys:?}");
         }
     }
 
