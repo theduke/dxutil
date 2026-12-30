@@ -10,6 +10,11 @@ use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, rc::Rc};
 
+#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+mod native_text;
+#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+use native_text::NativeText;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ComposerSegment {
     Text(String),
@@ -412,13 +417,21 @@ fn native_editor(
     let mut current = use_signal(|| value.clone());
     let alive = use_hook(|| Rc::new(Cell::new(true)));
     let mut mounted = use_signal(|| None::<Rc<MountedData>>);
-    let value_writer = current;
+    let mut text = use_signal(|| NativeText::new(composer_plain_text(&value)));
     use_effect(use_reactive((&value,), move |(value,)| {
-        let mut writer = value_writer;
-        if *writer.peek() != value {
+        let mut writer = current;
+        let plain = composer_plain_text(&value);
+        if !text.write().take_echo(&plain) && *writer.peek() != value {
             writer.set(value);
+            text.write().replace(plain);
         }
     }));
+    // Runs after the render that emptied the textarea, see `NativeText::replace`.
+    use_effect(move || {
+        if text.read().restores() {
+            text.write().restore();
+        }
+    });
     let is_disabled = use_signal(|| disabled);
     let mut disabled_writer = is_disabled;
     use_effect(use_reactive((&disabled,), move |(disabled,)| {
@@ -428,6 +441,13 @@ fn native_editor(
     let ready_runtime = dioxus::core::Runtime::current();
     let ready_scope = dioxus::core::current_scope_id();
     use_hook(move || {
+        // A value from the handle or from a command: the textarea takes it over.
+        let replace = move |value: ComposerValue| {
+            let mut writer = current;
+            let mut text = text;
+            text.write().replace(composer_plain_text(&value));
+            writer.set(value);
+        };
         let handle = ComposerHandle {
             run: Rc::new(move |command| {
                 if !ready_alive.get() {
@@ -441,30 +461,24 @@ fn native_editor(
                             });
                         }
                     }
-                    HandleCommand::Value(value) => {
-                        let mut writer = current;
-                        writer.set(value);
-                    }
+                    HandleCommand::Value(value) => replace(value),
                     HandleCommand::AcceptSuggestion(_) | HandleCommand::DismissSuggestions => {}
                     _ if *is_disabled.peek() => {}
                     HandleCommand::Clear => {
-                        let mut writer = current;
                         let value = ComposerValue::default();
-                        writer.set(value.clone());
+                        replace(value.clone());
                         on_change.call(value);
                     }
-                    HandleCommand::Text(text) => {
+                    HandleCommand::Text(inserted) => {
                         let mut value = current.peek().clone();
-                        value.segments.push(ComposerSegment::Text(text));
-                        let mut writer = current;
-                        writer.set(value.clone());
+                        value.segments.push(ComposerSegment::Text(inserted));
+                        replace(value.clone());
                         on_change.call(value);
                     }
                     HandleCommand::Chip(chip) => {
                         let mut value = current.peek().clone();
                         value.segments.push(ComposerSegment::Chip(chip));
-                        let mut writer = current;
-                        writer.set(value.clone());
+                        replace(value.clone());
                         on_change.call(value);
                     }
                 });
@@ -477,9 +491,15 @@ fn native_editor(
         Style { css: styles::COMPOSER }
         div { class: "dx-composer-editor dx-composer-editor--fallback",
             textarea {
-                class: "dx-composer-content", value: composer_plain_text(&current.read()), placeholder, aria_label, disabled,
+                // By name, so not volatile: a re-render does not write what was typed back.
+                class: "dx-composer-content", "value": text.read().attribute(), placeholder, aria_label, disabled,
                 onmounted: move |event| mounted.set(Some(event.data())),
-                oninput: move |event| { let value = ComposerValue { segments: vec![ComposerSegment::Text(event.value())] }; current.set(value.clone()); on_change.call(value); },
+                oninput: move |event| {
+                    text.write().typed(event.value());
+                    let value = ComposerValue { segments: vec![ComposerSegment::Text(event.value())] };
+                    current.set(value.clone());
+                    on_change.call(value);
+                },
                 onkeydown: move |event| {
                     if disabled { return; }
                     let modifiers = event.modifiers();
