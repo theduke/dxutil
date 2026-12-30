@@ -243,8 +243,10 @@ fn ReadOnlyEntityLink(
 ) -> Element {
     let mut preview = use_signal(|| None::<crate::entity_link::EntityLinkPreview>);
     let mut request_generation = use_signal(|| 0_u64);
-    let href = crate::entity_url(&entity_id);
     let provider = entity_links.map(|extension| extension.provider());
+    let address = (provider.as_ref()).and_then(|provider| provider.address(&entity_id));
+    let has_address = address.is_some();
+    let href = address.unwrap_or_else(|| crate::entity_url(&entity_id));
     let open_provider = provider.clone();
     let open_entity_id = entity_id.clone();
     let preview_entity_id = entity_id.clone();
@@ -273,9 +275,10 @@ fn ReadOnlyEntityLink(
                 "data-semantic-entity-link": entity_id,
                 onclick: move |event| {
                     let Some(provider) = open_provider.clone() else { return };
-                    // With such a key the link is to open elsewhere, which the host decides.
+                    // With such a key the link is to open elsewhere: the browser or the host of
+                    // the window does that, if the link has an address to open.
                     let elsewhere = Modifiers::CONTROL | Modifiers::META | Modifiers::SHIFT;
-                    if event.modifiers().intersects(elsewhere) {
+                    if has_address && event.modifiers().intersects(elsewhere) {
                         return;
                     }
                     event.prevent_default();

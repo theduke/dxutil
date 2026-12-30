@@ -52,6 +52,12 @@ pub trait EntityLinkProvider {
     fn preview(&self, entity_id: String) -> LocalBoxFuture<'static, Option<EntityLinkPreview>>;
 
     fn open(&self, _entity_id: String) {}
+
+    /// The address of the page of the entity, if the host has one. A link to it is then a
+    /// real link, which can also be opened in a new tab.
+    fn address(&self, _entity_id: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Optional application extension for internal entity links.
