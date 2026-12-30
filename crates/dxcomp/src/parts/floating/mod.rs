@@ -244,6 +244,7 @@ pub(crate) fn FloatingText(
         div {
             class: "dxc-layer",
             popover: dom::TOP_LAYER.then_some("manual"),
+            "data-fallback": (!dom::TOP_LAYER).then_some("true"),
             onmounted: move |event| {
                 overlay.show(&event.data());
                 layer.set(event);
