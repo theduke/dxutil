@@ -273,6 +273,11 @@ fn ReadOnlyEntityLink(
                 "data-semantic-entity-link": entity_id,
                 onclick: move |event| {
                     let Some(provider) = open_provider.clone() else { return };
+                    // With such a key the link is to open elsewhere, which the host decides.
+                    let elsewhere = Modifiers::CONTROL | Modifiers::META | Modifiers::SHIFT;
+                    if event.modifiers().intersects(elsewhere) {
+                        return;
+                    }
                     event.prevent_default();
                     provider.open(open_entity_id.clone());
                 },
