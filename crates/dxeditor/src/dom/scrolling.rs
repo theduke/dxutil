@@ -47,6 +47,12 @@ pub(super) fn reveal_selection(root: &Element, engine: &EditorEngine) {
                 .ok()
                 .is_some_and(|value| matches!(value.as_str(), "auto" | "scroll"))
         };
+        // Most ancestors do not scroll. This runs for every key, so only the others are measured.
+        let down = scrollable("overflow-y") && element.scroll_height() > element.client_height();
+        let across = scrollable("overflow-x") && element.scroll_width() > element.client_width();
+        if !down && !across {
+            continue;
+        }
         let bounds = element.get_bounding_client_rect();
         let sx = if html.offset_width() > 0 {
             bounds.width() / f64::from(html.offset_width())
@@ -76,7 +82,7 @@ pub(super) fn reveal_selection(root: &Element, engine: &EditorEngine) {
         let viewport_bottom = (viewport_top
             + f64::from(element.client_height()) * if page { 1.0 } else { sy })
         .min(uncovered);
-        if scrollable("overflow-y") && element.scroll_height() > element.client_height() {
+        if down {
             let delta = outside(top, bottom, viewport_top, viewport_bottom) / sy;
             let before = element.scroll_top();
             element.set_scroll_top(before + delta.round() as i32);
@@ -84,7 +90,7 @@ pub(super) fn reveal_selection(root: &Element, engine: &EditorEngine) {
             top -= moved;
             bottom -= moved;
         }
-        if scrollable("overflow-x") && element.scroll_width() > element.client_width() {
+        if across {
             let delta = outside(left, right, viewport_left, viewport_right) / sx;
             let before = element.scroll_left();
             element.set_scroll_left(before + delta.round() as i32);
