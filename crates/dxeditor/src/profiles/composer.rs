@@ -517,6 +517,7 @@ fn native_editor(
 mod web {
     use super::*;
     use crate::dom::{DomHost, Host};
+    use crate::engine::ui_state::{EditorUiState, Geometry, SuggestionUi};
     use crate::engine::{Command, ComposerAction, EngineOptions, EngineOutput, Profile};
     use crate::ui::{
         place_surface,
@@ -529,6 +530,26 @@ mod web {
     use std::cell::RefCell;
 
     type Runtime = Rc<RefCell<Option<Host>>>;
+
+    /// What the editor draws of its state. A letter changes the state but, without an open list,
+    /// nothing of this, so the component is not drawn again for it.
+    #[derive(Clone, Default, PartialEq)]
+    struct Drawn {
+        suggestion: Option<SuggestionUi>,
+        geometry: Geometry,
+    }
+
+    impl Drawn {
+        fn of(state: &EditorUiState) -> Self {
+            match &state.suggestion {
+                Some(suggestion) if !state.read_only && !state.composing => Self {
+                    suggestion: Some(suggestion.clone()),
+                    geometry: state.geometry.clone(),
+                },
+                _ => Self::default(),
+            }
+        }
+    }
 
     fn is_disabled(item: &SuggestionItem) -> bool {
         item.data
@@ -573,6 +594,7 @@ mod web {
         // The trigger of the open list.
         let listed = use_hook(|| Rc::new(Cell::new(None::<char>)));
         let state = use_signal(|| engine.borrow().ui_state());
+        let drawn_state = use_memo(move || Drawn::of(&state.read()));
         let mut providers = use_signal(|| suggestions.clone());
         use_effect(use_reactive((&suggestions,), move |(next,)| {
             providers.set(next)
@@ -733,7 +755,7 @@ mod web {
             }
         });
         use_effect(move || {
-            if let Some(suggestion) = &state.read().suggestion {
+            if let Some(suggestion) = &drawn_state.read().suggestion {
                 if let Some(element) = web_sys::window()
                     .and_then(|window| window.document())
                     .and_then(|document| {
@@ -798,13 +820,8 @@ mod web {
                 }
             }),
         };
-        let current = state.read().clone();
-        let listbox = if !current.read_only && !current.composing {
-            current.suggestion.clone()
-        } else {
-            None
-        };
-        let (listbox, drawn) = match (listbox, suggestion_list) {
+        let current = drawn_state.read().clone();
+        let (listbox, drawn) = match (current.suggestion, suggestion_list) {
             (Some(suggestion), Some(draw)) => {
                 let drawn = draw.call(ComposerSuggestions {
                     listbox_id: suggestion.listbox_id,

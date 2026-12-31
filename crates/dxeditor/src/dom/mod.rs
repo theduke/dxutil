@@ -356,6 +356,7 @@ impl DomHost {
             }
             h.reconcile_focus();
             let mut state = h.engine.borrow().ui_state();
+            h.follow_list(state.suggestion.is_some());
             state.geometry = h.last_geometry.clone();
             output.retain(|o| !matches!(o, EngineOutput::UiState(_)));
             output.push(EngineOutput::UiState(state));
@@ -476,6 +477,24 @@ impl DomHost {
             .is_some_and(|element| self.owns_focus(&element));
         self.engine.borrow_mut().focused = focused;
     }
+    /// Whether something is drawn by where things lie. A composer has nothing but its list of
+    /// suggestions; the other profiles have their controls beside the text.
+    fn needs_geometry(&self) -> bool {
+        let engine = self.engine.borrow();
+        engine.profile() != crate::engine::Profile::Composer || engine.suggestion().active.is_some()
+    }
+    /// A composer's place is measured only while its list is open. So the list is measured as it
+    /// opens, and nothing is kept that a later list would be placed by.
+    fn follow_list(&mut self, open: bool) {
+        if self.engine.borrow().profile() != crate::engine::Profile::Composer {
+            return;
+        }
+        if !open {
+            self.last_geometry = Default::default();
+        } else if self.last_geometry.suggestion_anchor.is_none() {
+            self.last_geometry = geometry::measure(&self.root, &self.engine.borrow());
+        }
+    }
     fn schedule_geometry(host: &Host) {
         let mut h = host.borrow_mut();
         if h.destroyed || h.frame.is_some() {
@@ -495,6 +514,9 @@ impl DomHost {
                 h.reconcile_focus();
                 if std::mem::take(&mut h.scroll_selection) && h.engine.borrow().focused {
                     scrolling::reveal_selection(&h.root, &h.engine.borrow());
+                }
+                if !h.needs_geometry() {
+                    return;
                 }
                 let mut geometry = geometry::measure(&h.root, &h.engine.borrow());
                 let mut state = h.engine.borrow().ui_state();
